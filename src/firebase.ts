@@ -1,10 +1,49 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported as isAnalyticsSupported, Analytics } from 'firebase/analytics';
 import { getAuth } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import { getDatabase } from 'firebase/database';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Your web app's Firebase configuration (Connected to biliing-app)
+export const firebaseConfig = {
+  apiKey: 'AIzaSyAyo8w6A6aOkaz9OrcHzymM38RGQT3c8ts',
+  authDomain: 'biliing-app.firebaseapp.com',
+  databaseURL: 'https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app',
+  projectId: 'biliing-app',
+  storageBucket: 'biliing-app.firebasestorage.app',
+  messagingSenderId: '188376103449',
+  appId: '1:188376103449:web:f56ec80bc35161bef8c888',
+  measurementId: 'G-5SSJVRH9R2',
+};
+
+// Initialize Firebase App
+export const app = initializeApp(firebaseConfig);
+
+// Initialize Firebase Analytics safely in browser environments
+export let analytics: Analytics | null = null;
+if (typeof window !== 'undefined') {
+  try {
+    isAnalyticsSupported()
+      .then((supported) => {
+        if (supported) {
+          analytics = getAnalytics(app);
+        }
+      })
+      .catch(() => {
+        // Ignore analytics init warnings in restricted iframe contexts
+      });
+  } catch {
+    // Ignore
+  }
+}
+
+// Initialize Realtime Database (https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app)
+export const rtdb = getDatabase(app);
+
+// Initialize Cloud Firestore
+export const db = getFirestore(app);
+
+// Initialize Firebase Authentication
 export const auth = getAuth(app);
 
 async function testConnection() {

@@ -49,10 +49,13 @@ export async function syncUserCustomClaims(): Promise<UserCustomClaims | null> {
     });
 
     if (res.ok) {
-      const data = await res.json();
-      if (data.claims) {
-        setStoredCustomClaims(data.claims);
-        return data.claims;
+      const text = (await res.text()).trim();
+      if (text && !text.startsWith('<')) {
+        const data = JSON.parse(text);
+        if (data?.claims) {
+          setStoredCustomClaims(data.claims);
+          return data.claims;
+        }
       }
     }
   } catch (err) {

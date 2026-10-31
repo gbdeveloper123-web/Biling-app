@@ -22,6 +22,7 @@ import {
 import { AuthUser, OnboardingPayload } from '../types/auth';
 import { SupportedLanguage, TRANSLATIONS } from '../utils/translations';
 import { offlineSyncManager } from '../services/offlineSyncManager';
+import { FirebaseSyncService } from '../services/firebaseSyncService';
 import { detectPlatform, PlatformType } from '../services/platformService';
 import {
   detectBarcodeFormat,
@@ -171,6 +172,7 @@ interface ShopContextType {
   pendingSyncCount: number;
   lastSyncedAt: string | null;
   triggerManualSync: () => Promise<void>;
+  restoreFromFirebaseCloud: () => Promise<boolean>;
 
   // Computed Business Analytics
   analytics: {
@@ -307,8 +309,22 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }));
   });
 
-  const [salesReturns, setSalesReturns] = useState<SalesReturn[]>([]);
-  const [purchaseReturns, setPurchaseReturns] = useState<PurchaseReturn[]>([]);
+  const [salesReturns, setSalesReturns] = useState<SalesReturn[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_sales_returns`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [purchaseReturns, setPurchaseReturns] = useState<PurchaseReturn[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_purchase_returns`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Multi-platform & Offline Sync State
   const [platform] = useState<PlatformType>(() => detectPlatform());
@@ -316,19 +332,78 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
     isSyncing: false,
     pendingCount: 0,
-    lastSyncedAt: null as string | null,
+    lastSyncedAt: localStorage.getItem('vyaprix_fb_last_synced') || null,
     lastError: null as string | null,
   });
 
   useEffect(() => {
     const unsubscribe = offlineSyncManager.subscribe((status) => {
-      setSyncStatus(status);
+      setSyncStatus((prev) => ({
+        ...status,
+        lastSyncedAt: status.lastSyncedAt || prev.lastSyncedAt,
+      }));
     });
     return unsubscribe;
   }, []);
 
   const triggerManualSync = async () => {
+    setSyncStatus((prev) => ({ ...prev, isSyncing: true }));
     await offlineSyncManager.processQueue();
+    const res = await FirebaseSyncService.syncFullStoreSnapshot(business.id, {
+      business,
+      allBusinesses,
+      products,
+      customers,
+      suppliers,
+      invoices,
+      purchases,
+      khata,
+      expenses,
+      staff,
+      salesReturns,
+      purchaseReturns,
+      stockMovements,
+      barcodeHistory,
+      activityLogs,
+    });
+    setSyncStatus((prev) => ({
+      ...prev,
+      isSyncing: false,
+      lastSyncedAt: res.timestamp,
+    }));
+  };
+
+  const restoreFromFirebaseCloud = async (): Promise<boolean> => {
+    setSyncStatus((prev) => ({ ...prev, isSyncing: true }));
+    try {
+      const cloudSnap = await FirebaseSyncService.fetchFullStoreSnapshot(business.id);
+      if (cloudSnap && cloudSnap.business && cloudSnap.products) {
+        setBusiness(cloudSnap.business);
+        if (cloudSnap.allBusinesses) setAllBusinesses(cloudSnap.allBusinesses);
+        if (cloudSnap.products) setProducts(cloudSnap.products);
+        if (cloudSnap.customers) setCustomers(cloudSnap.customers);
+        if (cloudSnap.suppliers) setSuppliers(cloudSnap.suppliers);
+        if (cloudSnap.invoices) setInvoices(cloudSnap.invoices);
+        if (cloudSnap.purchases) setPurchases(cloudSnap.purchases);
+        if (cloudSnap.khata) setKhata(cloudSnap.khata);
+        if (cloudSnap.expenses) setExpenses(cloudSnap.expenses);
+        if (cloudSnap.staff) setStaff(cloudSnap.staff);
+        if (cloudSnap.salesReturns) setSalesReturns(cloudSnap.salesReturns);
+        if (cloudSnap.purchaseReturns) setPurchaseReturns(cloudSnap.purchaseReturns);
+        if (cloudSnap.stockMovements) setStockMovements(cloudSnap.stockMovements);
+        if (cloudSnap.barcodeHistory) setBarcodeHistory(cloudSnap.barcodeHistory);
+        setSyncStatus((prev) => ({
+          ...prev,
+          isSyncing: false,
+          lastSyncedAt: cloudSnap.updatedAt || new Date().toISOString(),
+        }));
+        return true;
+      }
+    } catch (err) {
+      console.warn('Cloud restore error:', err);
+    }
+    setSyncStatus((prev) => ({ ...prev, isSyncing: false }));
+    return false;
   };
 
   // Validate session on mount
@@ -551,7 +626,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
-  // Sync to local storage
+  // Sync to local storage AND continuously auto-save everything ("sab ka sab") to Firebase (biliing-app)
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_biz`, JSON.stringify(business));
     localStorage.setItem(`${STORAGE_KEY}_all_biz`, JSON.stringify(allBusinesses));
@@ -567,7 +642,40 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(`${STORAGE_KEY}_logs`, JSON.stringify(activityLogs));
     localStorage.setItem(`${STORAGE_KEY}_movements`, JSON.stringify(stockMovements));
     localStorage.setItem(`${STORAGE_KEY}_barcode_history`, JSON.stringify(barcodeHistory));
+    localStorage.setItem(`${STORAGE_KEY}_sales_returns`, JSON.stringify(salesReturns));
+    localStorage.setItem(`${STORAGE_KEY}_purchase_returns`, JSON.stringify(purchaseReturns));
     localStorage.setItem(`${STORAGE_KEY}_dark`, JSON.stringify(darkMode));
+
+    const timer = setTimeout(() => {
+      FirebaseSyncService.syncFullStoreSnapshot(business.id, {
+        business,
+        allBusinesses,
+        products,
+        customers,
+        suppliers,
+        invoices,
+        purchases,
+        khata,
+        expenses,
+        staff,
+        salesReturns,
+        purchaseReturns,
+        stockMovements,
+        barcodeHistory,
+        activityLogs,
+      })
+        .then((res) => {
+          if (res.success) {
+            setSyncStatus((prev) => ({
+              ...prev,
+              lastSyncedAt: res.timestamp,
+            }));
+          }
+        })
+        .catch(() => {});
+    }, 800);
+
+    return () => clearTimeout(timer);
   }, [
     business,
     allBusinesses,
@@ -583,6 +691,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     activityLogs,
     stockMovements,
     barcodeHistory,
+    salesReturns,
+    purchaseReturns,
     darkMode,
   ]);
 
@@ -1155,6 +1265,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     setPurchases((prev) => [newPur, ...prev]);
+    FirebaseSyncService.syncPurchase(business.id, newPur).catch(() => {});
 
     // Automatically increase inventory
     newPur.items.forEach((item) => {
@@ -1191,12 +1302,22 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setCustomers((prev) => [newCust, ...prev]);
+    FirebaseSyncService.syncCustomer(business.id, newCust).catch(() => {});
     logActivity(`Added Customer`, `${newCust.name} (${newCust.phone})`);
     return newCust;
   };
 
   const updateCustomer = (id: string, cData: Partial<Customer>) => {
-    setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...cData } : c)));
+    setCustomers((prev) =>
+      prev.map((c) => {
+        if (c.id === id) {
+          const updated = { ...c, ...cData };
+          FirebaseSyncService.syncCustomer(business.id, updated).catch(() => {});
+          return updated;
+        }
+        return c;
+      })
+    );
     logActivity(`Updated Customer`, `Customer ID: ${id}`);
   };
 
@@ -1208,12 +1329,22 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setSuppliers((prev) => [newSup, ...prev]);
+    FirebaseSyncService.syncSupplier(business.id, newSup).catch(() => {});
     logActivity(`Added Supplier`, `${newSup.businessName} (${newSup.phone})`);
     return newSup;
   };
 
   const updateSupplier = (id: string, sData: Partial<Supplier>) => {
-    setSuppliers((prev) => prev.map((s) => (s.id === id ? { ...s, ...sData } : s)));
+    setSuppliers((prev) =>
+      prev.map((s) => {
+        if (s.id === id) {
+          const updated = { ...s, ...sData };
+          FirebaseSyncService.syncSupplier(business.id, updated).catch(() => {});
+          return updated;
+        }
+        return s;
+      })
+    );
     logActivity(`Updated Supplier`, `Supplier ID: ${id}`);
   };
 
@@ -1226,6 +1357,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setKhata((prev) => [newEntry, ...prev]);
+    FirebaseSyncService.syncKhataEntry(business.id, newEntry).catch(() => {});
 
     // Update customer or supplier balance
     if (newEntry.partyType === 'customer') {
@@ -1278,6 +1410,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setExpenses((prev) => [newExp, ...prev]);
+    FirebaseSyncService.syncExpense(business.id, newExp).catch(() => {});
     logActivity(`Recorded Expense`, `${newExp.title}: ₹${newExp.amount} [${newExp.category}]`);
     return newExp;
   };
@@ -1716,6 +1849,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pendingSyncCount: syncStatus.pendingCount,
         lastSyncedAt: syncStatus.lastSyncedAt,
         triggerManualSync,
+        restoreFromFirebaseCloud,
         analytics,
       }}
     >
