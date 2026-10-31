@@ -185,7 +185,45 @@ export const ExpensesView: React.FC = () => {
             </select>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Expenses List (md:hidden) */}
+          <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredExpenses.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-400">No expenses found.</p>
+            ) : (
+              filteredExpenses.map((exp) => (
+                <div key={exp.id} className="py-3 px-1 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-xs text-slate-900 dark:text-white leading-tight">
+                        {exp.title}
+                      </p>
+                      {exp.description && (
+                        <p className="text-[10px] text-slate-400">{exp.description}</p>
+                      )}
+                    </div>
+                    <span className="font-black text-rose-600 dark:text-rose-400 text-sm whitespace-nowrap">
+                      {formatCurrency(exp.amount)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-medium text-slate-700 dark:text-slate-300">
+                        {exp.category}
+                      </span>
+                      <span className="uppercase font-mono text-[9px] px-1 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                        {exp.paymentMethod}
+                      </span>
+                    </div>
+                    <span>{formatDate(exp.date)}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table (hidden md:block) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[11px] font-bold text-slate-400 uppercase tracking-wider">

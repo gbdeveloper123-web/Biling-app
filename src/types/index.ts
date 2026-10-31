@@ -1,8 +1,32 @@
-export type BusinessType = 'retailer' | 'wholesaler' | 'service' | 'distributor' | 'manufacturer';
+export type BusinessType = 'retailer' | 'restaurant' | 'wholesaler' | 'service' | 'distributor' | 'manufacturer';
+
+export type BarcodeFormat = 'CODE128' | 'EAN13' | 'EAN8' | 'UPCA' | 'CODE39' | 'QR';
+
+export type BarcodeActionType =
+  | 'generated'
+  | 'assigned'
+  | 'regenerated'
+  | 'deactivated'
+  | 'printed'
+  | 'scanned_new';
+
+export interface BarcodeHistoryEntry {
+  id: string;
+  businessId: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  barcodeValue: string;
+  barcodeFormat: BarcodeFormat;
+  action: BarcodeActionType;
+  createdBy: string;
+  createdAt: string;
+  notes?: string;
+}
 
 export type ThemeMode = 'light' | 'dark' | 'auto';
 
-export type SubscriptionTier = 'free' | 'basic' | 'business' | 'pro';
+export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'business' | 'pro' | 'enterprise';
 
 export interface BankDetails {
   bankName: string;
@@ -13,7 +37,7 @@ export interface BankDetails {
 }
 
 export type InvoiceTemplateId =
-  | 'template_1' // Modern Electric (VYAPRIX Signature)
+  | 'template_1' // Modern Electric (VYAPARRISE Signature)
   | 'template_2' // Minimalist Executive (Monochrome & Cyan)
   | 'template_3' // Corporate Compact (Enterprise GST Grid)
   | 'standard'
@@ -38,6 +62,8 @@ export interface InvoiceSettings {
   taxMode?: 'exclusive' | 'inclusive'; // Tax-exclusive (default) or Tax-inclusive
   roundOffEnabled?: boolean;
   showDecimals?: boolean;
+  printAfterSaving?: boolean;
+  autoPrintOnSave?: boolean;
 }
 
 export type DiscountMode = 'fixed' | 'percentage';
@@ -112,6 +138,10 @@ export interface Product {
   name: string;
   sku: string;
   barcode: string;
+  barcodeFormat?: BarcodeFormat;
+  barcodeStatus?: 'active' | 'inactive';
+  barcodeCreatedAt?: string;
+  isInternalBarcode?: boolean;
   category: string;
   subcategory?: string;
   brand?: string;

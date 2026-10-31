@@ -270,12 +270,12 @@
 
 @keyframes viewFadeIn {
   0% {
-    opacity: 0;
-    transform: translateY(8px) scale(0.995);
+    opacity: 0.95;
+    transform: none;
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
@@ -411,76 +411,60 @@
 @keyframes flyUpSoar {
   0% {
     opacity: 0;
-    transform: translateY(40px) translateX(0px) scale(0.5) rotate(-8deg);
-  }
-  20% {
-    opacity: 1;
-    transform: translateY(-20px) translateX(calc(var(--sway, 20px) * 0.5)) scale(1.06) rotate(4deg);
-  }
-  65% {
-    opacity: 0.95;
-    transform: translateY(-160px) translateX(calc(var(--sway, 20px) * -0.6)) scale(1) rotate(-4deg);
   }
   100% {
     opacity: 0;
-    transform: translateY(-320px) translateX(var(--sway, 20px)) scale(0.75) rotate(8deg);
   }
 }
 
 @keyframes floatLevitate {
   0%, 100% {
-    transform: translateY(0px) rotate(0deg);
+    transform: none;
   }
   50% {
-    transform: translateY(-10px) rotate(1.5deg);
+    transform: none;
   }
 }
 
 @keyframes floatLevitateReverse {
   0%, 100% {
-    transform: translateY(0px) rotate(0deg);
+    transform: none;
   }
   50% {
-    transform: translateY(10px) rotate(-1.5deg);
+    transform: none;
   }
 }
 
 @keyframes iconFlyBurst {
   0% {
-    transform: translateY(0) scale(1);
-  }
-  40% {
-    transform: translateY(-12px) scale(1.25) rotate(10deg);
-  }
-  70% {
-    transform: translateY(3px) scale(0.95) rotate(-4deg);
+    transform: none;
   }
   100% {
-    transform: translateY(0) scale(1) rotate(0deg);
+    transform: none;
   }
 }
 
 .animate-fly-up-soar {
-  animation: flyUpSoar var(--duration, 2.2s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  pointer-events: none;
-  will-change: transform, opacity;
+  display: none;
 }
 
 .animate-float-levitate {
-  animation: floatLevitate 3.6s ease-in-out infinite;
+  animation: none;
 }
 
 .animate-float-levitate-reverse {
-  animation: floatLevitateReverse 4.2s ease-in-out infinite;
+  animation: none;
 }
 
 /* Always-visible Scroll Motion Classes (Zero Blank/Hidden Space) */
 @keyframes scrollPopVisible {
   0% {
-    transform: translateY(14px) scale(0.985);
+    opacity: 1;
+    transform: none;
   }
   100% {
-    transform: translateY(0) scale(1);
+    opacity: 1;
+    transform: none;
   }
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   User,
   ShoppingBag,
@@ -29,9 +29,12 @@ import {
   Store,
   Tag,
   IndianRupee,
+  UtensilsCrossed,
+  Barcode,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import {
+  BusinessType,
   DiscountMode,
   InvoiceItem,
   InvoiceType,
@@ -52,14 +55,24 @@ import {
 } from '../utils/billingCalculator';
 import { BillSummary } from '../components/BillSummary';
 import { DiscountModeSelector } from '../components/DiscountModeSelector';
-import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
-import { celebrateTaskCompletion, playClickSound, triggerHaptic } from '../utils/motion';
+import {
+  MultiBarcodeScannerPage,
+  ScannedCartTransferItem,
+} from '../components/MultiBarcodeScannerPage';
+import {
+  celebrateTaskCompletion,
+  playClickSound,
+  playBarcodeSuccessSound,
+  playBarcodeErrorSound,
+  triggerHaptic,
+} from '../utils/motion';
 
 type BillingStep = 1 | 2 | 3 | 4;
 
 export const BillingView: React.FC = () => {
   const {
     business,
+    updateBusiness,
     products,
     customers,
     createInvoice,
@@ -73,6 +86,11 @@ export const BillingView: React.FC = () => {
 
   // Active Billing Step
   const [currentStep, setCurrentStep] = useState<BillingStep>(1);
+
+  // Step 1: Business Type Selection State (Retail Shop, Restaurant, etc.)
+  const [selectedBusinessType, setSelectedBusinessType] = useState<BusinessType>(
+    () => business.businessType || 'retailer'
+  );
 
   // Invoice Meta
   const [invoiceType, setInvoiceType] = useState<InvoiceType>('tax_invoice');
@@ -100,6 +118,10 @@ export const BillingView: React.FC = () => {
   const [items, setItems] = useState<InvoiceItem[]>([]);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isNewProductModalOpen, setIsNewProductModalOpen] = useState(false);
+  const [barcodeFeedback, setBarcodeFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+  // Mobile Compact View State (Eliminates excessive phone scrolling)
+  const [mobileBillingTab, setMobileBillingTab] = useState<'catalog' | 'cart'>('catalog');
+  const [mobileStep3Tab, setMobileStep3Tab] = useState<'payment' | 'discounts'>('payment');
 
   // Quick New Product state if not found
   const [quickProdName, setQuickProdName] = useState('');
@@ -119,6 +141,27 @@ export const BillingView: React.FC = () => {
   const [roundOffEnabled, setRoundOffEnabled] = useState<boolean>(() => business.invoiceSettings?.roundOffEnabled ?? false);
   const [discountValidationMsg, setDiscountValidationMsg] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+
+  // Print After Saving Toggle State (persisted in localStorage and defaults to true)
+  const [printAfterSaving, setPrintAfterSaving] = useState<boolean>(() => {
+    const saved = localStorage.getItem('vyaparise_print_after_saving') ?? localStorage.getItem('vyaprix_print_after_saving');
+    if (saved !== null) {
+      return saved === 'true';
+    }
+    return business.invoiceSettings?.printAfterSaving ?? true;
+  });
+
+  const togglePrintAfterSaving = () => {
+    setPrintAfterSaving((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('vyaparise_print_after_saving', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   // Step 4 & Success Screen State
   const [isSuccessModal, setIsSuccessModal] = useState(false);
@@ -212,6 +255,246 @@ export const BillingView: React.FC = () => {
         total: calc.total,
       };
       setItems((prev) => [...prev, newItem]);
+    }
+  };
+
+  // Live Auto-Implementation Handler: Immediately adds/updates scanned product in the active POS bill cart
+  const handleAutoImplementScannedProduct = useCallback(
+    (product: Product, deltaQty: number) => {
+      if (deltaQty === 0) return;
+      setItems((prev) => {
+        const updatedCart = [...prev];
+        const existingIdx = updatedCart.findIndex((i) => i.productId === product.id);
+        if (existingIdx >= 0) {
+          const cur = updatedCart[existingIdx];
+          const nextQty = cur.quantity + deltaQty;
+          if (nextQty <= 0) {
+            return updatedCart.filter((_, i) => i !== existingIdx);
+          }
+          const calc = computeLineItem({
+            unitPrice: cur.price,
+            quantity: nextQty,
+            discountMode: cur.discountMode || 'percentage',
+            discountValue: cur.discountValue ?? cur.discountPercent ?? 0,
+            gstRate: cur.gstRate,
+            isInterState,
+            taxMode: business.invoiceSettings?.taxMode || 'exclusive',
+          });
+          updatedCart[existingIdx] = {
+            ...cur,
+            quantity: nextQty,
+            grossAmount: calc.grossAmount,
+            discountAmount: calc.discountAmount,
+            taxableAmount: calc.taxableAmount,
+            cgstAmount: calc.cgstAmount,
+            sgstAmount: calc.sgstAmount,
+            igstAmount: calc.igstAmount,
+            total: calc.total,
+          };
+          return updatedCart;
+        } else if (deltaQty > 0) {
+          const calc = computeLineItem({
+            unitPrice: product.sellingPrice,
+            quantity: deltaQty,
+            discountMode: 'percentage',
+            discountValue: 0,
+            gstRate: product.gstRate,
+            isInterState,
+            taxMode: business.invoiceSettings?.taxMode || 'exclusive',
+          });
+          updatedCart.push({
+            id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            productId: product.id,
+            productName: product.name,
+            sku: product.sku,
+            hsn: product.hsnCode,
+            quantity: deltaQty,
+            unit: product.unit,
+            price: product.sellingPrice,
+            mrp: product.mrp,
+            grossAmount: calc.grossAmount,
+            discountMode: 'percentage',
+            discountPercent: 0,
+            discountValue: 0,
+            discountAmount: calc.discountAmount,
+            taxableAmount: calc.taxableAmount,
+            gstRate: product.gstRate,
+            cgstAmount: calc.cgstAmount,
+            sgstAmount: calc.sgstAmount,
+            igstAmount: calc.igstAmount,
+            total: calc.total,
+          });
+          return updatedCart;
+        }
+        return updatedCart;
+      });
+    },
+    [isInterState, business.invoiceSettings?.taxMode]
+  );
+
+  // Batch receive any remaining scanned items from Dedicated Multi-Barcode Scanner Page
+  const handleReceiveMultiScannedProducts = (scannedItems: ScannedCartTransferItem[]) => {
+    if (scannedItems && scannedItems.length > 0) {
+      for (const { product, quantity } of scannedItems) {
+        handleAutoImplementScannedProduct(product, quantity);
+      }
+    }
+    setIsScannerOpen(false);
+    setCurrentStep(2);
+    setBarcodeFeedback({
+      text: `✓ Scanned products automatically implemented in your bill!`,
+      isError: false,
+    });
+    setTimeout(() => setBarcodeFeedback(null), 3500);
+  };
+
+  // Global USB / Bluetooth Barcode Gun Auto-Scan & Auto-Implement on Billing Screen
+  const billingWedgeBufferRef = useRef<string>('');
+  const billingWedgeLastKeyRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (isScannerOpen || isNewProductModalOpen) return;
+
+    let autoTimer: any = null;
+
+    const executeDirectBarcodeScan = (rawCode: string) => {
+      const code = rawCode.trim();
+      if (!code) return;
+      const matched = products.find(
+        (p) =>
+          p.barcodeStatus !== 'inactive' &&
+          (p.barcode.trim().toLowerCase() === code.toLowerCase() ||
+            p.sku.trim().toLowerCase() === code.toLowerCase())
+      );
+      if (matched) {
+        handleAutoImplementScannedProduct(matched, 1);
+        playBarcodeSuccessSound();
+        triggerHaptic('success');
+        setCurrentStep((prev) => (prev === 1 ? 2 : prev));
+        setBarcodeFeedback({
+          text: `✓ Auto-Scanned & Added to Bill: ${matched.name} (${formatCurrency(matched.sellingPrice)})`,
+          isError: false,
+        });
+        setTimeout(() => setBarcodeFeedback(null), 3500);
+      } else {
+        playBarcodeErrorSound();
+        setCurrentStep((prev) => (prev === 1 ? 2 : prev));
+        setBarcodeFeedback({
+          text: `अजीब साउंड 🔊 — बारकोड "${code}" इन्वेंटरी में नहीं मिला!`,
+          isError: true,
+        });
+        setTimeout(() => setBarcodeFeedback(null), 4000);
+      }
+    };
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+      if (isInput) return;
+
+      const now = Date.now();
+      const elapsed = now - billingWedgeLastKeyRef.current;
+
+      if (e.key === 'Enter') {
+        if (autoTimer) clearTimeout(autoTimer);
+        if (billingWedgeBufferRef.current.length >= 4) {
+          e.preventDefault();
+          const scanned = billingWedgeBufferRef.current;
+          billingWedgeBufferRef.current = '';
+          executeDirectBarcodeScan(scanned);
+        } else {
+          billingWedgeBufferRef.current = '';
+        }
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (elapsed > 100) {
+          billingWedgeBufferRef.current = e.key;
+        } else {
+          billingWedgeBufferRef.current += e.key;
+        }
+        billingWedgeLastKeyRef.current = now;
+
+        if (autoTimer) clearTimeout(autoTimer);
+        if (billingWedgeBufferRef.current.length >= 6 && elapsed < 60) {
+          autoTimer = setTimeout(() => {
+            if (billingWedgeBufferRef.current.length >= 6) {
+              const scanned = billingWedgeBufferRef.current;
+              billingWedgeBufferRef.current = '';
+              executeDirectBarcodeScan(scanned);
+            }
+          }, 130);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      if (autoTimer) clearTimeout(autoTimer);
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+    };
+  }, [isScannerOpen, isNewProductModalOpen, products, handleAutoImplementScannedProduct]);
+
+  // Search / Barcode Input Change Handler: Auto-scans & adds immediately when a barcode matches!
+  const handleProductSearchChange = (val: string) => {
+    setProductSearchQuery(val);
+    if (barcodeFeedback) setBarcodeFeedback(null);
+
+    const trimmed = val.trim();
+    if (trimmed.length >= 4) {
+      // If the input exact-matches an active product's barcode, auto-add immediately without requiring Enter!
+      const exactBarcodeMatch = products.find(
+        (p) =>
+          p.barcodeStatus !== 'inactive' &&
+          p.barcode.trim().length >= 4 &&
+          p.barcode.trim().toLowerCase() === trimmed.toLowerCase()
+      );
+      if (exactBarcodeMatch) {
+        handleAutoImplementScannedProduct(exactBarcodeMatch, 1);
+        playBarcodeSuccessSound();
+        triggerHaptic('success');
+        setProductSearchQuery('');
+        setBarcodeFeedback({
+          text: `✓ Auto-Scanned & Added to Bill: ${exactBarcodeMatch.name} (${formatCurrency(exactBarcodeMatch.sellingPrice)})`,
+          isError: false,
+        });
+        setTimeout(() => setBarcodeFeedback(null), 3500);
+      }
+    }
+  };
+
+  // Fast Barcode Scanner or keyboard Enter handler
+  const handleProductSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const query = productSearchQuery.trim();
+      if (!query) return;
+
+      // Match by exact barcode or SKU
+      const matched = products.find(
+        (p) => p.barcode.toLowerCase() === query.toLowerCase() || p.sku.toLowerCase() === query.toLowerCase()
+      );
+
+      if (matched) {
+        handleAutoImplementScannedProduct(matched, 1);
+        playBarcodeSuccessSound();
+        setBarcodeFeedback({ text: `✓ Barcode Matched & Added: ${matched.name}`, isError: false });
+        setProductSearchQuery('');
+        setTimeout(() => setBarcodeFeedback(null), 3500);
+      } else {
+        // Unrecognized barcode or SKU - trigger quirky/weird error buzzer!
+        playBarcodeErrorSound();
+        setBarcodeFeedback({
+          text: `अजीब साउंड 🔊 — बारकोड "${query}" नहीं मिला! इन्वेंटरी में यह आइटम नहीं है।`,
+          isError: true,
+        });
+        setTimeout(() => setBarcodeFeedback(null), 4500);
+      }
     }
   };
 
@@ -430,6 +713,15 @@ export const BillingView: React.FC = () => {
         return;
       }
     }
+
+    // Persist selected business type with the setup/session
+    if (selectedBusinessType !== business.businessType) {
+      updateBusiness({ businessType: selectedBusinessType });
+    }
+    try {
+      sessionStorage.setItem('vyaparrise_active_business_type', selectedBusinessType);
+    } catch {}
+
     setCurrentStep(2);
   };
 
@@ -494,8 +786,8 @@ export const BillingView: React.FC = () => {
         billDiscountMode,
         billDiscountValue: Number(billDiscountValue) || 0,
         billDiscountAmount: calculation.billDiscountAmount,
-        couponCode: couponCode || undefined,
-        couponDiscount: calculation.couponDiscountAmount || undefined,
+        ...(couponCode.trim() ? { couponCode: couponCode.trim() } : {}),
+        ...(calculation.couponDiscountAmount > 0 ? { couponDiscount: calculation.couponDiscountAmount } : {}),
         otherCharges: calculation.otherCharges,
         discount: calculation.totalDiscount,
         taxableAmount: calculation.taxableAmount,
@@ -516,12 +808,17 @@ export const BillingView: React.FC = () => {
       setLastCreatedInvoice(created);
       setIsSuccessModal(true);
       celebrateTaskCompletion('Invoice generated successfully!');
+
+      // Automatically trigger invoice print modal if 'Print after saving' is enabled
+      if (printAfterSaving) {
+        setSelectedInvoiceForPrint(created);
+      }
     } catch (err: any) {
       alert('Failed to generate invoice: ' + (err.message || 'Unknown error'));
     }
   };
 
-  // Reset for New Bill
+  // Reset for New Bill and return to Quick Billing 1st Page (Step 1)
   const handleStartNewBill = () => {
     setItems([]);
     setCustomerMode('walk_in');
@@ -536,9 +833,12 @@ export const BillingView: React.FC = () => {
     setOtherCharges(0);
     setDiscountValidationMsg(null);
     setNotes('');
+    setMobileBillingTab('catalog');
+    setMobileStep3Tab('payment');
     setCurrentStep(1);
     setIsSuccessModal(false);
     setLastCreatedInvoice(null);
+    setSelectedInvoiceForPrint(null);
   };
 
   // WhatsApp Share Helper
@@ -570,7 +870,7 @@ export const BillingView: React.FC = () => {
   // Stepper Items
   const stepsConfig = [
     { num: 1, label: 'Customer', icon: User },
-    { num: 2, label: 'Products', icon: ShoppingBag },
+    { num: 2, label: 'Select Products', icon: ShoppingBag },
     { num: 3, label: 'Summary & Taxes', icon: CreditCard },
     { num: 4, label: 'Final Review', icon: CheckCircle },
   ];
@@ -589,16 +889,35 @@ export const BillingView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span className="hidden md:inline text-[11px] font-bold text-slate-500 dark:text-slate-400">
             {business.name} • GSTIN: <span className="font-mono text-slate-700 dark:text-slate-300">{business.gstin || 'None'}</span>
           </span>
+
+          {/* Print After Saving Toggle */}
           <button
-            onClick={() => setIsScannerOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 text-xs font-bold transition hover:bg-blue-100 cursor-pointer"
+            type="button"
+            onClick={togglePrintAfterSaving}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition shadow-xs cursor-pointer ${
+              printAfterSaving
+                ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                : 'bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+            }`}
+            title="Automatically open print modal when saving a sale"
           >
-            <ScanLine className="w-4 h-4" />
-            <span>Barcode Scanner</span>
+            <Printer className={`w-3.5 h-3.5 ${printAfterSaving ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
+            <span>Print after saving</span>
+            <div
+              className={`relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                printAfterSaving ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                  printAfterSaving ? 'translate-x-3' : 'translate-x-0'
+                }`}
+              />
+            </div>
           </button>
         </div>
       </div>
@@ -671,7 +990,7 @@ export const BillingView: React.FC = () => {
       {/* STEP CONTENT CONTAINER (Fast smooth transition) */}
       <div className="transition-all duration-250 ease-out">
         {/* ========================================================================= */}
-        {/* STEP 1: SELECT CUSTOMER */}
+        {/* STEP 1: SELECT CUSTOMER                                                   */}
         {/* ========================================================================= */}
         {currentStep === 1 && (
           <div className="bg-white dark:bg-[#1E272E] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-5">
@@ -694,59 +1013,59 @@ export const BillingView: React.FC = () => {
               )}
             </div>
 
-            {/* Customer Type Selector Pills */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Customer Type Selector Pills - Compact on Mobile to prevent tall vertical scrolling */}
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setCustomerMode('walk_in')}
-                className={`p-4 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
+                className={`p-2.5 sm:p-4 rounded-xl border text-center sm:text-left transition flex flex-col justify-between cursor-pointer ${
                   customerMode === 'walk_in'
                     ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-600'
                     : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                 }`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-sm text-slate-900 dark:text-white">Walk-in Customer</span>
-                  {customerMode === 'walk_in' && <CheckCircle className="w-4 h-4 text-blue-600" />}
+                <div className="flex items-center justify-between mb-0.5 sm:mb-2">
+                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">Walk-in</span>
+                  {customerMode === 'walk_in' && <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0 hidden sm:block" />}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Instant counter billing without saving details or customer Khata.
+                <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-1 sm:line-clamp-none">
+                  Cash Counter
                 </p>
               </button>
 
               <button
                 type="button"
                 onClick={() => setCustomerMode('existing')}
-                className={`p-4 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
+                className={`p-2.5 sm:p-4 rounded-xl border text-center sm:text-left transition flex flex-col justify-between cursor-pointer ${
                   customerMode === 'existing'
                     ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-600'
                     : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                 }`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-sm text-slate-900 dark:text-white">Existing Customer</span>
-                  {customerMode === 'existing' && <CheckCircle className="w-4 h-4 text-blue-600" />}
+                <div className="flex items-center justify-between mb-0.5 sm:mb-2">
+                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">Existing</span>
+                  {customerMode === 'existing' && <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0 hidden sm:block" />}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Search by name, phone, or ID. View existing Udhaar dues.
+                <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-1 sm:line-clamp-none">
+                  Search Khata
                 </p>
               </button>
 
               <button
                 type="button"
                 onClick={() => setCustomerMode('new')}
-                className={`p-4 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
+                className={`p-2.5 sm:p-4 rounded-xl border text-center sm:text-left transition flex flex-col justify-between cursor-pointer ${
                   customerMode === 'new'
                     ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-600'
                     : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                 }`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-sm text-slate-900 dark:text-white">Add New Customer</span>
-                  {customerMode === 'new' && <CheckCircle className="w-4 h-4 text-blue-600" />}
+                <div className="flex items-center justify-between mb-0.5 sm:mb-2">
+                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">+ New Party</span>
+                  {customerMode === 'new' && <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0 hidden sm:block" />}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Create new customer profile with phone, address, and GSTIN.
+                <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-1 sm:line-clamp-none">
+                  Add Details
                 </p>
               </button>
             </div>
@@ -928,9 +1247,9 @@ export const BillingView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleProceedToProducts}
-                className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-md shadow-blue-600/20 transition cursor-pointer"
+                className="w-full sm:w-auto justify-center px-6 py-3 sm:py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-sm flex items-center gap-2 shadow-md shadow-blue-600/20 transition active:scale-98 cursor-pointer"
               >
-                <span>Continue to Products</span>
+                <span>Continue</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -938,53 +1257,147 @@ export const BillingView: React.FC = () => {
         )}
 
         {/* ========================================================================= */}
-        {/* STEP 2: ADD PRODUCTS & CART */}
+        {/* STEP 2: SELECT PRODUCTS (WITH COMPACT BARCODE SCANNER ACTION)             */}
         {/* ========================================================================= */}
         {currentStep === 2 && (
           <div className="space-y-4">
-            {/* Top Toolbar: Search, Category Filter, and Add Product */}
-            <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex flex-col md:flex-row items-center gap-3">
-              <div className="relative flex-1 w-full">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={productSearchQuery}
-                  onChange={(e) => setProductSearchQuery(e.target.value)}
-                  placeholder="Search products by name, SKU, or scan barcode..."
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                />
-              </div>
+            {/* Step 2 Header & Compact Toolbar: Title "Select Products", Search, Category Filters, Compact Barcode Scanner Button, Selected Count */}
+            <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                <div className="flex items-center gap-2.5">
+                  <ShoppingBag className="w-5 h-5 text-[#0984E3]" />
+                  <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                    Select Products
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold uppercase">
+                    {selectedBusinessType === 'restaurant' ? 'Restaurant Mode' : 'Retail Shop Mode'}
+                  </span>
+                </div>
 
-              {/* Category Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0 text-xs">
-                {categories.slice(0, 6).map((cat) => (
+                <div className="flex items-center gap-2">
+                  {/* Selected Product Count Badge */}
+                  <div className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs font-bold text-[#0984E3] dark:text-[#00CEC9] flex items-center gap-1.5">
+                    <span>Selected Products:</span>
+                    <span className="font-mono font-black">
+                      {items.length} ({items.reduce((sum, i) => sum + i.quantity, 0)} Qty)
+                    </span>
+                  </div>
+
+                  {/* Compact, Clearly Visible Barcode Scanner Action Button */}
                   <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 rounded-xl font-semibold transition shrink-0 cursor-pointer ${
-                      selectedCategory === cat
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-                    }`}
+                    type="button"
+                    onClick={() => setIsScannerOpen(true)}
+                    className="px-3 py-1.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+                    title="Open Dedicated Multi-Barcode Scanner Page"
                   >
-                    {cat === 'all' ? 'All Items' : cat}
+                    <ScanLine className="w-4 h-4" />
+                    <span>Barcode Scanner</span>
                   </button>
-                ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsNewProductModalOpen(true)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold flex items-center gap-1 hover:bg-slate-800 cursor-pointer shadow-xs transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">New Item</span>
+                  </button>
+                </div>
               </div>
 
-              <button
-                onClick={() => setIsNewProductModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-bold shrink-0 flex items-center gap-1.5 hover:bg-slate-800 cursor-pointer"
+              <div className="flex flex-col md:flex-row items-center gap-3">
+                <div className="relative flex-1 w-full">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={productSearchQuery}
+                    onChange={(e) => handleProductSearchChange(e.target.value)}
+                    onKeyDown={handleProductSearchKeyDown}
+                    placeholder="Search products by name, SKU, or scan barcode (auto-adds to bill)..."
+                    className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                {/* Category Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0 text-xs">
+                  {categories.slice(0, 6).map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`px-3 py-1.5 rounded-xl font-semibold transition shrink-0 cursor-pointer ${
+                        selectedCategory === cat
+                          ? 'bg-[#0984E3] text-white shadow-xs'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
+                      }`}
+                    >
+                      {cat === 'all' ? 'All Categories' : cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Barcode Scan Audio Feedback Banner */}
+            {barcodeFeedback && (
+              <div
+                className={`p-3 rounded-xl border flex items-center justify-between text-xs font-medium animate-in fade-in duration-200 ${
+                  barcodeFeedback.isError
+                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                    : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                }`}
               >
-                <Plus className="w-4 h-4" />
-                <span>New Item</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-base">{barcodeFeedback.isError ? '🔊' : '✓'}</span>
+                  <span>{barcodeFeedback.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBarcodeFeedback(null)}
+                  className="text-[11px] underline opacity-70 hover:opacity-100"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {/* Mobile Segmented View Switcher: Catalog vs Cart (Zero Excessive Scrolling) */}
+            <div className="flex lg:hidden items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setMobileBillingTab('catalog')}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1 ${
+                  mobileBillingTab === 'catalog'
+                    ? 'bg-white dark:bg-[#1E272E] text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                }`}
+              >
+                <span>📦 Catalog</span>
+                <span className="text-[10px] opacity-75">({filteredProducts.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileBillingTab('cart')}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1 relative ${
+                  mobileBillingTab === 'cart'
+                    ? 'bg-white dark:bg-[#1E272E] text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                }`}
+              >
+                <span>🛒 Cart ({items.length})</span>
+                {items.length > 0 && (
+                  <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] bg-blue-600 text-white font-black">
+                    {formatCurrency(calculation.grandTotal)}
+                  </span>
+                )}
               </button>
             </div>
 
             {/* 2-Column Split: Catalog on Left, Live Cart Table on Right */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {/* Product Catalog Cards (Left 6 or 7 cols) */}
-              <div className="lg:col-span-7 bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-3">
+              <div className={`lg:col-span-7 bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-3 ${
+                mobileBillingTab === 'catalog' ? 'block' : 'hidden lg:block'
+              }`}>
                 <div className="flex items-center justify-between text-xs text-slate-500">
                   <span className="font-bold">Catalog Items ({filteredProducts.length})</span>
                   <span>Click to add item to bill</span>
@@ -1037,7 +1450,19 @@ export const BillingView: React.FC = () => {
               </div>
 
               {/* Cart Line Items Table (Right 5 cols) */}
-              <div className="lg:col-span-5 bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex flex-col justify-between space-y-4">
+              <div id="billing-cart-section" className={`lg:col-span-5 bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex flex-col justify-between space-y-4 ${
+                mobileBillingTab === 'cart' ? 'block' : 'hidden lg:flex'
+              }`}>
+                {/* Mobile back to catalog button */}
+                <div className="lg:hidden pb-1 border-b border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setMobileBillingTab('catalog')}
+                    className="text-xs text-blue-600 dark:text-blue-400 font-bold flex items-center gap-1 hover:underline cursor-pointer py-0.5"
+                  >
+                    ← Add More Items from Catalog
+                  </button>
+                </div>
                 <div className="space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
                     <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1217,7 +1642,21 @@ export const BillingView: React.FC = () => {
                       <span>Back</span>
                     </button>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={togglePrintAfterSaving}
+                        className={`hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                          printAfterSaving
+                            ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                        }`}
+                        title="Toggle automatic print modal when saving invoice"
+                      >
+                        <Printer className={`w-3.5 h-3.5 ${printAfterSaving ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
+                        <span>Print: {printAfterSaving ? 'ON' : 'OFF'}</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={handleGenerateInvoice}
@@ -1243,6 +1682,46 @@ export const BillingView: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Sticky Mobile Floating Cart Bar in Step 2 */}
+            {items.length > 0 && (
+              <div className="lg:hidden fixed bottom-16 inset-x-3 z-30 animate-in slide-in-from-bottom duration-200">
+                <div className="bg-slate-900/95 dark:bg-[#1E272E]/95 backdrop-blur-md text-white px-3.5 py-2.5 rounded-2xl shadow-2xl border border-white/10 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center shrink-0">
+                      <ShoppingBag className="w-4 h-4" />
+                    </div>
+                    <div className="truncate">
+                      <p className="text-[11px] font-bold text-slate-300 truncate">
+                        {items.length} {items.length === 1 ? 'item' : 'items'} in bill
+                      </p>
+                      <p className="text-sm font-black text-emerald-400 font-mono">
+                        {formatCurrency(calculation.grandTotal)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileBillingTab('cart');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold transition cursor-pointer"
+                    >
+                      View Cart
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleProceedToSummary}
+                      className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1 shadow-xs transition active:scale-95 cursor-pointer"
+                    >
+                      <span>Pay →</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1263,9 +1742,51 @@ export const BillingView: React.FC = () => {
               </div>
             </div>
 
+            {/* Mobile Step 3 View Switcher: Payment vs Discounts & Taxes */}
+            <div className="flex lg:hidden items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl mb-4">
+              <button
+                type="button"
+                onClick={() => setMobileStep3Tab('payment')}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1 ${
+                  mobileStep3Tab === 'payment'
+                    ? 'bg-white dark:bg-[#1E272E] text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                }`}
+              >
+                <span>💳 Payment Mode</span>
+                <span className="text-[10px] font-black text-emerald-600 dark:text-emerald-400">
+                  ({formatCurrency(calculation.grandTotal)})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileStep3Tab('discounts')}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1 ${
+                  mobileStep3Tab === 'discounts'
+                    ? 'bg-white dark:bg-[#1E272E] text-blue-600 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
+                }`}
+              >
+                <span>🏷️ Discounts & Taxes</span>
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left Column (7 cols): Additional Bill Discount, Coupons, Other Charges & Full BillSummary */}
-              <div className="lg:col-span-7 space-y-4">
+              <div className={`lg:col-span-7 space-y-4 ${
+                mobileStep3Tab === 'discounts' ? 'block' : 'hidden lg:block'
+              }`}>
+                {/* Mobile back to payment shortcut */}
+                <div className="lg:hidden pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobileStep3Tab('payment')}
+                    className="text-xs text-blue-600 dark:text-blue-400 font-bold flex items-center gap-1 hover:underline cursor-pointer py-1"
+                  >
+                    ← Back to Payment ({formatCurrency(calculation.grandTotal)})
+                  </button>
+                </div>
+
                 {/* Additional Bill-Level Discount Card (Section 2 & 3.B) */}
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1333,8 +1854,8 @@ export const BillingView: React.FC = () => {
                   )}
                 </div>
 
-                {/* Optional Coupon & Other Charges */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                {/* Optional Coupon, Charges & Toggles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                   {/* Coupon Code Input */}
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-1.5">
                     <label className="font-semibold text-slate-600 dark:text-slate-400 block text-[11px]">
@@ -1420,6 +1941,36 @@ export const BillingView: React.FC = () => {
                       )}
                     </span>
                   </div>
+
+                  {/* Print After Saving Toggle */}
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 text-[11px]">
+                        <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                        <span>Print After Saving</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={togglePrintAfterSaving}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                          printAfterSaving ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                            printAfterSaving ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <span className="text-[10px] text-slate-500 mt-1 block">
+                      {printAfterSaving ? (
+                        <span className="text-indigo-600 dark:text-indigo-400 font-medium">Auto-triggers print dialog</span>
+                      ) : (
+                        <span>Manual print only</span>
+                      )}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Professional Reusable Bill Summary Component (Section 4 & 6) */}
@@ -1431,14 +1982,27 @@ export const BillingView: React.FC = () => {
               </div>
 
               {/* Right Column (5 cols): Payment Method, Received Amount, Khata & Notes */}
-              <div className="lg:col-span-5 space-y-4">
+              <div className={`lg:col-span-5 space-y-4 ${
+                mobileStep3Tab === 'payment' ? 'block' : 'hidden lg:block'
+              }`}>
+                {/* Mobile shortcut to open discounts and tax details */}
+                <div className="lg:hidden pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobileStep3Tab('discounts')}
+                    className="text-xs text-blue-600 dark:text-blue-400 font-bold flex items-center gap-1 hover:underline cursor-pointer py-0.5"
+                  >
+                    🏷️ Add extra bill discount or review full GST breakdown →
+                  </button>
+                </div>
+
                 <div className="p-4 rounded-2xl bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-4 text-xs">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
                     Payment Method & Terms
                   </h3>
 
                   {/* Payment Mode Pills */}
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {[
                       { id: 'upi', label: 'UPI / QR', icon: QrCode },
                       { id: 'cash', label: 'Cash', icon: DollarSign },
@@ -1518,21 +2082,21 @@ export const BillingView: React.FC = () => {
             </div>
 
             {/* Navigation Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setCurrentStep(2)}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 hover:bg-slate-200 cursor-pointer"
+                className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 hover:bg-slate-200 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
                 <span>Back to Products</span>
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={handleGenerateInvoice}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition active:scale-95 cursor-pointer"
+                  className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition active:scale-95 cursor-pointer"
                 >
                   <CheckCircle className="w-4 h-4" />
                   <span>⚡ Direct Generate Invoice</span>
@@ -1541,7 +2105,7 @@ export const BillingView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleProceedToReview}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-md shadow-blue-600/20 transition cursor-pointer"
+                  className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 shadow-md shadow-blue-600/20 transition cursor-pointer"
                 >
                   <span>Final Review</span>
                   <ChevronRight className="w-4 h-4" />
@@ -1665,24 +2229,45 @@ export const BillingView: React.FC = () => {
             </div>
 
             {/* Final Action Buttons */}
-            <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setCurrentStep(3)}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 hover:bg-slate-200 cursor-pointer"
+                className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1 hover:bg-slate-200 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
                 <span>Back to Summary</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleGenerateInvoice}
-                className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-sm sm:text-base flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition transform active:scale-98 cursor-pointer"
-              >
-                <CheckCircle className="w-5 h-5" />
-                <span>Generate Invoice ({formatCurrency(calculation.grandTotal)})</span>
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={togglePrintAfterSaving}
+                  className={`w-full sm:w-auto justify-center flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                    printAfterSaving
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                  }`}
+                  title="Toggle automatic print popup upon invoice finalization"
+                >
+                  <Printer className={`w-4 h-4 ${printAfterSaving ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
+                  <span>Print after saving</span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                    printAfterSaving ? 'bg-indigo-600 text-white' : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}>
+                    {printAfterSaving ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleGenerateInvoice}
+                  className="w-full sm:w-auto justify-center px-6 py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-sm sm:text-base flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition transform active:scale-98 cursor-pointer"
+                >
+                  <CheckCircle className="w-5 h-5" />
+                  <span>Generate Invoice ({formatCurrency(calculation.grandTotal)})</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1693,7 +2278,18 @@ export const BillingView: React.FC = () => {
       {/* ========================================================================= */}
       {isSuccessModal && lastCreatedInvoice && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 text-center text-xs animate-modal-pop">
+          <div className="relative bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 text-center text-xs animate-modal-pop">
+            {/* Top-right Close / Cut Button -> Returns to Quick Billing Step 1 */}
+            <button
+              type="button"
+              onClick={handleStartNewBill}
+              aria-label="Close and return to Step 1"
+              title="Close & Return to Quick Billing Step 1"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 flex items-center justify-center transition-all shadow-xs active:scale-95 cursor-pointer"
+            >
+              <X className="w-5 h-5 stroke-[2.5]" />
+            </button>
+
             <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center animate-checkmark-pop shadow-md shadow-emerald-500/20">
               <Check className="w-9 h-9 stroke-[3]" />
             </div>
@@ -1727,6 +2323,13 @@ export const BillingView: React.FC = () => {
                 </span>
               </div>
             </div>
+
+            {printAfterSaving && (
+              <div className="px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5 font-medium">
+                <Printer className="w-3.5 h-3.5 shrink-0" />
+                <span>Invoice print dialog opened automatically</span>
+              </div>
+            )}
 
             {/* Success Action Buttons */}
             <div className="grid grid-cols-2 gap-2.5">
@@ -1834,15 +2437,13 @@ export const BillingView: React.FC = () => {
         </div>
       )}
 
-      {/* Barcode Scanner Modal */}
+      {/* Dedicated Full-Screen Multi-Barcode Scanner Page (Step 3 -> Step 5) */}
       {isScannerOpen && (
-        <BarcodeScannerModal
+        <MultiBarcodeScannerPage
           isOpen={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
-          onProductScanned={(product) => {
-            addItemToCart(product);
-            setIsScannerOpen(false);
-          }}
+          onSendProductDetails={handleReceiveMultiScannedProducts}
+          onAutoImplementProduct={handleAutoImplementScannedProduct}
         />
       )}
     </div>

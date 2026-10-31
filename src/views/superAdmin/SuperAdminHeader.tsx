@@ -64,12 +64,19 @@ export const SuperAdminHeader: React.FC<SuperAdminHeaderProps> = ({
         </button>
 
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-md shadow-blue-500/20">
-            <ShieldAlert className="w-4 h-4 text-white" />
+          <div className="h-8 rounded-xl bg-white p-0.5 border border-slate-700 flex items-center justify-center shrink-0">
+            <img
+              src="/vyaparise-logo.jpg"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+              }}
+              alt="VYAPARRISE"
+              className="h-full w-auto object-contain rounded-lg"
+            />
           </div>
           <div className="hidden sm:block">
             <div className="flex items-center gap-1.5">
-              <span className="font-black text-sm tracking-wide text-white">VYAPRIX</span>
+              <span className="font-black text-sm tracking-wide text-white">VYAPARRISE</span>
               <span className="text-[10px] font-bold text-sky-400 px-1.5 py-0.2 bg-sky-500/10 rounded border border-sky-500/20">
                 SUPER ADMIN
               </span>

@@ -766,7 +766,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>(DEFAULT_AUDIT_LOGS);
   const [backups, setBackups] = useState<PlatformBackup[]>(DEFAULT_BACKUPS);
   const [settings, setSettings] = useState<PlatformSettings>({
-    platformName: 'VYAPRIX',
+    platformName: 'VYAPARRISE',
     supportEmail: 'gbdeveloper123@gmail.com',
     supportPhone: '+91 98765 43210',
     officialCompany: 'GOLDEN BAZAAR Infotech Pvt Ltd',
@@ -775,7 +775,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
     defaultTrialDays: 14,
     defaultPlanId: 'starter',
     maintenanceMode: false,
-    maintenanceNotice: 'VYAPRIX is undergoing scheduled maintenance.',
+    maintenanceNotice: 'VYAPARRISE is undergoing scheduled maintenance.',
     allowedRegistration: true,
   });
   const [campaigns, setCampaigns] = useState<MarketingCampaign[]>([

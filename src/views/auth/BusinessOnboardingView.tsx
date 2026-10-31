@@ -105,12 +105,22 @@ export const BusinessOnboardingView: React.FC<BusinessOnboardingViewProps> = ({
     <div className="min-h-screen w-full flex items-center justify-center p-3 sm:p-6 bg-gradient-to-br from-[#F5F6FA] via-[#FFFFFF] to-[#E7F3FB] dark:from-[#12181F] dark:via-[#182026] dark:to-[#1E272E] text-[#2D3436] dark:text-[#F5F6FA] font-sans selection:bg-[#0984E3] selection:text-white">
       <div className="w-full max-w-2xl bg-white dark:bg-[#1E272E] rounded-3xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xl p-6 sm:p-10 space-y-6">
         {/* Top Header & Brand */}
-        <div className="text-center space-y-1">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] text-xs font-bold mb-1">
+        <div className="text-center space-y-2 flex flex-col items-center">
+          <div className="h-14 rounded-2xl bg-white p-1 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center justify-center">
+            <img
+              src="/vyaparise-logo.jpg"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+              }}
+              alt="VYAPARRISE Logo"
+              className="h-full w-auto object-contain rounded-xl"
+            />
+          </div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] text-xs font-bold">
             <Sparkles className="w-3.5 h-3.5" /> First-Time Business Setup
           </div>
           <h1 className="text-2xl sm:text-3xl font-black text-[#2D3436] dark:text-white">
-            Welcome to VYAPRIX, {user.name}!
+            Welcome to VYAPARRISE, {user.name}!
           </h1>
           <p className="text-xs sm:text-sm text-[#636E72] dark:text-[#B2BEC3]">
             Let's configure your store settings in 4 simple steps.
@@ -192,13 +202,14 @@ export const BusinessOnboardingView: React.FC<BusinessOnboardingViewProps> = ({
                   onChange={(e) => setBusinessType(e.target.value)}
                   className="w-full h-10 px-3 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
                 >
-                  <option value="Retail">Retail Store / Kirana</option>
-                  <option value="Wholesale">Wholesale & Distribution</option>
+                  <option value="retailer">Retail Shop / Kirana</option>
+                  <option value="restaurant">Restaurant / Cafe / Food POS</option>
+                  <option value="wholesaler">Wholesale & Distribution</option>
                   <option value="Retail & Wholesale">Retail & Wholesale</option>
                   <option value="Pharmacy">Pharmacy / Medical</option>
                   <option value="Electronics">Electronics & Hardware</option>
                   <option value="Apparel">Textiles & Garments</option>
-                  <option value="Services">Services & Repairs</option>
+                  <option value="service">Services & Repairs</option>
                 </select>
               </div>
 
@@ -452,7 +463,7 @@ export const BusinessOnboardingView: React.FC<BusinessOnboardingViewProps> = ({
                 You're all set!
               </h2>
               <p className="text-xs sm:text-sm text-[#636E72] dark:text-[#B2BEC3] max-w-md mx-auto">
-                Your VYAPRIX business workspace for{' '}
+                Your VYAPARRISE business workspace for{' '}
                 <span className="font-bold text-[#2D3436] dark:text-white">{businessName}</span> is
                 configured and ready for fast GST billing, inventory, and Khata.
               </p>

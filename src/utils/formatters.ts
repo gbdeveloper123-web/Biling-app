@@ -214,7 +214,7 @@ export function generateWhatsAppBillUrl(
       grandTotal
     )}* is ready.\n${
       upiId ? `\n💳 *Pay via UPI:* ${upiId}\n` : ''
-    }\nThank you for choosing us.\n\n_Generated with VYAPRIX • Powered by GOLDEN BAZAAR_`
+    }\nThank you for choosing us.\n\n_Generated with VYAPARRISE • Powered by GOLDEN BAZAAR_`
   );
   return cleanPhone ? `https://wa.me/${cleanPhone}?text=${text}` : `https://wa.me/?text=${text}`;
 }
@@ -235,7 +235,7 @@ export function generateWhatsAppKhataReminderUrl(
       dueAmount
     )}*.\n\nPlease clear the payment at your earliest convenience.${
       upiId ? `\n\n📲 *UPI ID for instant payment:* \n${upiId}` : ''
-    }\n\nThank you for your valued business!\n\n_Generated with VYAPRIX • Powered by GOLDEN BAZAAR_`
+    }\n\nThank you for your valued business!\n\n_Generated with VYAPARRISE • Powered by GOLDEN BAZAAR_`
   );
   return cleanPhone ? `https://wa.me/${cleanPhone}?text=${text}` : `https://wa.me/?text=${text}`;
 }

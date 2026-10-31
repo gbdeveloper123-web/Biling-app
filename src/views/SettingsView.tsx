@@ -19,11 +19,22 @@ import {
   Globe,
   ScanLine,
   Check,
+  Shield,
+  GitBranch,
+  ArrowRight,
+  Lock,
+  CheckCircle2,
+  RefreshCw,
+  Layers,
+  LogOut,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { INDIAN_STATES } from '../utils/formatters';
-import { BusinessType, InvoiceTemplateId } from '../types';
+import { BusinessType, InvoiceTemplateId, SubscriptionTier } from '../types';
 import { SUPPORTED_LANGUAGES, SupportedLanguage } from '../utils/translations';
+import { EntitlementGuard, EntitlementBanner } from '../components/EntitlementGuard';
+import { FEATURE_METADATA, SubscriptionPlanId, UserCustomClaims } from '../types/entitlement';
+import { getStoredCustomClaims, syncUserCustomClaims } from '../services/entitlementClient';
 
 export const SettingsView: React.FC = () => {
   const {
@@ -39,10 +50,88 @@ export const SettingsView: React.FC = () => {
     setLanguage,
     barcodeScannerEnabled,
     setBarcodeScannerEnabled,
+    logoutUser,
     t,
   } = useShop();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'language' | 'pos' | 'display' | 'invoice' | 'bank' | 'backup'>('profile');
+  const [activeTab, setActiveTab] = useState<
+    'profile' | 'language' | 'pos' | 'display' | 'invoice' | 'bank' | 'backup' | 'subscription' | 'branches'
+  >('profile');
+
+  // Custom Claims & Subscription Entitlements
+  const [claims, setClaims] = useState<UserCustomClaims | null>(() => getStoredCustomClaims());
+  const [syncingClaims, setSyncingClaims] = useState(false);
+  const [branchLocations, setBranchLocations] = useState<any[]>([]);
+  const [loadingBranches, setLoadingBranches] = useState(false);
+  const [transferStatus, setTransferStatus] = useState<string | null>(null);
+
+  // Auto-sync claims on mount
+  React.useEffect(() => {
+    syncUserCustomClaims().then((c) => {
+      if (c) setClaims(c);
+    });
+  }, [business.plan]);
+
+  // Load branches when branches tab is activated
+  React.useEffect(() => {
+    if (activeTab === 'branches') {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      setLoadingBranches(true);
+      fetch('/api/branch/locations', {
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data.branches) setBranchLocations(data.branches);
+        })
+        .catch((err) => console.warn('Branch fetch failed', err))
+        .finally(() => setLoadingBranches(false));
+    }
+  }, [activeTab]);
+
+  const handleRefreshClaims = async () => {
+    setSyncingClaims(true);
+    const updated = await syncUserCustomClaims();
+    if (updated) setClaims(updated);
+    setSyncingClaims(false);
+  };
+
+  const handlePlanSwitch = async (newPlan: SubscriptionPlanId) => {
+    updateBusiness({ plan: newPlan as SubscriptionTier });
+    setSavedSuccess(true);
+    setTimeout(() => setSavedSuccess(false), 2500);
+    // Refresh claims
+    setTimeout(() => {
+      handleRefreshClaims();
+    }, 200);
+  };
+
+  const handleSimulateTransfer = async () => {
+    const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+    try {
+      const res = await fetch('/api/branch/transfer', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          sourceBranchId: 'br_main',
+          targetBranchId: 'br_east',
+          items: [{ sku: 'PROD_01', quantity: 25 }],
+          transferMemo: 'Stock replenishment for weekend sale',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setTransferStatus(`✅ Transfer ${data.transfer.id} dispatched!`);
+      } else {
+        setTransferStatus(`❌ Transfer blocked: ${data.message || data.error}`);
+      }
+    } catch (e: any) {
+      setTransferStatus(`Error: ${e.message}`);
+    }
+  };
 
   // Business Profile Form
   const [name, setName] = useState(business.name);
@@ -172,11 +261,27 @@ export const SettingsView: React.FC = () => {
           </p>
         </div>
 
-        {savedSuccess && (
-          <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 rounded-xl text-xs font-bold animate-in fade-in">
-            <CheckCircle className="w-4 h-4" /> Changes Saved!
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {savedSuccess && (
+            <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 rounded-xl text-xs font-bold animate-in fade-in">
+              <CheckCircle className="w-4 h-4" /> Changes Saved!
+            </span>
+          )}
+
+          <div className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+            {business.name} • Plan:{' '}
+            <span className="text-[#0984E3] dark:text-[#00CEC9] uppercase">{business.plan}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={logoutUser}
+            className="px-3.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Log Out</span>
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
@@ -254,6 +359,31 @@ export const SettingsView: React.FC = () => {
         >
           Backup & Security
         </button>
+        <button
+          onClick={() => setActiveTab('subscription')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'subscription'
+              ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs'
+              : 'text-blue-600 dark:text-cyan-400 bg-blue-50/60 dark:bg-blue-950/30 hover:bg-blue-100 dark:hover:bg-blue-900/50'
+          }`}
+        >
+          <Shield className="w-3.5 h-3.5" />
+          Subscription & Claims
+          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-white/20 font-black uppercase">
+            {business.plan}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('branches')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            activeTab === 'branches'
+              ? 'bg-[#0984E3] text-white shadow-xs'
+              : 'text-[#636E72] dark:text-[#B2BEC3] hover:bg-[#F5F6FA] dark:hover:bg-[#202B33]'
+          }`}
+        >
+          <GitBranch className="w-3.5 h-3.5" />
+          Multi-Branch & Warehouses
+        </button>
       </div>
 
       {/* Content Form */}
@@ -268,7 +398,7 @@ export const SettingsView: React.FC = () => {
                   Language & Regional Settings (भाषा और क्षेत्रीय भाषा विकल्प)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-[#B2BEC3] mt-1">
-                  Choose your preferred language. VYAPRIX supports English, Hindi, Hinglish, Urdu, and major Indian languages.
+                  Choose your preferred language. VYAPARRISE supports English, Hindi, Hinglish, Urdu, and major Indian languages.
                 </p>
               </div>
 
@@ -700,7 +830,7 @@ export const SettingsView: React.FC = () => {
                     </div>
                     <div className="h-2 w-full rounded bg-gradient-to-r from-[#0984E3] to-[#00CEC9] mb-2" />
                     <p className="text-[11px] text-[#636E72]">
-                      VYAPRIX Signature style. Electric Blue accent header, sleek borders, and subtle total highlight box.
+                      VYAPARRISE Signature style. Electric Blue accent header, sleek borders, and subtle total highlight box.
                     </p>
                   </div>
 
@@ -1020,7 +1150,336 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
 
-          {activeTab !== 'backup' && (
+          {/* Subscription & Backend Custom Claims Tab */}
+          {activeTab === 'subscription' && (
+            <div className="space-y-6">
+              {/* Claims Overview Banner */}
+              <div className="p-5 rounded-2xl bg-gradient-to-r from-blue-900/20 via-sky-900/15 to-indigo-900/20 border border-blue-500/30 dark:border-blue-500/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="p-3 rounded-2xl bg-[#0984E3] text-white shadow-md">
+                    <Shield className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                        {claims?.planName || `${business.plan.toUpperCase()} Plan`}
+                      </h3>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 uppercase">
+                        {claims?.subscriptionStatus || 'Active'}
+                      </span>
+                      {claims?.isSuperAdmin && (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+                          PLATFORM OWNER
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Account: <strong>{claims?.email || business.email}</strong> • Tenant ID: <code className="font-mono text-blue-600 dark:text-cyan-400">{claims?.businessId || business.id}</code>
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleRefreshClaims}
+                  disabled={syncingClaims}
+                  className="px-4 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-blue-500 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2 transition disabled:opacity-50 self-start md:self-auto cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-blue-500 ${syncingClaims ? 'animate-spin' : ''}`} />
+                  <span>{syncingClaims ? 'Syncing Claims...' : 'Verify Backend Claims'}</span>
+                </button>
+              </div>
+
+              {/* Active Quota & Custom Claims Telemetry */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {/* 1. AI Usage Quota */}
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      Goldnifi AI Monthly Quota
+                    </span>
+                    <span className="text-blue-600 dark:text-cyan-400 font-mono">
+                      {claims?.usage.aiRequestsThisMonth ?? 0} / {claims?.limits.maxAiRequestsPerMonth ? claims.limits.maxAiRequestsPerMonth : '∞'}
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full transition-all duration-300"
+                      style={{
+                        width: `${
+                          claims?.limits.maxAiRequestsPerMonth
+                            ? Math.min(100, ((claims.usage.aiRequestsThisMonth || 0) / claims.limits.maxAiRequestsPerMonth) * 100)
+                            : 10
+                        }%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1.5">
+                    Protected by <code>entitlementGuard('ai_usage')</code>
+                  </p>
+                </div>
+
+                {/* 2. Invoices Allowance */}
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+                    <span>GST Invoices Limit</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-mono font-bold">
+                      {claims?.limits.maxInvoicesPerMonth === 0 ? 'Unlimited' : `${claims?.limits.maxInvoicesPerMonth}/mo`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Monthly invoices created: <strong>{claims?.usage.invoicesThisMonth ?? 0}</strong>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1.5">Zero per-invoice surcharges</p>
+                </div>
+
+                {/* 3. Branch & Staff Limits */}
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    <span>Branches Allowed</span>
+                    <span className="text-blue-600 dark:text-cyan-400 font-mono font-bold">
+                      {claims?.limits.maxBranches || 1} Counters
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
+                    <span>Staff RBAC Users</span>
+                    <span className="text-blue-600 dark:text-cyan-400 font-mono font-bold">
+                      {claims?.limits.maxStaffUsers || 1} Accounts
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1.5">
+                    Enforced server-side in <code>entitlementGuard</code>
+                  </p>
+                </div>
+              </div>
+
+              {/* Verified Feature Entitlements Checklist */}
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider mb-2">
+                  Active Verified Entitlements in Custom Claims Token
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {(Object.keys(FEATURE_METADATA) as (keyof typeof FEATURE_METADATA)[]).map((feat) => {
+                    const isGranted = claims?.entitlements.includes(feat);
+                    const meta = FEATURE_METADATA[feat];
+                    return (
+                      <div
+                        key={feat}
+                        className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
+                          isGranted
+                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/50 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 truncate">
+                          {isGranted ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                          ) : (
+                            <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
+                          <span className="font-semibold truncate">{meta.title}</span>
+                        </div>
+                        <span className="text-[10px] uppercase font-bold ml-1 shrink-0">
+                          {isGranted ? 'ACTIVE' : meta.minPlan}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Plan Switcher / Upgrade Grid */}
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Subscription Plan Selection (Interactive Guard Test)
+                    </h4>
+                    <p className="text-xs text-slate-500">
+                      Switch plans below to instantly test how <code>entitlementGuard</code> dynamically permits or blocks advanced features.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  {/* Plan 1: Free */}
+                  <div
+                    className={`p-4 rounded-2xl border transition flex flex-col justify-between ${
+                      business.plan === 'free'
+                        ? 'border-blue-500 bg-blue-50/20 dark:bg-blue-950/20 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white">Free Starter</span>
+                        <span className="text-xs font-mono font-bold text-slate-500">₹0</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mb-3">Basic billing for micro retail shops.</p>
+                      <ul className="text-xs space-y-1.5 text-slate-600 dark:text-slate-400">
+                        <li>• 30 Invoices/month</li>
+                        <li>• Hardware barcode scan</li>
+                        <li className="text-rose-500">• ❌ No Goldnifi AI</li>
+                        <li className="text-rose-500">• ❌ No GST Portal filing</li>
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={business.plan === 'free'}
+                      onClick={() => handlePlanSwitch('free')}
+                      className="mt-4 w-full py-2 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition cursor-pointer"
+                    >
+                      {business.plan === 'free' ? 'Current Plan' : 'Select Free'}
+                    </button>
+                  </div>
+
+                  {/* Plan 2: Starter Retail */}
+                  <div
+                    className={`p-4 rounded-2xl border transition flex flex-col justify-between ${
+                      business.plan === 'starter'
+                        ? 'border-blue-500 bg-blue-50/20 dark:bg-blue-950/20 ring-2 ring-blue-500/20'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white">Starter Retail</span>
+                        <span className="text-xs font-mono font-bold text-blue-600 dark:text-cyan-400">₹149/mo</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mb-3">Popular for fast retail billing.</p>
+                      <ul className="text-xs space-y-1.5 text-slate-600 dark:text-slate-400">
+                        <li className="text-emerald-600 font-semibold">• Unlimited GST Invoices</li>
+                        <li className="text-emerald-600 font-semibold">• 50 Goldnifi AI queries/mo</li>
+                        <li>• WhatsApp bills & reminders</li>
+                        <li className="text-rose-500">• ❌ Multi-branch locked</li>
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={business.plan === 'starter'}
+                      onClick={() => handlePlanSwitch('starter')}
+                      className="mt-4 w-full py-2 rounded-xl text-xs font-bold bg-[#0984E3] hover:bg-[#0770C2] text-white disabled:opacity-40 transition cursor-pointer"
+                    >
+                      {business.plan === 'starter' ? 'Current Plan' : 'Select Starter'}
+                    </button>
+                  </div>
+
+                  {/* Plan 3: Business Pro */}
+                  <div
+                    className={`p-4 rounded-2xl border transition flex flex-col justify-between relative ${
+                      business.plan === 'business'
+                        ? 'border-blue-500 bg-blue-50/30 dark:bg-blue-950/30 ring-2 ring-blue-500'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <span className="absolute -top-2.5 right-4 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-extrabold uppercase tracking-wide">
+                      Recommended
+                    </span>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white">Business Pro</span>
+                        <span className="text-xs font-mono font-bold text-blue-600 dark:text-cyan-400">₹299/mo</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mb-3">Full GST filing, AI & multi-branch.</p>
+                      <ul className="text-xs space-y-1.5 text-slate-600 dark:text-slate-400">
+                        <li className="text-emerald-600 font-semibold">• Full Goldnifi AI (250 queries)</li>
+                        <li className="text-emerald-600 font-semibold">• GST Portal JSON filing</li>
+                        <li className="text-emerald-600 font-semibold">• 2 Branch stores network</li>
+                        <li>• 5 Staff RBAC accounts</li>
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={business.plan === 'business'}
+                      onClick={() => handlePlanSwitch('business')}
+                      className="mt-4 w-full py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 text-white disabled:opacity-40 transition cursor-pointer"
+                    >
+                      {business.plan === 'business' ? 'Current Plan' : 'Select Business Pro'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Multi-Branch & Warehouses Tab (Protected by EntitlementGuard) */}
+          {activeTab === 'branches' && (
+            <EntitlementGuard feature="multi_branch">
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <GitBranch className="w-4 h-4 text-[#0984E3]" />
+                    Multi-Branch & Warehouse Network Management
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Verified through <code>entitlementGuard('multi_branch')</code> middleware on <code>/api/branch/*</code>.
+                  </p>
+                </div>
+
+                {loadingBranches ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    Loading branch counters from secured backend...
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {branchLocations.map((br) => (
+                        <div
+                          key={br.id}
+                          className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 flex items-start justify-between"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-bold text-sm text-slate-900 dark:text-white">{br.name}</h4>
+                              {br.isPrimary && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
+                                  Primary
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">{br.city} • {br.posCounters} POS Terminals</p>
+                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-2 font-medium">
+                              ● Synchronized {new Date(br.inventorySyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          </div>
+                          <span className="text-xs font-mono font-bold px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-800">
+                            {br.activeStaff} Staff
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Stock Transfer Action */}
+                    <div className="p-4 rounded-2xl bg-blue-50/50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                          Inter-Branch Stock Replenishment Memo
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Dispatches verified stock movement between Flagship Counter and Bandra Branch.
+                        </p>
+                        {transferStatus && (
+                          <p className="text-xs font-bold mt-1.5 text-blue-600 dark:text-cyan-400">
+                            {transferStatus}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSimulateTransfer}
+                        className="px-4 py-2 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-bold shrink-0 transition"
+                      >
+                        Dispatch Test Transfer Memo
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </EntitlementGuard>
+          )}
+
+          {activeTab !== 'backup' && activeTab !== 'subscription' && activeTab !== 'branches' && (
             <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="submit"

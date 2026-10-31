@@ -21,10 +21,18 @@ export async function askAiAssistant(
   prompt: string,
   context: BusinessContextSummary
 ): Promise<string> {
+  const token =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token')
+      : null;
+
   try {
     const res = await fetch('/api/ai/assistant', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({ prompt, businessContext: context }),
     });
 
@@ -33,6 +41,9 @@ export async function askAiAssistant(
       if (data.answer) {
         return data.answer;
       }
+    } else if (res.status === 403 || res.status === 429 || res.status === 402) {
+      const errData = await res.json();
+      return `⚠️ **Subscription Notice**: ${errData.message || 'Access to Goldnifi AI requires an upgraded subscription plan.'}\n\n👉 [Click here to view plans and upgrade](/settings?tab=subscription)`;
     }
   } catch (err) {
     console.warn('API assistant error, using local business analytics engine fallback', err);
@@ -43,10 +54,18 @@ export async function askAiAssistant(
 }
 
 export async function getProductAiSuggestions(productName: string, category?: string) {
+  const token =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token')
+      : null;
+
   try {
     const res = await fetch('/api/ai/suggest-product', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({ productName, category }),
     });
 

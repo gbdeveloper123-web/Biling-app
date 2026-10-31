@@ -16,11 +16,18 @@ import {
   PurchaseReturn,
   ThemeMode,
   SmtpSettings,
+  BarcodeFormat,
+  BarcodeHistoryEntry,
 } from '../types';
 import { AuthUser, OnboardingPayload } from '../types/auth';
 import { SupportedLanguage, TRANSLATIONS } from '../utils/translations';
 import { offlineSyncManager } from '../services/offlineSyncManager';
 import { detectPlatform, PlatformType } from '../services/platformService';
+import {
+  detectBarcodeFormat,
+  validateBarcodeValue,
+  generateInternalBarcode,
+} from '../utils/barcodeEngine';
 import {
   INITIAL_BUSINESS,
   INITIAL_PRODUCTS,
@@ -48,6 +55,7 @@ export type AppView =
   | 'returns'
   | 'reports'
   | 'gst'
+  | 'barcode_manager'
   | 'staff'
   | 'notifications'
   | 'ai_assistant'
@@ -80,6 +88,7 @@ interface ShopContextType {
   stockMovements: StockMovement[];
   salesReturns: SalesReturn[];
   purchaseReturns: PurchaseReturn[];
+  barcodeHistory: BarcodeHistoryEntry[];
 
   // Navigation & UI
   activeView: AppView;
@@ -108,6 +117,22 @@ interface ShopContextType {
   addProduct: (p: Omit<Product, 'id' | 'businessId' | 'createdAt' | 'updatedAt'>) => Product;
   updateProduct: (id: string, p: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
+  assignProductBarcode: (
+    productId: string,
+    barcodeValue: string,
+    format: BarcodeFormat,
+    isInternal?: boolean,
+    allowOverwrite?: boolean,
+    notes?: string
+  ) => { success: boolean; error?: string; product?: Product };
+  bulkGenerateBarcodes: (
+    productIds: string[],
+    format?: BarcodeFormat
+  ) => { generatedCount: number; skippedCount: number };
+  deactivateProductBarcode: (productId: string, reason?: string) => void;
+  recordBarcodeHistory: (
+    entry: Omit<BarcodeHistoryEntry, 'id' | 'businessId' | 'createdAt' | 'createdBy'>
+  ) => void;
   adjustStock: (
     productId: string,
     quantityChange: number,
@@ -259,6 +284,27 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_movements`);
     return saved ? JSON.parse(saved) : [];
+  });
+
+  const [barcodeHistory, setBarcodeHistory] = useState<BarcodeHistoryEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_barcode_history`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    // Seed initial history from existing products that have barcodes
+    return INITIAL_PRODUCTS.filter((p) => p.barcode).map((p, idx) => ({
+      id: `bh_init_${idx + 1}`,
+      businessId: INITIAL_BUSINESS.id,
+      productId: p.id,
+      productName: p.name,
+      sku: p.sku,
+      barcodeValue: p.barcode,
+      barcodeFormat: detectBarcodeFormat(p.barcode),
+      action: 'assigned' as const,
+      createdBy: INITIAL_STAFF[0]?.name || 'Owner',
+      createdAt: p.createdAt || new Date().toISOString(),
+      notes: 'Manufacturer / Initial Inventory Barcode',
+    }));
   });
 
   const [salesReturns, setSalesReturns] = useState<SalesReturn[]>([]);
@@ -520,6 +566,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(`${STORAGE_KEY}_notif`, JSON.stringify(notifications));
     localStorage.setItem(`${STORAGE_KEY}_logs`, JSON.stringify(activityLogs));
     localStorage.setItem(`${STORAGE_KEY}_movements`, JSON.stringify(stockMovements));
+    localStorage.setItem(`${STORAGE_KEY}_barcode_history`, JSON.stringify(barcodeHistory));
     localStorage.setItem(`${STORAGE_KEY}_dark`, JSON.stringify(darkMode));
   }, [
     business,
@@ -535,6 +582,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     notifications,
     activityLogs,
     stockMovements,
+    barcodeHistory,
     darkMode,
   ]);
 
@@ -573,7 +621,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // 1. Create Invoice
   const createInvoice = (invData: Omit<Invoice, 'id' | 'createdAt' | 'businessId'>): Invoice => {
     const newId = 'inv_' + Date.now();
-    const newInvoice: Invoice = {
+    const rawInvoice: Invoice = {
       ...invData,
       id: newId,
       businessId: business.id,
@@ -581,6 +629,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdByName: currentStaff.name,
       createdByStaffId: currentStaff.id,
     };
+
+    // Strip any accidental undefined fields so Firestore and localStorage are always valid
+    const newInvoice: Invoice = Object.fromEntries(
+      Object.entries(rawInvoice).filter(([_, v]) => v !== undefined)
+    ) as Invoice;
 
     // 1. Add to invoices
     setInvoices((prev) => [newInvoice, ...prev]);
@@ -783,18 +836,54 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     logActivity(`Cancelled Invoice ${inv.invoiceNo}`, `Reason: ${reason}`);
   };
 
-  // 3. Products CRUD
+  // 3. Products CRUD & Barcode Operations
+  const recordBarcodeHistory = (
+    entryData: Omit<BarcodeHistoryEntry, 'id' | 'businessId' | 'createdAt' | 'createdBy'>
+  ) => {
+    const newEntry: BarcodeHistoryEntry = {
+      ...entryData,
+      id: 'bh_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      businessId: business.id,
+      createdBy: currentStaff.name,
+      createdAt: new Date().toISOString(),
+    };
+    setBarcodeHistory((prev) => [newEntry, ...prev]);
+    offlineSyncManager.enqueueBarcodeHistory(business.id, newEntry).catch(() => {});
+  };
+
   const addProduct = (
     pData: Omit<Product, 'id' | 'businessId' | 'createdAt' | 'updatedAt'>
   ): Product => {
+    const cleanBarcode = (pData.barcode || '').trim();
+    const detectedFmt = cleanBarcode ? pData.barcodeFormat || detectBarcodeFormat(cleanBarcode) : undefined;
+    const nowIso = new Date().toISOString();
+
     const newProd: Product = {
       ...pData,
-      id: 'prod_' + Date.now(),
+      barcode: cleanBarcode,
+      ...(detectedFmt ? { barcodeFormat: detectedFmt } : {}),
+      barcodeStatus: cleanBarcode ? pData.barcodeStatus || 'active' : undefined,
+      barcodeCreatedAt: cleanBarcode ? nowIso : undefined,
+      id: 'prod_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
       businessId: business.id,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     setProducts((prev) => [newProd, ...prev]);
+
+    offlineSyncManager.enqueueProduct(business.id, newProd).catch(() => {});
+
+    if (cleanBarcode && detectedFmt) {
+      recordBarcodeHistory({
+        productId: newProd.id,
+        productName: newProd.name,
+        sku: newProd.sku,
+        barcodeValue: cleanBarcode,
+        barcodeFormat: detectedFmt,
+        action: pData.isInternalBarcode ? 'generated' : 'scanned_new',
+        notes: 'Registered during product creation',
+      });
+    }
 
     // Initial stock movement
     if (newProd.stock > 0) {
@@ -810,7 +899,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
           stockAfter: newProd.stock,
           reason: 'Initial Opening Stock',
           createdBy: currentStaff.name,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
         },
         ...sm,
       ]);
@@ -824,13 +913,23 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setProducts((prev) =>
       prev.map((p) => {
         if (p.id === id) {
-          const updated = { ...p, ...pData, updatedAt: new Date().toISOString() };
+          const updated: Product = { ...p, ...pData, updatedAt: new Date().toISOString() };
+          if (pData.barcode !== undefined) {
+            const cleanCode = pData.barcode.trim();
+            updated.barcode = cleanCode;
+            if (cleanCode) {
+              updated.barcodeFormat = pData.barcodeFormat || detectBarcodeFormat(cleanCode);
+              updated.barcodeStatus = pData.barcodeStatus || 'active';
+              updated.barcodeCreatedAt = p.barcodeCreatedAt || new Date().toISOString();
+            }
+          }
           // Re-evaluate stock status
           if (pData.stock !== undefined || pData.minStockLevel !== undefined) {
             const stock = pData.stock !== undefined ? pData.stock : p.stock;
             const min = pData.minStockLevel !== undefined ? pData.minStockLevel : p.minStockLevel;
             updated.status = stock === 0 ? 'out_of_stock' : stock <= min ? 'low_stock' : 'in_stock';
           }
+          offlineSyncManager.enqueueProduct(business.id, updated).catch(() => {});
           return updated;
         }
         return p;
@@ -842,6 +941,164 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const deleteProduct = (id: string) => {
     setProducts((prev) => prev.filter((p) => p.id !== id));
     logActivity(`Deleted Product`, `Product ID: ${id}`);
+  };
+
+  const assignProductBarcode = (
+    productId: string,
+    barcodeValue: string,
+    format: BarcodeFormat,
+    isInternal = false,
+    allowOverwrite = false,
+    notes?: string
+  ): { success: boolean; error?: string; product?: Product } => {
+    const targetProduct = products.find((p) => p.id === productId);
+    if (!targetProduct) {
+      return { success: false, error: 'Product not found in inventory.' };
+    }
+
+    // Protect manufacturer barcode unless safe regeneration is explicitly confirmed
+    const hasExistingManufacturerBarcode =
+      targetProduct.barcode &&
+      targetProduct.barcode.trim().length > 0 &&
+      targetProduct.barcodeStatus !== 'inactive' &&
+      !targetProduct.isInternalBarcode;
+
+    if (hasExistingManufacturerBarcode && !allowOverwrite) {
+      return {
+        success: false,
+        error: `Product "${targetProduct.name}" already has an active manufacturer barcode (${targetProduct.barcode}). Manufacturer barcodes are protected from accidental overwrite.`,
+      };
+    }
+
+    const validation = validateBarcodeValue(barcodeValue, format, products, productId);
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
+    }
+
+    const nowIso = new Date().toISOString();
+    const hadPrevious = !!(targetProduct.barcode && targetProduct.barcode.trim());
+    const updatedProduct: Product = {
+      ...targetProduct,
+      barcode: validation.normalizedValue,
+      barcodeFormat: format,
+      barcodeStatus: 'active',
+      barcodeCreatedAt: nowIso,
+      isInternalBarcode: isInternal,
+      updatedAt: nowIso,
+    };
+
+    setProducts((prev) => prev.map((p) => (p.id === productId ? updatedProduct : p)));
+    offlineSyncManager.enqueueProduct(business.id, updatedProduct).catch(() => {});
+
+    recordBarcodeHistory({
+      productId: updatedProduct.id,
+      productName: updatedProduct.name,
+      sku: updatedProduct.sku,
+      barcodeValue: validation.normalizedValue,
+      barcodeFormat: format,
+      action: hadPrevious ? 'regenerated' : isInternal ? 'generated' : 'assigned',
+      notes: notes || (isInternal ? 'Internal store barcode generated' : 'Manual barcode assigned'),
+    });
+
+    logActivity(
+      `Assigned Barcode (${format})`,
+      `${updatedProduct.name} → ${validation.normalizedValue}`
+    );
+
+    return { success: true, product: updatedProduct };
+  };
+
+  const bulkGenerateBarcodes = (
+    productIds: string[],
+    format: BarcodeFormat = 'CODE128'
+  ): { generatedCount: number; skippedCount: number } => {
+    let generatedCount = 0;
+    let skippedCount = 0;
+    const nowIso = new Date().toISOString();
+    const newHistoryItems: BarcodeHistoryEntry[] = [];
+
+    setProducts((prev) => {
+      const workingList = [...prev];
+      for (let i = 0; i < workingList.length; i++) {
+        const prod = workingList[i];
+        if (!productIds.includes(prod.id)) continue;
+
+        // Never overwrite an active existing barcode during bulk generation
+        if (prod.barcode && prod.barcode.trim().length > 0 && prod.barcodeStatus !== 'inactive') {
+          skippedCount++;
+          continue;
+        }
+
+        const generated = generateInternalBarcode(prod.id, workingList, format);
+        const updated: Product = {
+          ...prod,
+          barcode: generated.barcodeValue,
+          barcodeFormat: generated.format,
+          barcodeStatus: 'active',
+          barcodeCreatedAt: nowIso,
+          isInternalBarcode: true,
+          updatedAt: nowIso,
+        };
+        workingList[i] = updated;
+        generatedCount++;
+
+        offlineSyncManager.enqueueProduct(business.id, updated).catch(() => {});
+
+        const histEntry: BarcodeHistoryEntry = {
+          id: `bh_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 5)}`,
+          businessId: business.id,
+          productId: updated.id,
+          productName: updated.name,
+          sku: updated.sku,
+          barcodeValue: generated.barcodeValue,
+          barcodeFormat: generated.format,
+          action: 'generated',
+          createdBy: currentStaff.name,
+          createdAt: nowIso,
+          notes: `Bulk generated (${generated.format})`,
+        };
+        newHistoryItems.push(histEntry);
+        offlineSyncManager.enqueueBarcodeHistory(business.id, histEntry).catch(() => {});
+      }
+      return workingList;
+    });
+
+    if (newHistoryItems.length > 0) {
+      setBarcodeHistory((prev) => [...newHistoryItems, ...prev]);
+      logActivity(
+        `Bulk Generated Barcodes`,
+        `Generated ${generatedCount} barcodes (${format}), skipped ${skippedCount} existing.`
+      );
+    }
+
+    return { generatedCount, skippedCount };
+  };
+
+  const deactivateProductBarcode = (productId: string, reason = 'Deactivated by admin') => {
+    const target = products.find((p) => p.id === productId);
+    if (!target || !target.barcode) return;
+
+    const nowIso = new Date().toISOString();
+    const updated: Product = {
+      ...target,
+      barcodeStatus: 'inactive',
+      updatedAt: nowIso,
+    };
+
+    setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
+    offlineSyncManager.enqueueProduct(business.id, updated).catch(() => {});
+
+    recordBarcodeHistory({
+      productId: target.id,
+      productName: target.name,
+      sku: target.sku,
+      barcodeValue: target.barcode,
+      barcodeFormat: target.barcodeFormat || detectBarcodeFormat(target.barcode),
+      action: 'deactivated',
+      notes: reason,
+    });
+
+    logActivity(`Deactivated Barcode`, `${target.name} (${target.barcode}) — ${reason}`);
   };
 
   // 4. Stock Operations
@@ -1151,7 +1408,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     port: 465,
     email: business.email || 'apexretail.mumbai@gmail.com',
     appPassword: '',
-    senderName: business.name || 'VYAPRIX Business',
+    senderName: business.name || 'VYAPARRISE Business',
     secure: true,
   }), [business.email, business.name]);
 
@@ -1403,6 +1660,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         stockMovements,
         salesReturns,
         purchaseReturns,
+        barcodeHistory,
         activeView,
         setActiveView,
         goBack,
@@ -1427,6 +1685,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addProduct,
         updateProduct,
         deleteProduct,
+        assignProductBarcode,
+        bulkGenerateBarcodes,
+        deactivateProductBarcode,
+        recordBarcodeHistory,
         adjustStock,
         addPurchase,
         addCustomer,

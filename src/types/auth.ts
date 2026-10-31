@@ -1,3 +1,5 @@
+import { UserCustomClaims } from './entitlement';
+
 export interface AuthUser {
   id: string;
   name: string;
@@ -10,12 +12,14 @@ export interface AuthUser {
   onboardingComplete: boolean;
   avatarUrl?: string;
   lastLoginAt?: string;
+  claims?: UserCustomClaims;
 }
 
 export interface AuthSession {
   token: string;
   user: AuthUser;
   expiresAt: string;
+  claims?: UserCustomClaims;
 }
 
 export interface LoginRequest {

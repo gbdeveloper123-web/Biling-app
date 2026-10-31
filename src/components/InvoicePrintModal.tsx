@@ -24,6 +24,7 @@ import {
   numberToIndianWords,
   generateWhatsAppBillUrl,
 } from '../utils/formatters';
+import { VyapariseText } from './VyapariseLogo';
 
 interface Props {
   invoice: Invoice;
@@ -80,7 +81,7 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose }) => {
       invoice.invoiceDate
     )}\nDue Date: ${formatDate(invoice.dueDate)}\nStatus: ${invoice.paymentStatus.toUpperCase()}\n\n${
       business.upiId ? `Pay via UPI: ${business.upiId}\n\n` : ''
-    }Thank you for doing business with us.\n\n${business.name}\n${business.phone} | ${business.email}\n\nGenerated with VYAPRIX • Powered by GOLDEN BAZAAR`
+    }Thank you for doing business with us.\n\n${business.name}\n${business.phone} | ${business.email}\n\nGenerated with VYAPARRISE • Powered by GOLDEN BAZAAR`
   );
   const emailUrl = `mailto:${invoice.customerPhone ? '' : ''}?subject=${emailSubject}&body=${emailBody}`;
 
@@ -90,7 +91,7 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose }) => {
       invoice.customerName
     }\nAmount: ${formatCurrency(invoice.grandTotal)}\nStatus: ${invoice.paymentStatus.toUpperCase()}\nDate: ${formatDate(
       invoice.invoiceDate
-    )}${business.upiId ? `\nUPI: ${business.upiId}` : ''}\nGenerated with VYAPRIX • Powered by GOLDEN BAZAAR`;
+    )}${business.upiId ? `\nUPI: ${business.upiId}` : ''}\nGenerated with VYAPARRISE • Powered by GOLDEN BAZAAR`;
 
     // 1. Try modern clipboard API if document has focus
     if (document.hasFocus() && navigator.clipboard && window.isSecureContext) {
@@ -159,7 +160,7 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose }) => {
   const showPoweredBy = business.invoiceSettings.showPoweredBy !== false;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-[#1E272E]/70 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-[#1E272E]/70 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white animate-in fade-in duration-200">
       <div className="relative w-full max-w-5xl my-auto bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] overflow-hidden flex flex-col max-h-[96vh] animate-modal-pop print:max-h-none print:border-none print:shadow-none print:m-0 print:p-0">
         
         {/* Top Action Toolbar (Hidden in Print) */}
@@ -808,9 +809,10 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose }) => {
               {/* 6. BOTTOM BRANDING */}
               {showPoweredBy && (
                 <div className="mt-6 pt-3 border-t border-[#DFE6E9] flex items-center justify-between text-[9px] text-[#636E72]">
-                  <p className="font-semibold">
-                    Generated with <span className="font-bold text-[#0984E3]">VYAPRIX</span>
-                  </p>
+                  <div className="flex items-center gap-1 font-semibold">
+                    <span>Generated with</span>
+                    <VyapariseText size="xs" />
+                  </div>
                   <p className="font-medium tracking-wide">
                     Powered by <span className="font-bold text-[#1E272E]">GOLDEN BAZAAR</span>
                   </p>

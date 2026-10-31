@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { askAiAssistant, BusinessContextSummary } from '../services/aiService';
+import { EntitlementGuard } from '../components/EntitlementGuard';
 
 interface Message {
   id: string;
@@ -28,7 +29,7 @@ export const AiAssistantView: React.FC = () => {
     {
       id: 'm_welcome',
       sender: 'assistant',
-      text: `Hello! I am your **VYAPRIX AI Business Assistant**. I have analyzed the live records for **${business.name}**.\n\nYou can ask me about your sales, pending customer udhaar, low-stock reorder suggestions, expenses, or profit margins. How can I help you today?`,
+      text: `Hello! I am your **VYAPARRISE AI Business Assistant**. I have analyzed the live records for **${business.name}**.\n\nYou can ask me about your sales, pending customer udhaar, low-stock reorder suggestions, expenses, or profit margins. How can I help you today?`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -111,7 +112,8 @@ export const AiAssistantView: React.FC = () => {
   ];
 
   return (
-    <div className="w-full max-w-[840px] mx-auto p-3.5 sm:p-6 h-[calc(100vh-5rem)] flex flex-col space-y-4">
+    <EntitlementGuard feature="ai_usage">
+      <div className="w-full max-w-[840px] mx-auto p-3.5 sm:p-6 h-[calc(100vh-5rem)] flex flex-col space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[#DFE6E9] dark:border-[#2A3642] pb-3 shrink-0">
         <div className="flex items-center gap-3">
@@ -225,5 +227,6 @@ export const AiAssistantView: React.FC = () => {
         </button>
       </form>
     </div>
+    </EntitlementGuard>
   );
 };

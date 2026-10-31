@@ -164,32 +164,23 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
           </div>
         </div>
 
-        {/* Center: Global Search Bar */}
-        <div className="flex-1 max-w-md mx-4 hidden md:block">
+        {/* Compact Global Search Icon Button */}
+        <div className="flex items-center mx-1 sm:mx-2">
           <button
-            onClick={() => setIsSearchOpen(true)}
-            className="w-full flex items-center justify-between px-3.5 py-2 text-xs text-[#636E72] dark:text-[#B2BEC3] bg-[#F5F6FA] dark:bg-[#26343D] hover:bg-[#DFE6E9]/40 dark:hover:bg-[#26343D]/80 rounded-xl border border-[#DFE6E9] dark:border-[#485460] transition"
+            onClick={() => {
+              playClickSound();
+              setIsSearchOpen(true);
+            }}
+            className="p-2 sm:p-2.5 rounded-xl bg-[#F5F6FA] hover:bg-[#E9ECEF] dark:bg-[#202B33] dark:hover:bg-[#2A3642] text-[#636E72] hover:text-[#0984E3] dark:text-[#B2BEC3] dark:hover:text-[#00CEC9] border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs transition active:scale-95 flex items-center justify-center cursor-pointer"
+            title="Search products, invoices, customers, suppliers... (Ctrl+K)"
+            aria-label="Search"
           >
-            <div className="flex items-center gap-2">
-              <Search className="w-4 h-4 text-[#636E72] dark:text-[#B2BEC3]" />
-              <span>Search products, invoices, customers, suppliers...</span>
-            </div>
-            <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-[#1E272E] text-[#636E72] dark:text-[#B2BEC3] rounded border border-[#DFE6E9] dark:border-[#485460] shadow-2xs">
-              Ctrl+K
-            </kbd>
+            <Search className="w-4.5 h-4.5 text-[#636E72] dark:text-[#B2BEC3]" />
           </button>
         </div>
 
         {/* Right Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {/* Mobile Search Button */}
-          <button
-            onClick={() => setIsSearchOpen(true)}
-            className="p-1.5 sm:p-2 text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white md:hidden rounded-lg hover:bg-[#F5F6FA] dark:hover:bg-[#26343D]"
-            aria-label="Search"
-          >
-            <Search className="w-4.5 h-4.5" />
-          </button>
 
           {/* AI Assistant Quick Pill (Desktop/Tablet) */}
           <button

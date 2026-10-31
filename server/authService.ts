@@ -82,6 +82,7 @@ export function findUserByIdentifier(identifier: string): StoredUser | undefined
   const digits = clean.replace(/\D/g, '');
 
   for (const u of users.values()) {
+    if (u.id === identifier || u.id === clean) return u;
     if (u.email.toLowerCase() === clean) return u;
     if (digits && u.phone.replace(/\D/g, '').endsWith(digits)) return u;
   }

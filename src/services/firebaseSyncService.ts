@@ -5,8 +5,31 @@
 
 import { doc, setDoc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
-import { Invoice, Product, Customer } from '../types';
+import { Invoice, Product, Customer, BarcodeHistoryEntry } from '../types';
 import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
+
+/**
+ * Recursively remove undefined values from an object before saving to Firestore.
+ * Firestore rejects any payload containing `undefined`.
+ */
+export function sanitizeForFirestore<T>(data: T): T {
+  if (data === null || data === undefined) {
+    return null as any;
+  }
+  if (Array.isArray(data)) {
+    return data.map((item) => sanitizeForFirestore(item)) as any;
+  }
+  if (typeof data === 'object' && !(data instanceof Date)) {
+    const cleaned: Record<string, any> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (value !== undefined) {
+        cleaned[key] = sanitizeForFirestore(value);
+      }
+    }
+    return cleaned as any;
+  }
+  return data;
+}
 
 export class FirebaseSyncService {
   /**
@@ -16,11 +39,12 @@ export class FirebaseSyncService {
     const path = `merchants/${businessId}/invoices/${invoice.id}`;
     try {
       const invRef = doc(db, 'merchants', businessId, 'invoices', invoice.id);
-      await setDoc(invRef, {
+      const dataToSave = sanitizeForFirestore({
         ...invoice,
         syncedAt: new Date().toISOString(),
         cloudSyncStatus: 'synced',
-      }, { merge: true });
+      });
+      await setDoc(invRef, dataToSave, { merge: true });
       return { success: true };
     } catch (err: any) {
       console.warn(`Firestore invoice sync failed for ${invoice.id}:`, err);
@@ -34,16 +58,18 @@ export class FirebaseSyncService {
   }
 
   /**
-   * Sync product inventory updates to cloud
+   * Sync product inventory and barcode updates to cloud
    */
   public static async syncProduct(businessId: string, product: Product): Promise<{ success: boolean; error?: string }> {
-    const path = `merchants/${businessId}/products/${product.id}`;
     try {
       const prodRef = doc(db, 'merchants', businessId, 'products', product.id);
-      await setDoc(prodRef, {
+      const dataToSave = sanitizeForFirestore({
         ...product,
+        merchantId: businessId,
+        price: product.sellingPrice,
         updatedAt: new Date().toISOString(),
-      }, { merge: true });
+      });
+      await setDoc(prodRef, dataToSave, { merge: true });
       return { success: true };
     } catch (err: any) {
       console.warn(`Firestore product sync failed for ${product.id}:`, err);
@@ -52,13 +78,35 @@ export class FirebaseSyncService {
   }
 
   /**
+   * Sync barcode generation/assignment history to cloud under /merchants/{businessId}/barcodeHistory/{entryId}
+   */
+  public static async syncBarcodeHistory(
+    businessId: string,
+    entry: BarcodeHistoryEntry
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const histRef = doc(db, 'merchants', businessId, 'barcodeHistory', entry.id);
+      const dataToSave = sanitizeForFirestore({
+        ...entry,
+        merchantId: businessId,
+        syncedAt: new Date().toISOString(),
+      });
+      await setDoc(histRef, dataToSave, { merge: true });
+      return { success: true };
+    } catch (err: any) {
+      console.warn(`Firestore barcode history sync failed for ${entry.id}:`, err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
    * Sync customer records to cloud
    */
   public static async syncCustomer(businessId: string, customer: Customer): Promise<{ success: boolean; error?: string }> {
-    const path = `merchants/${businessId}/customers/${customer.id}`;
     try {
       const custRef = doc(db, 'merchants', businessId, 'customers', customer.id);
-      await setDoc(custRef, customer, { merge: true });
+      const dataToSave = sanitizeForFirestore(customer);
+      await setDoc(custRef, dataToSave, { merge: true });
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };

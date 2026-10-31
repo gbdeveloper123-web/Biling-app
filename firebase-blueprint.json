@@ -87,6 +87,38 @@
         }
       },
       "required": ["id", "merchantId", "invoiceNumber", "grandTotal"]
+    },
+    "BarcodeHistory": {
+      "title": "BarcodeHistory",
+      "description": "Audit log of product barcode generation, assignment, and printing",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "merchantId": {
+          "type": "string"
+        },
+        "productId": {
+          "type": "string"
+        },
+        "barcodeValue": {
+          "type": "string"
+        },
+        "barcodeFormat": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "merchantId", "productId", "barcodeValue", "barcodeFormat"]
     }
   },
   "firestore": {
@@ -101,6 +133,10 @@
     "/merchants/{merchantId}/invoices/{invoiceId}": {
       "schema": "Invoice",
       "description": "Merchant POS sales invoices"
+    },
+    "/merchants/{merchantId}/barcodeHistory/{barcodeId}": {
+      "schema": "BarcodeHistory",
+      "description": "Merchant product barcode history and audit trail"
     }
   }
 }

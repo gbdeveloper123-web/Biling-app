@@ -23,9 +23,11 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
+  Barcode,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
 import { playClickSound, triggerHaptic } from '../utils/motion';
+import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
 
 interface Props {
   isOpenMobile: boolean;
@@ -80,6 +82,13 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
     { id: 'returns', label: t('returns') || 'Returns', icon: RotateCcw },
     { id: 'reports', label: t('reports') || 'Reports & P&L', icon: BarChart3 },
     { id: 'gst', label: t('gst') || 'GST Reports & ITC', icon: FileCheck2 },
+    {
+      id: 'barcode_manager',
+      label: 'GENERATE BARCODE & BARCODE INFO',
+      icon: Barcode,
+      badge: 'POS',
+      badgeColor: 'bg-blue-600',
+    },
     { id: 'ai_assistant', label: t('ai_assistant') || 'Goldnifi AI', icon: Sparkles, badge: 'AI', badgeColor: 'bg-purple-600' },
     { id: 'staff', label: t('staff') || 'Staff & Roles', icon: ShieldCheck },
     {
@@ -119,29 +128,37 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
         } lg:static lg:translate-x-0`}
       >
         {/* Brand Header */}
-        <div className="flex items-center justify-between h-16 px-3.5 sm:px-4 border-b border-[#DFE6E9] dark:border-[#2A3642] shrink-0 bg-white dark:bg-[#182026]">
-          <div className="flex items-center gap-2.5 overflow-hidden">
+        <div className="flex items-center justify-between h-16 px-3 sm:px-3.5 border-b border-[#DFE6E9] dark:border-[#2A3642] shrink-0 bg-white dark:bg-[#182026]">
+          <div className="flex items-center gap-2 overflow-hidden">
             <button
               onClick={() => setActiveView('dashboard')}
-              className="w-8 h-8 rounded-xl bg-[#0984E3] text-white flex items-center justify-center font-black text-base shadow-sm relative shrink-0 cursor-pointer"
-              title="VYAPRIX Business"
+              className="flex items-center gap-2.5 text-left cursor-pointer transition hover:opacity-90"
+              title="VYAPARRISE Business"
             >
-              V
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#00CEC9] ring-2 ring-white dark:ring-[#182026]" />
+              <div className="w-9 h-9 rounded-xl overflow-hidden bg-white p-0.5 border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0 flex items-center justify-center">
+                <img
+                  src={LOGO_IMAGE_PATH}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
+                  }}
+                  alt="VYAPARRISE"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              
+              {/* Brand text (hidden on desktop if collapsed) */}
+              <div className={`overflow-hidden transition-opacity duration-200 ${desktopSidebarCollapsed ? 'lg:hidden' : 'block'}`}>
+                <div className="flex items-center gap-1.5 leading-tight">
+                  <VyapariseText size="sm" />
+                  <span className="text-[9px] font-black px-1 py-0.2 bg-blue-500/10 text-blue-600 dark:text-cyan-400 rounded">
+                    BIZ
+                  </span>
+                </div>
+                <p className="text-[9.5px] text-[#636E72] dark:text-[#B2BEC3] font-bold uppercase tracking-wider leading-none truncate mt-0.5">
+                  HAR BUSINESS KI UDAAN
+                </p>
+              </div>
             </button>
-            
-            {/* Brand text (hidden on desktop if collapsed) */}
-            <div className={`overflow-hidden transition-opacity duration-200 ${desktopSidebarCollapsed ? 'lg:hidden' : 'block'}`}>
-              <h1 className="font-bold text-sm tracking-wider text-[#2D3436] dark:text-white uppercase flex items-center gap-1.5 leading-tight">
-                VYAPRIX
-                <span className="text-[9px] font-black px-1.5 py-0.5 bg-[#00CEC9]/15 text-[#00CEC9] rounded">
-                  BIZ
-                </span>
-              </h1>
-              <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] font-medium leading-none truncate">
-                Run Your Business Smarter
-              </p>
-            </div>
           </div>
 
           {/* Desktop Collapse / Expand Toggle & Mobile Close */}
@@ -244,52 +261,6 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
               </button>
             );
           })}
-        </div>
-
-        {/* Bottom Section */}
-        <div className="p-2.5 sm:p-3 border-t border-[#DFE6E9] dark:border-[#2A3642] shrink-0 space-y-2 bg-white dark:bg-[#182026]">
-          {/* Quick Business Card */}
-          {!desktopSidebarCollapsed ? (
-            <div className="p-2.5 rounded-xl bg-[#F5F6FA] dark:bg-[#202B33] border border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-bold text-[#2D3436] dark:text-white truncate">{business.name}</p>
-                <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3]">
-                  Plan:{' '}
-                  <span className="font-semibold text-[#0984E3] dark:text-[#00CEC9] uppercase">
-                    {business.plan}
-                  </span>
-                </p>
-              </div>
-              <button
-                onClick={() => handleSelect('settings')}
-                title="Settings"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#182026] text-[#636E72] hover:text-[#0984E3] transition"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={() => handleSelect('settings')}
-              className="hidden lg:flex items-center justify-center p-2 rounded-xl bg-[#F5F6FA] dark:bg-[#202B33] border border-[#DFE6E9] dark:border-[#2A3642] w-full hover:border-[#0984E3] transition"
-              title={`${business.name} Settings`}
-            >
-              <Settings className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />
-            </button>
-          )}
-
-          <button
-            onClick={() => {
-              logoutUser();
-            }}
-            title={desktopSidebarCollapsed ? 'Log Out' : undefined}
-            className={`w-full flex items-center justify-center gap-1.5 py-2 text-xs font-bold text-[#D63031] hover:bg-[#D63031]/10 rounded-xl transition cursor-pointer ${
-              desktopSidebarCollapsed ? 'lg:px-0' : ''
-            }`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            <span className={desktopSidebarCollapsed ? 'lg:hidden' : 'block'}>Log Out</span>
-          </button>
         </div>
       </aside>
     </>

@@ -110,6 +110,87 @@ export function playNotificationSound() {
 }
 
 /**
+ * Crisp, ultra-fast retail POS barcode scan success beep (like Honeywell/Zebra POS scanner)
+ */
+export function playBarcodeSuccessSound() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    // High-pitched bright, crisp retail laser scanner chirp (2100Hz -> 2400Hz)
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2100, now);
+    osc.frequency.exponentialRampToValueAtTime(2450, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(2200, now + 0.08);
+
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.09);
+
+    triggerHaptic('light');
+  } catch (err) {
+    // Graceful audio fallback
+  }
+}
+
+/**
+ * Quirky / weird error sound ("thoda sa azeeb bazega") when barcode scan fails or product is not found.
+ * A comical, dissonant descending double-buzz ("wonk-wop" / "bzz-wuh") that is immediately recognizable.
+ */
+export function playBarcodeErrorSound() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+
+    // Tone 1: Clashing low dissonant sawtooth buzz (first weird "boop")
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(230, now);
+    osc1.frequency.exponentialRampToValueAtTime(110, now + 0.12);
+
+    gain1.gain.setValueAtTime(0.18, now);
+    gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.13);
+
+    // Tone 2: Dissonant square wave secondary weird "wobble-wump" tone right after
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = 'square';
+    const t2 = now + 0.13;
+    osc2.frequency.setValueAtTime(175, t2);
+    osc2.frequency.exponentialRampToValueAtTime(65, t2 + 0.18); // deep comic downward dive
+
+    gain2.gain.setValueAtTime(0.16, t2);
+    gain2.gain.exponentialRampToValueAtTime(0.001, t2 + 0.19);
+
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(t2);
+    osc2.stop(t2 + 0.2);
+
+    triggerHaptic('warning');
+  } catch (err) {
+    // Graceful audio fallback
+  }
+}
+
+/**
  * Multi-directional celebratory confetti burst
  */
 export function triggerConfetti(origin?: { x: number; y: number }) {

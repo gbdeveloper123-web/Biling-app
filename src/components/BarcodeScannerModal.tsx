@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, X, ScanLine, Volume2, Printer, Check, Search, AlertCircle } from 'lucide-react';
+import { Camera, X, ScanLine, Volume2, Printer, Check, Search, AlertCircle, AlertTriangle } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Product } from '../types';
 import { formatCurrency } from '../utils/formatters';
+import { playBarcodeSuccessSound, playBarcodeErrorSound } from '../utils/motion';
 
 interface Props {
   isOpen: boolean;
@@ -14,6 +15,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
   const { products } = useShop();
   const [manualCode, setManualCode] = useState('');
   const [scannedProduct, setScannedProduct] = useState<Product | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [mode, setMode] = useState<'scan' | 'generate'>('scan');
@@ -23,27 +25,20 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
   const streamRef = useRef<MediaStream | null>(null);
   const barcodeCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Audio beep
-  const playBeep = () => {
-    try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime); // 880Hz beep
-      gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.15);
-    } catch {
-      // AudioContext not allowed or muted
-    }
-  };
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
 
-  // Start camera
+  useEffect(() => {
+    const checkViewport = () => setIsMobileDevice(window.innerWidth < 1024);
+    checkViewport();
+    window.addEventListener('resize', checkViewport);
+    return () => window.removeEventListener('resize', checkViewport);
+  }, []);
+
+  // Start camera ONLY on mobile devices (< 1024px)
   const startCamera = async () => {
+    if (!isMobileDevice) return;
     try {
       setCameraError(null);
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -57,7 +52,7 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
       }
     } catch (err: any) {
       console.warn('Camera access error:', err);
-      setCameraError('Camera access denied or unavailable on this device. You can test barcode scan below.');
+      setCameraError('Camera access denied or unavailable on this device. You can scan below.');
       setCameraActive(false);
     }
   };
@@ -71,13 +66,13 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
   };
 
   useEffect(() => {
-    if (isOpen && mode === 'scan') {
+    if (isOpen && mode === 'scan' && isMobileDevice) {
       startCamera();
     } else {
       stopCamera();
     }
     return () => stopCamera();
-  }, [isOpen, mode]);
+  }, [isOpen, mode, isMobileDevice]);
 
   // Handle barcode match
   const handleBarcodeEntered = (code: string) => {
@@ -85,15 +80,20 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
     if (!trimmed) return;
 
     const found = products.find(
-      (p) => p.barcode === trimmed || p.sku.toLowerCase() === trimmed.toLowerCase()
+      (p) => p.barcode.toLowerCase() === trimmed.toLowerCase() || p.sku.toLowerCase() === trimmed.toLowerCase()
     );
 
     if (found) {
-      playBeep();
+      // Crisp POS retail scanner beep on success!
+      playBarcodeSuccessSound();
       setScannedProduct(found);
+      setScanError(null);
       onProductScanned(found);
     } else {
-      alert(`No product found with barcode/SKU: ${trimmed}`);
+      // Dissonant weird/quirky buzzer sound on failure ("thoda sa azeeb bazega")!
+      playBarcodeErrorSound();
+      setScannedProduct(null);
+      setScanError(`बारकोड नहीं मिला / Barcode not found: "${trimmed}"`);
     }
   };
 
@@ -171,35 +171,83 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
           {mode === 'scan' ? (
             <>
-              {/* Camera Video Feed */}
-              <div className="relative w-full h-56 bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center border-2 border-indigo-500/40">
-                <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
+              {/* Camera Video Feed — Strictly Mobile Only (< 1024px) */}
+              {isMobileDevice && (
+                <div className="lg:hidden relative w-full h-56 bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center border-2 border-indigo-500/40">
+                  <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
 
-                {/* Laser animation overlay */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <div className="w-48 h-32 border-2 border-emerald-400/80 rounded-lg relative">
-                    <div className="absolute inset-x-0 h-0.5 bg-red-500 shadow-[0_0_8px_#ef4444] animate-pulse top-1/2" />
+                  {/* Laser animation overlay */}
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <div className="w-48 h-32 border-2 border-emerald-400/80 rounded-lg relative">
+                      <div className="absolute inset-x-0 h-0.5 bg-red-500 shadow-[0_0_8px_#ef4444] animate-pulse top-1/2" />
+                    </div>
+                    <p className="text-[11px] text-white/80 bg-slate-900/80 px-2 py-0.5 rounded mt-3 backdrop-blur-sm">
+                      Align barcode inside the target box
+                    </p>
                   </div>
-                  <p className="text-[11px] text-white/80 bg-slate-900/80 px-2 py-0.5 rounded mt-3 backdrop-blur-sm">
-                    Align barcode inside the target box
-                  </p>
+
+                  {!cameraActive && cameraError && (
+                    <div className="absolute inset-0 bg-slate-900/90 p-4 flex flex-col items-center justify-center text-center">
+                      <AlertCircle className="w-8 h-8 text-amber-400 mb-2" />
+                      <p className="text-xs text-slate-300 max-w-xs">{cameraError}</p>
+                    </div>
+                  )}
                 </div>
+              )}
 
-                {!cameraActive && cameraError && (
-                  <div className="absolute inset-0 bg-slate-900/90 p-4 flex flex-col items-center justify-center text-center">
-                    <AlertCircle className="w-8 h-8 text-amber-400 mb-2" />
-                    <p className="text-xs text-slate-300 max-w-xs">{cameraError}</p>
-                  </div>
-                )}
+              {/* Manual Barcode & USB Scanner Input (Primary on Desktop & Mobile) */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Manual Barcode & USB Scanner Input (Auto-Scans on Match):
+                </label>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleBarcodeEntered(manualCode);
+                    setManualCode('');
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    placeholder="Scan with USB scanner or enter barcode / SKU..."
+                    value={manualCode}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setManualCode(val);
+                      if (scanError) setScanError(null);
+                      const trimmed = val.trim();
+                      if (trimmed.length >= 4) {
+                        const exact = products.find(
+                          (p) =>
+                            p.barcode.toLowerCase() === trimmed.toLowerCase() ||
+                            p.sku.toLowerCase() === trimmed.toLowerCase()
+                        );
+                        if (exact) {
+                          handleBarcodeEntered(trimmed);
+                          setManualCode('');
+                        }
+                      }
+                    }}
+                    className="flex-1 px-3.5 py-2.5 text-xs font-mono font-bold rounded-xl border-2 border-indigo-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition cursor-pointer"
+                  >
+                    Scan / Find
+                  </button>
+                </form>
               </div>
 
               {/* Fast Simulated Barcode Buttons (For quick testing & desktop POS) */}
-              <div className="space-y-2">
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                   Quick Click Barcodes (Simulate Scan):
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {products.slice(0, 6).map((p) => (
+                  {products.slice(0, 5).map((p) => (
                     <button
                       key={p.id}
                       onClick={() => handleBarcodeEntered(p.barcode)}
@@ -213,50 +261,64 @@ export const BarcodeScannerModal: React.FC<Props> = ({ isOpen, onClose, onProduc
                       </p>
                     </button>
                   ))}
+                  {/* Test invalid scan button to experience the quirky error sound */}
+                  <button
+                    onClick={() => handleBarcodeEntered('INVALID_999999')}
+                    className="p-2 text-left bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/50 border border-rose-200 dark:border-rose-900/60 rounded-lg transition active:scale-95 group"
+                    title="Click to test the quirky failure buzzer sound"
+                  >
+                    <p className="text-xs font-bold text-rose-700 dark:text-rose-300 truncate group-hover:text-rose-800">
+                      🧪 Test Invalid Scan
+                    </p>
+                    <p className="text-[10px] text-rose-500 font-medium">
+                      Azeeb Buzzer Sound 🔊
+                    </p>
+                  </button>
                 </div>
               </div>
 
-              {/* Manual Barcode Input */}
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleBarcodeEntered(manualCode);
-                    setManualCode('');
-                  }}
-                  className="flex gap-2"
-                >
-                  <input
-                    type="text"
-                    placeholder="Enter or scan barcode number / SKU..."
-                    value={manualCode}
-                    onChange={(e) => setManualCode(e.target.value)}
-                    className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+              {/* Error Banner when barcode scan fails */}
+              {scanError && (
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-300 dark:border-rose-800 rounded-xl flex items-center justify-between text-rose-800 dark:text-rose-200 animate-in fade-in zoom-in-95 duration-200 shadow-sm">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-900/50 flex items-center justify-center shrink-0">
+                      <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold leading-tight">
+                        {scanError}
+                      </p>
+                      <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5">
+                        🔊 अजीब साउंड बजा — यह बारकोड इन्वेंटरी में रजिस्टर्ड नहीं है।
+                      </p>
+                    </div>
+                  </div>
                   <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition"
+                    onClick={() => setScanError(null)}
+                    className="text-xs px-2 py-1 rounded bg-rose-200/60 dark:bg-rose-900 text-rose-800 dark:text-rose-200 font-semibold hover:bg-rose-200"
                   >
-                    Find Item
+                    Dismiss
                   </button>
-                </form>
-              </div>
+                </div>
+              )}
 
               {/* Last Scanned Feedback */}
               {scannedProduct && (
-                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center justify-between">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-300 dark:border-emerald-800 rounded-xl flex items-center justify-between animate-in fade-in zoom-in-95 duration-200">
                   <div className="flex items-center gap-2.5">
-                    <Check className="w-5 h-5 text-emerald-600" />
+                    <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center shrink-0">
+                      <Check className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    </div>
                     <div>
                       <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
                         Added to Bill: {scannedProduct.name}
                       </p>
                       <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                        Price: {formatCurrency(scannedProduct.sellingPrice)} | Stock: {scannedProduct.stock}
+                        Price: {formatCurrency(scannedProduct.sellingPrice)} | Stock: {scannedProduct.stock} | 🔊 Success Beep Played
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-bold px-2 py-1 bg-emerald-600 text-white rounded">
+                  <span className="text-xs font-bold px-2.5 py-1 bg-emerald-600 text-white rounded-lg shadow-xs">
                     +1 Qty
                   </span>
                 </div>

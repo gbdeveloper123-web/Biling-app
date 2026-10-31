@@ -38,7 +38,9 @@ import {
   Download,
   Share2,
 } from 'lucide-react';
+import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../components/VyapariseLogo';
 import { celebrateTaskCompletion, playClickSound } from '../utils/motion';
+import { IndustryGuideModal, IndustryKey } from '../components/IndustryGuideModal';
 
 interface LandingViewProps {
   onLogin: () => void;
@@ -46,11 +48,14 @@ interface LandingViewProps {
 }
 
 export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) => {
+  const [language, setLanguage] = useState<'en' | 'hi'>('en');
+  const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'sales' | 'purchases' | 'khata'>('sales');
   const [featuresDropdownOpen, setFeaturesDropdownOpen] = useState(false);
   const [solutionsDropdownOpen, setSolutionsDropdownOpen] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+  const [selectedIndustryGuide, setSelectedIndustryGuide] = useState<IndustryKey | null>(null);
 
   // Re-triggerable Scroll Reveal for sections & cards
   useEffect(() => {
@@ -112,13 +117,13 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
     if (e) {
       e.preventDefault();
     }
-    setDownloadToast('Downloading VYAPRIX-Setup.exe for Windows...');
-    celebrateTaskCompletion('Downloading VYAPRIX Setup Installer!');
+    setDownloadToast('Downloading VYAPARRISE-Setup.exe for Windows...');
+    celebrateTaskCompletion('Downloading VYAPARRISE Setup Installer!');
     
     // Trigger direct download of Windows .exe installer
     const link = document.createElement('a');
     link.href = '/VYAPRIX-Setup.exe';
-    link.download = 'VYAPRIX-Setup.exe';
+    link.download = 'VYAPARRISE-Setup.exe';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -131,27 +136,27 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
   // FAQ Items
   const faqs = [
     {
-      q: 'What is VYAPRIX?',
-      a: 'VYAPRIX is an all-in-one GST billing, inventory management, Khata tracking, and business analytics software crafted specifically for Indian small businesses, retailers, wholesalers, and service providers. It helps you run your business smarter with automation and AI support.',
+      q: 'What is VYAPARRISE?',
+      a: 'VYAPARRISE is an all-in-one GST billing, inventory management, Khata tracking, and business analytics software crafted specifically for Indian small businesses, retailers, wholesalers, and service providers. It helps you run your business smarter with automation and AI support.',
     },
     {
-      q: 'Can I create GST and Non-GST bills in VYAPRIX?',
-      a: 'Yes! VYAPRIX supports both GST invoices (CGST, SGST, IGST) with HSN/SAC code management and clean Non-GST estimation bills. You can print them or share them directly with customers.',
+      q: 'Can I create GST and Non-GST bills in VYAPARRISE?',
+      a: 'Yes! VYAPARRISE supports both GST invoices (CGST, SGST, IGST) with HSN/SAC code management and clean Non-GST estimation bills. You can print them or share them directly with customers.',
     },
     {
       q: 'How does stock and inventory management work?',
-      a: 'Every sale automatically deducts product inventory, and purchase bills increase stock levels in real time. VYAPRIX provides low-stock alerts, SKU tracking, category management, and inventory valuation reports.',
+      a: 'Every sale automatically deducts product inventory, and purchase bills increase stock levels in real time. VYAPARRISE provides low-stock alerts, SKU tracking, category management, and inventory valuation reports.',
     },
     {
       q: 'Can I track customer dues and Khata (Udhaar)?',
-      a: 'Absolutely. VYAPRIX features a dedicated Khata & Udhaar module where you can record customer credit balances, record partial payments, view transaction histories, and maintain supplier payables.',
+      a: 'Absolutely. VYAPARRISE features a dedicated Khata & Udhaar module where you can record customer credit balances, record partial payments, view transaction histories, and maintain supplier payables.',
     },
     {
-      q: 'Does VYAPRIX support staff accounts and role permissions?',
+      q: 'Does VYAPARRISE support staff accounts and role permissions?',
       a: 'Yes! You can add staff members and assign custom roles (e.g. Owner, Manager, Billing Cashier) with strict access permissions so staff only see what they need to see.',
     },
     {
-      q: 'What is Goldnifi AI in VYAPRIX?',
+      q: 'What is Goldnifi AI in VYAPARRISE?',
       a: 'Goldnifi AI is your built-in smart business assistant. It analyzes your daily transaction trends, answers questions about stock levels, highlights top-selling products, and summarizes pending collections in simple natural language.',
     },
     {
@@ -159,16 +164,59 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
       a: 'Yes, your data is stored using high-grade encryption and secure database backups. You retain full control over your business records and data privacy.',
     },
     {
-      q: 'Can I run VYAPRIX on both desktop computers and mobile devices?',
-      a: 'Yes, VYAPRIX features a desktop-first responsive interface that works seamlessly on desktop PCs, laptops, tablets, and smartphones via modern web browsers.',
+      q: 'Can I run VYAPARRISE on both desktop computers and mobile devices?',
+      a: 'Yes, VYAPARRISE features a desktop-first responsive interface that works seamlessly on desktop PCs, laptops, tablets, and smartphones via modern web browsers.',
     },
     {
-      q: 'How do I get started with VYAPRIX?',
+      q: 'How do I get started with VYAPARRISE?',
       a: 'Getting started takes under 2 minutes. Click on "Get Started Free", register your account, enter basic shop details, add your first product, and start generating bills immediately.',
     },
     {
       q: 'How can I contact customer support?',
-      a: 'You can reach our dedicated support team via phone, WhatsApp, or email directly from within the VYAPRIX application workspace.',
+      a: 'You can reach our dedicated support team via phone, WhatsApp, or email directly from within the VYAPARRISE application workspace.',
+    },
+  ];
+
+  const faqsHindi = [
+    {
+      q: 'VYAPARRISE क्या है?',
+      a: 'VYAPARRISE भारतीय किराना, खुदरा, थोक और सर्विस व्यापारियों के लिए एक संपूर्ण GST बिलिंग, इन्वेंटरी, डिजिटल खाता और बिजनेस सॉफ्टवेयर है।',
+    },
+    {
+      q: 'क्या VYAPARRISE में GST और बिना GST दोनों बिल बन सकते हैं?',
+      a: 'हाँ! VYAPARRISE में आप CGST, SGST, IGST वाले पक्के GST इनवॉइस और बिना GST वाले बिल/एस्टीमेट दोनों 1 सेकंड में बना सकते हैं।',
+    },
+    {
+      q: 'स्टॉक और इन्वेंटरी कैसे मैनेज होती है?',
+      a: 'हर बिल कटने पर स्टॉक अपने आप कम हो जाता है, और माल खरीद दर्ज करने पर स्टॉक बढ़ जाता है। सामान खत्म होने से पहले लो-स्टॉक अलर्ट मिलता है।',
+    },
+    {
+      q: 'क्या ग्राहकों का उधार खाता (Khata) मैनेज कर सकते हैं?',
+      a: 'जी बिल्कुल। VYAPARRISE में ग्राहकों और सप्लायर्स का अलग खाता रहता है। आप बाकी रकम देख सकते हैं और WhatsApp पर पेमेंट तकादा भेज सकते हैं।',
+    },
+    {
+      q: 'क्या कर्मचारियों के लिए अलग कैशियर रोल बना सकते हैं?',
+      a: 'हाँ! आप अपने कर्मचारियों (मैनेजर, बिलिंग कैशियर) के लिए अलग पिन व पासवर्ड सेट कर सकते हैं ताकि वे सिर्फ बिलिंग कर सकें।',
+    },
+    {
+      q: 'Goldnifi AI असिस्टेंट कैसे मदद करता है?',
+      a: 'Goldnifi AI आपका स्मार्ट डिजिटल बिजनेस असिस्टेंट है। यह रोज़ की बिक्री, सबसे ज़्यादा बिकने वाले सामान और पेंडिंग उधारी की जानकारी आसान हिंदी में बताता है।',
+    },
+    {
+      q: 'क्या मेरा डेटा सुरक्षित रहेगा?',
+      a: 'हाँ, आपका सारा डेटा बैंक-ग्रेड एन्क्रिप्शन और सिक्योर बैकअप में 100% सुरक्षित रहता है। आपके डेटा पर सिर्फ आपका नियंत्रण होता है।',
+    },
+    {
+      q: 'क्या यह कंप्यूटर और मोबाइल दोनों पर काम करता है?',
+      a: 'हाँ, VYAPARRISE डेस्कटॉप कंप्यूटर, लैपटॉप, टैबलेट और स्मार्टफोन सभी पर तेज़ी से चलता है। आप विंडोज ऐप (.exe) भी डाउनलोड कर सकते हैं।',
+    },
+    {
+      q: 'शुरू कैसे करें?',
+      a: 'शुरू करने में 2 मिनट से भी कम समय लगता है। "Get Started Free" पर क्लिक करें, मोबाइल/ईमेल से रजिस्टर करें और तुरंत बिल बनाना शुरू करें।',
+    },
+    {
+      q: 'कस्टमर सपोर्ट से संपर्क कैसे करें?',
+      a: 'आप ऐप के अंदर से कभी भी हमारे सपोर्ट नंबर, WhatsApp या ईमेल पर सीधे संपर्क कर सकते हैं।',
     },
   ];
 
@@ -176,29 +224,34 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
     <div className="min-h-screen w-full bg-[#F5F6FA] text-[#2D3436] font-sans selection:bg-[#0984E3] selection:text-white overflow-x-hidden">
       {/* 1. STICKY NAVIGATION HEADER */}
       <header className="sticky top-0 z-50 w-full bg-white/95 backdrop-blur-md border-b border-[#DFE6E9] shadow-2xs">
-        <div className="w-full px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Brand Wordmark & Tagline */}
-          <div className="flex items-center gap-3 shrink-0">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-3 lg:gap-5">
+          {/* Zone 1: Official Brand Logo & Wordmark */}
+          <div className="flex items-center gap-2 shrink-0">
             <a href="#" className="flex items-center gap-2.5 group">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#0984E3] to-[#00CEC9] flex items-center justify-center text-white shadow-md shadow-[#0984E3]/20 group-hover:scale-105 transition">
-                <Store className="w-5.5 h-5.5" />
+              <div className="h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs group-hover:scale-105 transition flex items-center justify-center shrink-0">
+                <img
+                  src={LOGO_IMAGE_PATH}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
+                  }}
+                  alt="VYAPARRISE Full Logo"
+                  className="h-full w-auto object-contain rounded-lg"
+                />
               </div>
               <div className="flex flex-col">
-                <span className="text-xl font-black tracking-tight text-[#1E272E]">
-                  VYAPRIX
-                </span>
-                <span className="text-[10px] font-bold text-[#0984E3] uppercase tracking-wider -mt-1">
-                  Run Your Business Smarter
+                <VyapariseText size="sm" />
+                <span className="text-[8.5px] font-bold text-[#0088FF] uppercase tracking-wider -mt-0.5">
+                  HAR BUSINESS KI UDAAN
                 </span>
               </div>
             </a>
           </div>
 
           {/* Zone 2: Navigation Links (Desktop) */}
-          <nav className="hidden lg:flex items-center gap-7 text-sm font-semibold text-[#636E72]">
+          <nav className="hidden md:flex items-center gap-3.5 lg:gap-5 xl:gap-6 text-xs font-semibold text-[#636E72]">
             {/* Features Mega Dropdown */}
             <div
-              className="relative py-4"
+              className="relative py-3.5"
               onMouseEnter={() => setFeaturesDropdownOpen(true)}
               onMouseLeave={() => setFeaturesDropdownOpen(false)}
             >
@@ -207,70 +260,70 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
                 className="flex items-center gap-1 hover:text-[#0984E3] transition whitespace-nowrap cursor-pointer"
               >
                 <span>Features</span>
-                <ChevronDown className="w-4 h-4 text-[#636E72]" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#636E72]" />
               </button>
 
               {featuresDropdownOpen && (
-                <div className="absolute top-full left-0 w-80 bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] p-3 animate-in fade-in slide-in-from-top-2 duration-150">
+                <div className="absolute top-full left-0 w-72 bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] p-2.5 animate-in fade-in slide-in-from-top-2 duration-150">
                   <div className="space-y-1">
                     <button
                       onClick={() => scrollToSection('billing')}
-                      className="w-full flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
+                      className="w-full flex items-start gap-2.5 p-2 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
                     >
-                      <div className="p-2 rounded-lg bg-[#0984E3]/10 text-[#0984E3] group-hover:bg-[#0984E3] group-hover:text-white transition">
-                        <Receipt className="w-4 h-4" />
+                      <div className="p-1.5 rounded-lg bg-[#0984E3]/10 text-[#0984E3] group-hover:bg-[#0984E3] group-hover:text-white transition">
+                        <Receipt className="w-3.5 h-3.5" />
                       </div>
                       <div>
                         <p className="text-xs font-bold text-[#1E272E]">GST Billing & POS</p>
-                        <p className="text-[11px] text-[#636E72]">Fast professional invoice creation</p>
+                        <p className="text-[10px] text-[#636E72]">Fast professional invoice creation</p>
                       </div>
                     </button>
                     <button
                       onClick={() => scrollToSection('inventory')}
-                      className="w-full flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
+                      className="w-full flex items-start gap-2.5 p-2 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
                     >
-                      <div className="p-2 rounded-lg bg-[#00CEC9]/10 text-[#00CEC9] group-hover:bg-[#00CEC9] group-hover:text-white transition">
-                        <Boxes className="w-4 h-4" />
+                      <div className="p-1.5 rounded-lg bg-[#00CEC9]/10 text-[#00CEC9] group-hover:bg-[#00CEC9] group-hover:text-white transition">
+                        <Boxes className="w-3.5 h-3.5" />
                       </div>
                       <div>
                         <p className="text-xs font-bold text-[#1E272E]">Inventory & Stock</p>
-                        <p className="text-[11px] text-[#636E72]">Real-time stock & low alert tracking</p>
+                        <p className="text-[10px] text-[#636E72]">Real-time stock & low alert tracking</p>
                       </div>
                     </button>
                     <button
                       onClick={() => scrollToSection('workflow')}
-                      className="w-full flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
+                      className="w-full flex items-start gap-2.5 p-2 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
                     >
-                      <div className="p-2 rounded-lg bg-[#0984E3]/10 text-[#0984E3] group-hover:bg-[#0984E3] group-hover:text-white transition">
-                        <BookOpen className="w-4 h-4" />
+                      <div className="p-1.5 rounded-lg bg-[#0984E3]/10 text-[#0984E3] group-hover:bg-[#0984E3] group-hover:text-white transition">
+                        <BookOpen className="w-3.5 h-3.5" />
                       </div>
                       <div>
                         <p className="text-xs font-bold text-[#1E272E]">Khata & Udhaar</p>
-                        <p className="text-[11px] text-[#636E72]">Customer credit & balance management</p>
+                        <p className="text-[10px] text-[#636E72]">Customer credit & balance management</p>
                       </div>
                     </button>
                     <button
                       onClick={() => scrollToSection('analytics')}
-                      className="w-full flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
+                      className="w-full flex items-start gap-2.5 p-2 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
                     >
-                      <div className="p-2 rounded-lg bg-[#00CEC9]/10 text-[#00CEC9] group-hover:bg-[#00CEC9] group-hover:text-white transition">
-                        <BarChart3 className="w-4 h-4" />
+                      <div className="p-1.5 rounded-lg bg-[#00CEC9]/10 text-[#00CEC9] group-hover:bg-[#00CEC9] group-hover:text-white transition">
+                        <BarChart3 className="w-3.5 h-3.5" />
                       </div>
                       <div>
                         <p className="text-xs font-bold text-[#1E272E]">Reports & P&L</p>
-                        <p className="text-[11px] text-[#636E72]">Sales trend & financial statements</p>
+                        <p className="text-[10px] text-[#636E72]">Sales trend & financial statements</p>
                       </div>
                     </button>
                     <button
                       onClick={() => scrollToSection('ai-assistant')}
-                      className="w-full flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
+                      className="w-full flex items-start gap-2.5 p-2 rounded-xl hover:bg-[#F5F6FA] transition text-left cursor-pointer group"
                     >
-                      <div className="p-2 rounded-lg bg-purple-100 text-purple-600 group-hover:bg-purple-600 group-hover:text-white transition">
-                        <Sparkles className="w-4 h-4" />
+                      <div className="p-1.5 rounded-lg bg-purple-100 text-purple-600 group-hover:bg-purple-600 group-hover:text-white transition">
+                        <Sparkles className="w-3.5 h-3.5" />
                       </div>
                       <div>
                         <p className="text-xs font-bold text-[#1E272E]">Goldnifi AI</p>
-                        <p className="text-[11px] text-[#636E72]">Smart conversational business insights</p>
+                        <p className="text-[10px] text-[#636E72]">Smart conversational business insights</p>
                       </div>
                     </button>
                   </div>
@@ -280,7 +333,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
 
             {/* Solutions Dropdown */}
             <div
-              className="relative py-4"
+              className="relative py-3.5"
               onMouseEnter={() => setSolutionsDropdownOpen(true)}
               onMouseLeave={() => setSolutionsDropdownOpen(false)}
             >
@@ -289,32 +342,50 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
                 className="flex items-center gap-1 hover:text-[#0984E3] transition whitespace-nowrap cursor-pointer"
               >
                 <span>Solutions</span>
-                <ChevronDown className="w-4 h-4 text-[#636E72]" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#636E72]" />
               </button>
 
               {solutionsDropdownOpen && (
-                <div className="absolute top-full left-0 w-72 bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] p-3 animate-in fade-in slide-in-from-top-2 duration-150">
+                <div className="absolute top-full left-0 w-64 bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] p-2.5 animate-in fade-in slide-in-from-top-2 duration-150">
                   <div className="space-y-1">
                     <button
-                      onClick={() => scrollToSection('industries')}
-                      className="w-full p-2 rounded-lg hover:bg-[#F5F6FA] text-left cursor-pointer"
+                      onClick={() => {
+                        setSelectedIndustryGuide('kirana');
+                        setSolutionsDropdownOpen(false);
+                      }}
+                      className="w-full p-2 rounded-lg hover:bg-[#F5F6FA] text-left cursor-pointer group"
                     >
-                      <p className="text-xs font-bold text-[#1E272E]">Retail & Kirana</p>
-                      <p className="text-[11px] text-[#636E72]">Fast barcode billing & daily sales</p>
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-[#1E272E] group-hover:text-[#0984E3]">Retail & Kirana</p>
+                        <span className="text-[9px] font-extrabold text-[#0984E3] bg-blue-50 px-1.5 py-0.5 rounded">गाइड देखें</span>
+                      </div>
+                      <p className="text-[10px] text-[#636E72]">Fast barcode billing & weight scale</p>
                     </button>
                     <button
-                      onClick={() => scrollToSection('industries')}
-                      className="w-full p-2 rounded-lg hover:bg-[#F5F6FA] text-left cursor-pointer"
+                      onClick={() => {
+                        setSelectedIndustryGuide('wholesale');
+                        setSolutionsDropdownOpen(false);
+                      }}
+                      className="w-full p-2 rounded-lg hover:bg-[#F5F6FA] text-left cursor-pointer group"
                     >
-                      <p className="text-xs font-bold text-[#1E272E]">Wholesalers & Distributors</p>
-                      <p className="text-[11px] text-[#636E72]">Bulk orders, party ledgers & discounts</p>
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-[#1E272E] group-hover:text-[#0984E3]">Wholesalers & Distributors</p>
+                        <span className="text-[9px] font-extrabold text-[#0984E3] bg-blue-50 px-1.5 py-0.5 rounded">गाइड देखें</span>
+                      </div>
+                      <p className="text-[10px] text-[#636E72]">Bulk orders, party ledgers & discounts</p>
                     </button>
                     <button
-                      onClick={() => scrollToSection('industries')}
-                      className="w-full p-2 rounded-lg hover:bg-[#F5F6FA] text-left cursor-pointer"
+                      onClick={() => {
+                        setSelectedIndustryGuide('services');
+                        setSolutionsDropdownOpen(false);
+                      }}
+                      className="w-full p-2 rounded-lg hover:bg-[#F5F6FA] text-left cursor-pointer group"
                     >
-                      <p className="text-xs font-bold text-[#1E272E]">Service & Repairs</p>
-                      <p className="text-[11px] text-[#636E72]">Job billing & customer records</p>
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-[#1E272E] group-hover:text-[#0984E3]">Service & Repairs</p>
+                        <span className="text-[9px] font-extrabold text-[#0984E3] bg-blue-50 px-1.5 py-0.5 rounded">गाइड देखें</span>
+                      </div>
+                      <p className="text-[10px] text-[#636E72]">Job billing & customer records</p>
                     </button>
                   </div>
                 </div>
@@ -325,300 +396,389 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
               onClick={() => scrollToSection('industries')}
               className="hover:text-[#0984E3] transition whitespace-nowrap cursor-pointer"
             >
-              Industries
+              {language === 'hi' ? 'व्यापार' : 'Industries'}
             </button>
             <button
               onClick={() => scrollToSection('journey')}
               className="hover:text-[#0984E3] transition whitespace-nowrap cursor-pointer"
             >
-              Workflow
+              {language === 'hi' ? 'कार्यप्रणाली' : 'Workflow'}
             </button>
             <button
               onClick={() => scrollToSection('faq')}
               className="hover:text-[#0984E3] transition whitespace-nowrap cursor-pointer"
             >
-              FAQ
+              {language === 'hi' ? 'सवाल-जवाब' : 'FAQ'}
             </button>
 
-            {/* Desktop / Laptop Download Option in Bold next to FAQ */}
+            {/* Language Selector right next to FAQ (Default: English) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setLangDropdownOpen(!langDropdownOpen);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#DFE6E9] bg-white hover:bg-[#F5F6FA] text-xs font-bold text-[#1E272E] transition shadow-2xs cursor-pointer group"
+                title="Change Language / भाषा बदलें"
+                aria-label="Language Selector"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#0984E3] group-hover:rotate-12 transition-transform shrink-0" />
+                <span className="text-[11px] font-bold">
+                  {language === 'en' ? 'English' : 'हिन्दी'}
+                </span>
+                <ChevronDown className={`w-3 h-3 text-[#636E72] transition-transform ${langDropdownOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {langDropdownOpen && (
+                <div className="absolute top-full right-0 mt-1.5 w-32 bg-white rounded-xl shadow-xl border border-[#DFE6E9] p-1.5 z-50 animate-in fade-in slide-in-from-top-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setLanguage('en');
+                      setLangDropdownOpen(false);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 text-xs font-bold rounded-lg flex items-center justify-between transition cursor-pointer ${
+                      language === 'en'
+                        ? 'bg-[#0984E3] text-white shadow-2xs'
+                        : 'hover:bg-[#F5F6FA] text-[#1E272E]'
+                    }`}
+                  >
+                    <span>English</span>
+                    {language === 'en' && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setLanguage('hi');
+                      setLangDropdownOpen(false);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 text-xs font-bold rounded-lg flex items-center justify-between transition cursor-pointer ${
+                      language === 'hi'
+                        ? 'bg-[#0984E3] text-white shadow-2xs'
+                        : 'hover:bg-[#F5F6FA] text-[#1E272E]'
+                    }`}
+                  >
+                    <span>हिन्दी</span>
+                    {language === 'hi' && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Desktop / Laptop Download Option in Bold next to Language & FAQ */}
             <a
               href="/VYAPRIX-Setup.exe"
-              download="VYAPRIX-Setup.exe"
+              download="VYAPARRISE-Setup.exe"
               onClick={handleDownloadExe}
-              className="font-bold text-[#0984E3] hover:text-white hover:bg-[#0984E3] px-3 py-1.5 rounded-xl border-2 border-[#0984E3] transition duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5 shadow-xs group"
-              title="Download VYAPRIX Windows Desktop (.exe)"
+              className="font-bold text-[#0984E3] hover:text-white hover:bg-[#0984E3] px-2.5 py-1 rounded-lg border border-[#0984E3] transition duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1 shadow-2xs group"
+              title="Download VYAPARRISE Windows Desktop (.exe)"
             >
-              <Download className="w-4 h-4 stroke-[2.5] group-hover:scale-110 transition-transform" />
-              <span className="font-bold tracking-tight">Download</span>
-              <span className="text-[10px] bg-[#0984E3] group-hover:bg-white text-white group-hover:text-[#0984E3] px-1.5 py-0.5 rounded font-black transition-colors">
+              <Download className="w-3.5 h-3.5 stroke-[2.5] group-hover:scale-105 transition-transform" />
+              <span className="font-bold tracking-tight text-[11px]">Download</span>
+              <span className="text-[9px] bg-[#0984E3] group-hover:bg-white text-white group-hover:text-[#0984E3] px-1 py-0.5 rounded font-black transition-colors">
                 .EXE
               </span>
             </a>
           </nav>
 
           {/* Zone 3: Primary Actions (Login / Get Started) */}
-          <div className="hidden lg:flex items-center gap-3 shrink-0">
+          <div className="hidden md:flex items-center gap-2 shrink-0">
             <button
               onClick={onLogin}
-              className="px-5 py-2.5 text-xs font-bold text-[#1E272E] bg-[#F5F6FA] hover:bg-[#DFE6E9]/60 rounded-xl transition cursor-pointer border border-[#DFE6E9]"
+              className="px-3.5 py-1.5 text-[11px] font-bold text-[#1E272E] bg-[#F5F6FA] hover:bg-[#DFE6E9]/60 rounded-lg transition cursor-pointer border border-[#DFE6E9]"
             >
-              Login
+              {language === 'hi' ? 'लॉगिन' : 'Login'}
             </button>
             <button
               onClick={onSignUp}
-              className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#0984E3] to-[#0770C2] hover:from-[#0770C2] hover:to-[#0984E3] rounded-xl shadow-md shadow-[#0984E3]/25 active:scale-95 transition cursor-pointer flex items-center gap-1.5"
+              className="px-3.5 py-1.5 text-[11px] font-bold text-white bg-gradient-to-r from-[#0984E3] to-[#0770C2] hover:from-[#0770C2] hover:to-[#0984E3] rounded-lg shadow-sm shadow-[#0984E3]/25 active:scale-95 transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
             >
-              <span>Get Started Free</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <span>{language === 'hi' ? 'मुफ्त शुरू करें' : 'Get Started Free'}</span>
+              <ArrowRight className="w-3 h-3" />
             </button>
           </div>
 
           {/* Mobile Menu Button */}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 text-[#1E272E] hover:bg-[#F5F6FA] rounded-xl transition cursor-pointer"
+            className="md:hidden p-1.5 text-[#1E272E] hover:bg-[#F5F6FA] rounded-lg transition cursor-pointer"
             aria-label="Toggle Menu"
           >
-            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
 
         {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
-          <div className="lg:hidden bg-white border-b border-[#DFE6E9] px-4 py-4 space-y-2 animate-in slide-in-from-top-2 duration-150">
+          <div className="md:hidden bg-white border-b border-[#DFE6E9] px-4 py-3 space-y-2 animate-in slide-in-from-top-2 duration-150">
             <button
               onClick={() => scrollToSection('overview')}
-              className="w-full text-left py-2 font-semibold text-sm text-[#1E272E]"
+              className="w-full text-left py-1.5 font-semibold text-xs text-[#1E272E]"
             >
-              Overview
+              {language === 'hi' ? 'होम अवलोकन' : 'Overview'}
             </button>
             <button
               onClick={() => scrollToSection('billing')}
-              className="w-full text-left py-2 font-semibold text-sm text-[#1E272E]"
+              className="w-full text-left py-1.5 font-semibold text-xs text-[#1E272E]"
             >
               GST Billing
             </button>
             <button
               onClick={() => scrollToSection('inventory')}
-              className="w-full text-left py-2 font-semibold text-sm text-[#1E272E]"
+              className="w-full text-left py-1.5 font-semibold text-xs text-[#1E272E]"
             >
               Inventory Management
             </button>
             <button
               onClick={() => scrollToSection('workflow')}
-              className="w-full text-left py-2 font-semibold text-sm text-[#1E272E]"
+              className="w-full text-left py-1.5 font-semibold text-xs text-[#1E272E]"
             >
               Sales, Purchases & Khata
             </button>
             <button
               onClick={() => scrollToSection('industries')}
-              className="w-full text-left py-2 font-semibold text-sm text-[#1E272E]"
+              className="w-full text-left py-1.5 font-semibold text-xs text-[#1E272E]"
             >
-              Industries
+              {language === 'hi' ? 'दुकानें व उद्योग' : 'Industries'}
             </button>
             <button
               onClick={() => scrollToSection('faq')}
-              className="w-full text-left py-2 font-semibold text-sm text-[#1E272E]"
+              className="w-full text-left py-1.5 font-semibold text-xs text-[#1E272E]"
             >
-              FAQ
+              {language === 'hi' ? 'सवाल-जवाब' : 'FAQ'}
             </button>
+
+            {/* Mobile Language Switcher Row */}
+            <div className="flex items-center justify-between py-2 border-t border-[#DFE6E9]">
+              <span className="text-xs font-bold text-[#636E72] flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5 text-[#0984E3]" />
+                <span>{language === 'hi' ? 'भाषा (Language):' : 'Language:'}</span>
+              </span>
+              <div className="flex items-center gap-1 bg-[#F5F6FA] p-1 rounded-xl border border-[#DFE6E9]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setLanguage('en');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    language === 'en' ? 'bg-[#0984E3] text-white shadow-2xs' : 'text-[#636E72]'
+                  }`}
+                >
+                  English
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setLanguage('hi');
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    language === 'hi' ? 'bg-[#0984E3] text-white shadow-2xs' : 'text-[#636E72]'
+                  }`}
+                >
+                  हिन्दी
+                </button>
+              </div>
+            </div>
+
             <div className="pt-2 border-t border-[#DFE6E9] flex flex-col gap-2">
               <button
                 onClick={onLogin}
-                className="w-full py-2.5 text-xs font-bold text-[#1E272E] bg-[#F5F6FA] rounded-xl border border-[#DFE6E9]"
+                className="w-full py-2 text-xs font-bold text-[#1E272E] bg-[#F5F6FA] rounded-lg border border-[#DFE6E9]"
               >
-                Login
+                {language === 'hi' ? 'लॉगिन' : 'Login'}
               </button>
               <button
                 onClick={onSignUp}
-                className="w-full py-2.5 text-xs font-bold text-white bg-[#0984E3] rounded-xl shadow-md"
+                className="w-full py-2 text-xs font-bold text-white bg-[#0984E3] rounded-lg shadow-sm"
               >
-                Get Started Free
+                {language === 'hi' ? 'मुफ्त शुरू करें' : 'Get Started Free'}
               </button>
             </div>
           </div>
         )}
       </header>
 
-      {/* 2. HERO SECTION — FULL WIDTH DESKTOP CENTERPIECE */}
-      <section className="relative py-6 lg:py-10 overflow-hidden bg-gradient-to-b from-white via-[#F5F6FA] to-[#F5F6FA]">
-        {/* Subtle Ambient Background Grids */}
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,#0984e308_1px,transparent_1px),linear-gradient(to_bottom,#0984e308_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
+      {/* 2. HERO SECTION — COMPACT DESKTOP CENTERPIECE WITH TOP-TO-BOTTOM LIGHT BLUE FOCUS */}
+      <section className="relative py-5 lg:py-7 overflow-hidden bg-gradient-to-b from-[#EBF5FF]/80 via-[#F4F9FF] to-[#F5F6FA]">
+        {/* Top-to-Bottom Light Blue Focus Beam & Subtle Grid */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_75%_65%_at_50%_0%,rgba(9,132,227,0.16),rgba(0,206,201,0.06)_55%,transparent_100%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,#0984e308_1px,transparent_1px),linear-gradient(to_bottom,#0984e308_1px,transparent_1px)] bg-[size:28px_28px] pointer-events-none" />
 
-        <div className="w-full px-4 sm:px-6 lg:px-10 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
-            {/* Left Column: Headline & Action Controls */}
-            <div className="lg:col-span-5 flex flex-col justify-between space-y-5 text-left bg-white/80 backdrop-blur-xs p-6 sm:p-8 rounded-2xl border border-[#DFE6E9] shadow-sm">
-              <div className="space-y-4">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-8 relative z-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-center">
+            {/* Left Column: Compact Headline & Action Controls */}
+            <div className="lg:col-span-5 flex flex-col justify-between space-y-3.5 text-left bg-white/85 backdrop-blur-xs p-5 sm:p-6 rounded-2xl border border-[#0984E3]/15 shadow-xs">
+              <div className="space-y-3">
                 {/* Eyebrow badge */}
-                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0984E3]/10 border border-[#0984E3]/20 text-[#0984E3] text-xs font-bold">
-                  <Sparkles className="w-3.5 h-3.5 text-[#00CEC9]" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0984E3]/10 border border-[#0984E3]/20 text-[#0984E3] text-[10px] font-bold">
+                  <Sparkles className="w-3 h-3 text-[#00CEC9]" />
                   <span>SMART BUSINESS MANAGEMENT PLATFORM</span>
                 </div>
 
-                {/* Main Headline */}
-                <h1 className="text-3xl sm:text-4xl lg:text-[40px] xl:text-[46px] font-black text-[#1E272E] tracking-tight leading-[1.15]">
+                {/* Main Headline (Slightly smaller to fit comfortably on desktop) */}
+                <h1 className="text-2xl sm:text-3xl lg:text-[32px] xl:text-[36px] font-black text-[#1E272E] tracking-tight leading-[1.18]">
                   Run Your Business Smarter with{' '}
-                  <span className="bg-gradient-to-r from-[#0984E3] to-[#00CEC9] bg-clip-text text-transparent">
-                    VYAPRIX
+                  <span className="inline-block">
+                    <VyapariseText size="xl" />
                   </span>
                 </h1>
 
                 {/* Supporting Copy */}
-                <p className="text-sm sm:text-base text-[#636E72] font-medium leading-relaxed">
+                <p className="text-xs sm:text-[13px] text-[#636E72] font-medium leading-relaxed">
                   GST billing, inventory, sales, purchases, khata, business reports and AI-powered assistance — bring your daily business operations together in one organized workspace.
                 </p>
 
                 {/* Action Buttons */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
                   <button
                     onClick={onSignUp}
-                    className="flex-1 px-6 py-3.5 text-sm font-bold text-white bg-gradient-to-r from-[#0984E3] to-[#0770C2] hover:from-[#0770C2] hover:to-[#0984E3] rounded-xl shadow-lg shadow-[#0984E3]/30 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2 group"
+                    className="flex-1 px-4 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#0984E3] to-[#0770C2] hover:from-[#0770C2] hover:to-[#0984E3] rounded-xl shadow-md shadow-[#0984E3]/25 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 group"
                   >
                     <span>Get Started Free</span>
-                    <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition" />
+                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition" />
                   </button>
                   <button
                     onClick={() => scrollToSection('overview')}
-                    className="flex-1 px-5 py-3.5 text-sm font-bold text-[#1E272E] bg-white hover:bg-[#0984E3]/5 border-2 border-[#0984E3]/30 hover:border-[#0984E3] rounded-xl shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2 group"
+                    className="flex-1 px-4 py-2.5 text-xs font-bold text-[#1E272E] bg-white hover:bg-[#0984E3]/5 border border-[#0984E3]/30 hover:border-[#0984E3] rounded-xl shadow-2xs active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 group"
                   >
-                    <Zap className="w-4 h-4 text-[#0984E3] group-hover:scale-125 transition-transform" />
+                    <Zap className="w-3.5 h-3.5 text-[#0984E3] group-hover:scale-110 transition-transform" />
                     <span>Explore Features</span>
-                    <ChevronDown className="w-4 h-4 text-[#0984E3]" />
+                    <ChevronDown className="w-3.5 h-3.5 text-[#0984E3]" />
                   </button>
                 </div>
 
                 {/* Trust Subtext */}
-                <p className="text-xs font-semibold text-[#636E72] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-[#00B894] shrink-0" />
+                <p className="text-[11px] font-semibold text-[#636E72] flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00B894] shrink-0" />
                   <span>Simple setup • Built for Indian businesses • Powered by GOLDEN BAZAAR</span>
                 </p>
               </div>
 
               {/* Compact Highlight Cards */}
-              <div className="grid grid-cols-3 gap-3 pt-4 border-t border-[#DFE6E9]">
-                <div className="p-3 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#0984E3] transition">
-                  <p className="text-xs font-bold text-[#1E272E]">GST Billing</p>
-                  <p className="text-[11px] text-[#636E72]">Automatic GST tax</p>
+              <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-[#DFE6E9]">
+                <div className="p-2.5 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#0984E3] transition">
+                  <p className="text-[11px] font-bold text-[#1E272E]">GST Billing</p>
+                  <p className="text-[10px] text-[#636E72]">Automatic GST tax</p>
                 </div>
-                <div className="p-3 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#00CEC9] transition">
-                  <p className="text-xs font-bold text-[#1E272E]">Inventory</p>
-                  <p className="text-[11px] text-[#636E72]">Live stock tracking</p>
+                <div className="p-2.5 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#00CEC9] transition">
+                  <p className="text-[11px] font-bold text-[#1E272E]">Inventory</p>
+                  <p className="text-[10px] text-[#636E72]">Live stock tracking</p>
                 </div>
-                <div className="p-3 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#0984E3] transition">
-                  <p className="text-xs font-bold text-[#1E272E]">Reports</p>
-                  <p className="text-[11px] text-[#636E72]">P&L & sales trends</p>
+                <div className="p-2.5 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#0984E3] transition">
+                  <p className="text-[11px] font-bold text-[#1E272E]">Reports</p>
+                  <p className="text-[10px] text-[#636E72]">P&L & sales trends</p>
                 </div>
               </div>
             </div>
 
-            {/* Right Column: Visual Centerpiece Software Showcase Frame */}
+            {/* Right Column: Compact Visual Software Showcase Frame */}
             <div className="lg:col-span-7 relative vy-scroll-fly-right flex flex-col">
               {/* Device Container Frame */}
-              <div className="w-full flex-1 rounded-2xl bg-white border border-[#DFE6E9] shadow-xl overflow-hidden flex flex-col">
+              <div className="w-full rounded-2xl bg-white border border-[#DFE6E9] shadow-lg overflow-hidden flex flex-col">
                 {/* Window Title Bar */}
-                <div className="h-9 bg-[#1E272E] px-4 flex items-center justify-between border-b border-[#2D3436] shrink-0">
+                <div className="h-8 bg-[#F0F4F8] px-3.5 flex items-center justify-between border-b border-[#DFE6E9] shrink-0">
                   <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-full bg-[#FF5F56]" />
-                    <div className="w-3 h-3 rounded-full bg-[#FFBD2E]" />
-                    <div className="w-3 h-3 rounded-full bg-[#27C93F]" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-[#FF5F56]" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-[#FFBD2E]" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-[#27C93F]" />
                   </div>
-                  <div className="text-[11px] font-mono text-[#74B9FF] flex items-center gap-1.5 bg-[#2D3436] px-3 py-0.5 rounded-md">
-                    <Lock className="w-3 h-3 text-[#00CEC9]" />
-                    <span>app.vyaprix.in/dashboard</span>
+                  <div className="text-[10px] font-mono text-[#0984E3] flex items-center gap-1.5 bg-white border border-[#DFE6E9] px-2.5 py-0.5 rounded shadow-2xs">
+                    <Lock className="w-2.5 h-2.5 text-[#00CEC9]" />
+                    <span>app.vyaparise.in/dashboard</span>
                   </div>
-                  <div className="text-[10px] text-[#00CEC9] font-bold">LIVE WORKSPACE</div>
+                  <div className="text-[9px] text-[#0984E3] font-bold">LIVE WORKSPACE</div>
                 </div>
 
                 {/* Simulated Software Dashboard Interface */}
-                <div className="p-4 sm:p-5 bg-[#F5F6FA] grid grid-cols-12 gap-4 text-left flex-1">
+                <div className="p-3.5 sm:p-4 bg-[#F5F6FA] grid grid-cols-12 gap-3 text-left">
                   {/* Dashboard Sidebar */}
-                  <div className="col-span-3 bg-white p-3 rounded-xl border border-[#DFE6E9] hidden sm:flex flex-col justify-between">
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-2 pb-2 border-b border-[#DFE6E9]">
-                        <div className="w-6 h-6 rounded-lg bg-[#0984E3] text-white flex items-center justify-center font-black text-xs">
+                  <div className="col-span-3 bg-white p-2.5 rounded-xl border border-[#DFE6E9] hidden sm:flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 pb-2 border-b border-[#DFE6E9]">
+                        <div className="w-5 h-5 rounded-md bg-[#0984E3] text-white flex items-center justify-center font-black text-[10px]">
                           V
                         </div>
-                        <span className="text-xs font-bold text-[#1E272E]">VYAPRIX POS</span>
+                        <span className="text-[11px] font-bold text-[#1E272E]">VYAPARRISE POS</span>
                       </div>
                       <div className="space-y-1">
-                        <div className="p-2 rounded-lg bg-[#0984E3] text-white text-xs font-bold flex items-center gap-2">
-                          <Receipt className="w-3.5 h-3.5" />
+                        <div className="p-1.5 rounded-lg bg-[#0984E3] text-white text-[11px] font-bold flex items-center gap-1.5">
+                          <Receipt className="w-3 h-3" />
                           <span>Dashboard</span>
                         </div>
-                        <div className="p-2 rounded-lg text-xs font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-2">
-                          <CreditCard className="w-3.5 h-3.5" />
+                        <div className="p-1.5 rounded-lg text-[11px] font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-1.5">
+                          <CreditCard className="w-3 h-3" />
                           <span>Quick Billing</span>
                         </div>
-                        <div className="p-2 rounded-lg text-xs font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-2">
-                          <Boxes className="w-3.5 h-3.5" />
+                        <div className="p-1.5 rounded-lg text-[11px] font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-1.5">
+                          <Boxes className="w-3 h-3" />
                           <span>Inventory</span>
                         </div>
-                        <div className="p-2 rounded-lg text-xs font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-2">
-                          <BookOpen className="w-3.5 h-3.5" />
+                        <div className="p-1.5 rounded-lg text-[11px] font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-1.5">
+                          <BookOpen className="w-3 h-3" />
                           <span>Khata / Udhaar</span>
-                        </div>
-                        <div className="p-2 rounded-lg text-xs font-semibold text-[#636E72] hover:bg-[#F5F6FA] flex items-center gap-2">
-                          <BarChart3 className="w-3.5 h-3.5" />
-                          <span>GST Reports</span>
                         </div>
                       </div>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#00B894]/10 border border-[#00B894]/20">
-                      <p className="text-[10px] font-bold text-[#00B894]">Invoice #INV-2026</p>
-                      <p className="text-[10px] font-semibold text-[#1E272E]">₹ 4,320 • GST 18%</p>
+                    <div className="p-2 rounded-lg bg-[#00B894]/10 border border-[#00B894]/20 mt-2">
+                      <p className="text-[9px] font-bold text-[#00B894]">Invoice #INV-2026</p>
+                      <p className="text-[9px] font-semibold text-[#1E272E]">₹ 4,320 • GST 18%</p>
                     </div>
                   </div>
 
                   {/* Dashboard Main Content */}
-                  <div className="col-span-12 sm:col-span-9 flex flex-col justify-between space-y-3">
+                  <div className="col-span-12 sm:col-span-9 flex flex-col justify-between space-y-2.5">
                     {/* Top Stat Cards Grid */}
-                    <div className="grid grid-cols-3 gap-3">
-                      <div className="bg-white p-3 rounded-xl border border-[#DFE6E9] shadow-2xs">
-                        <p className="text-[10px] font-bold text-[#636E72] uppercase">Today Sales</p>
-                        <p className="text-base sm:text-lg font-black text-[#1E272E] tabular-nums">₹ 1,84,500</p>
-                        <span className="text-[10px] font-bold text-[#00B894]">+18.2% vs yesterday</span>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="bg-white p-2.5 rounded-xl border border-[#DFE6E9] shadow-2xs">
+                        <p className="text-[9px] font-bold text-[#636E72] uppercase">Today Sales</p>
+                        <p className="text-sm sm:text-base font-black text-[#1E272E] tabular-nums">₹ 1,84,500</p>
+                        <span className="text-[9px] font-bold text-[#00B894]">+18.2% vs yesterday</span>
                       </div>
-                      <div className="bg-white p-3 rounded-xl border border-[#DFE6E9] shadow-2xs">
-                        <p className="text-[10px] font-bold text-[#636E72] uppercase">Total Invoices</p>
-                        <p className="text-base sm:text-lg font-black text-[#1E272E] tabular-nums">38 Bills</p>
-                        <span className="text-[10px] font-bold text-[#0984E3]">100% GST Ready</span>
+                      <div className="bg-white p-2.5 rounded-xl border border-[#DFE6E9] shadow-2xs">
+                        <p className="text-[9px] font-bold text-[#636E72] uppercase">Total Invoices</p>
+                        <p className="text-sm sm:text-base font-black text-[#1E272E] tabular-nums">38 Bills</p>
+                        <span className="text-[9px] font-bold text-[#0984E3]">100% GST Ready</span>
                       </div>
-                      <div className="bg-white p-3 rounded-xl border border-[#DFE6E9] shadow-2xs">
-                        <p className="text-[10px] font-bold text-[#636E72] uppercase">Stock Alerts</p>
-                        <p className="text-base sm:text-lg font-black text-[#D63031] tabular-nums">4 Items Low</p>
-                        <span className="text-[10px] font-bold text-[#D63031]">Reorder needed</span>
+                      <div className="bg-white p-2.5 rounded-xl border border-[#DFE6E9] shadow-2xs">
+                        <p className="text-[9px] font-bold text-[#636E72] uppercase">Stock Alerts</p>
+                        <p className="text-sm sm:text-base font-black text-[#D63031] tabular-nums">4 Items Low</p>
+                        <span className="text-[9px] font-bold text-[#D63031]">Reorder needed</span>
                       </div>
                     </div>
 
                     {/* Chart & Recent Activity */}
-                    <div className="bg-white p-4 rounded-xl border border-[#DFE6E9] shadow-2xs space-y-3 flex-1 flex flex-col justify-between">
+                    <div className="bg-white p-3 rounded-xl border border-[#DFE6E9] shadow-2xs space-y-2 flex-1 flex flex-col justify-between">
                       <div className="flex items-center justify-between">
                         <div>
-                          <p className="text-xs font-bold text-[#1E272E]">Sales Trend (Weekly)</p>
-                          <p className="text-[10px] text-[#636E72]">Real-time daily collection curve</p>
+                          <p className="text-[11px] font-bold text-[#1E272E]">Sales Trend (Weekly)</p>
+                          <p className="text-[9px] text-[#636E72]">Real-time daily collection curve</p>
                         </div>
-                        <span className="text-xs font-bold text-[#0984E3] bg-[#0984E3]/10 px-2.5 py-0.5 rounded-md">
+                        <span className="text-[10px] font-bold text-[#0984E3] bg-[#0984E3]/10 px-2 py-0.5 rounded-md">
                           Live POS Sync
                         </span>
                       </div>
                       {/* Visual SVG Chart Bar Simulation */}
-                      <div className="h-28 flex items-end justify-between gap-2.5 pt-2 px-1 border-b border-[#DFE6E9]">
+                      <div className="h-20 flex items-end justify-between gap-2 pt-1 px-1 border-b border-[#DFE6E9]">
                         {[45, 65, 58, 82, 74, 96, 88].map((h, i) => (
                           <div key={i} className="flex-1 h-full flex flex-col justify-end items-center gap-1 group/bar">
                             <div
                               style={{ height: `${h}%` }}
                               className="w-full bg-gradient-to-t from-[#0984E3] to-[#00CEC9] rounded-t-md group-hover/bar:brightness-110 transition"
                             />
-                            <span className="text-[9px] font-semibold text-[#636E72]">
+                            <span className="text-[8px] font-semibold text-[#636E72]">
                               {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]}
                             </span>
                           </div>
                         ))}
                       </div>
-                      <div className="flex items-center justify-between text-[11px] pt-1">
-                        <span className="font-bold text-[#1E272E] flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                      <div className="flex items-center justify-between text-[10px] pt-0.5">
+                        <span className="font-bold text-[#1E272E] flex items-center gap-1">
+                          <Sparkles className="w-3 h-3 text-purple-600" />
                           Goldnifi AI: "Today's revenue is +18% higher than average"
                         </span>
                         <span className="font-bold text-[#00B894]">Active</span>
@@ -633,9 +793,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
       </section>
 
       {/* 3. TRUST & CAPABILITY STRIP */}
-      <section className="py-5 bg-white border-y border-[#DFE6E9]">
-        <div className="w-full px-4 sm:px-6 lg:px-10">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-center">
+      <section className="py-3.5 bg-white border-y border-[#DFE6E9]">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-8">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-center">
             {[
               { icon: Receipt, label: 'GST Billing', desc: 'Instant Tax Invoices', color: 'text-[#0984E3]', delay: '0ms' },
               { icon: Boxes, label: 'Inventory Control', desc: 'Live Stock Alerts', color: 'text-[#00CEC9]', delay: '60ms' },
@@ -647,14 +807,14 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
               <div
                 key={idx}
                 style={{ '--scroll-delay': item.delay } as React.CSSProperties}
-                className="vy-scroll-reveal flex items-center gap-3 p-3 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#0984E3]/40 hover:-translate-y-0.5 transition text-left"
+                className="vy-scroll-reveal flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F5F6FA] border border-[#DFE6E9] hover:border-[#0984E3]/40 hover:-translate-y-0.5 transition text-left"
               >
-                <div className="p-2.5 rounded-xl bg-white border border-[#DFE6E9] shrink-0">
-                  <item.icon className={`w-5 h-5 ${item.color}`} />
+                <div className="p-2 rounded-lg bg-white border border-[#DFE6E9] shrink-0">
+                  <item.icon className={`w-4 h-4 ${item.color}`} />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-[#1E272E]">{item.label}</p>
-                  <p className="text-[10px] text-[#636E72] font-medium">{item.desc}</p>
+                  <p className="text-[11px] font-bold text-[#1E272E] leading-tight">{item.label}</p>
+                  <p className="text-[9.5px] text-[#636E72] font-medium">{item.desc}</p>
                 </div>
               </div>
             ))}
@@ -1457,7 +1617,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
                 </h2>
 
                 <p className="text-sm text-[#636E72] font-medium leading-relaxed">
-                  Make it easier to understand business activity, find information and navigate daily workflows with an assistant designed for your VYAPRIX workspace.
+                  Make it easier to understand business activity, find information and navigate daily workflows with an assistant designed for your VYAPARRISE workspace.
                 </p>
               </div>
 
@@ -1519,7 +1679,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
               A Smarter Way to Run Your Business Day
             </h2>
             <p className="text-sm text-[#636E72] font-medium">
-              See how VYAPRIX streamlines your morning setup, daytime billing, afternoon stock control, and evening closure.
+              See how VYAPARRISE streamlines your morning setup, daytime billing, afternoon stock control, and evening closure.
             </p>
           </div>
 
@@ -1570,41 +1730,168 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
       {/* 11. INDUSTRIES AND BUSINESS TYPES */}
       <section id="industries" className="py-10 lg:py-12 bg-[#F5F6FA] border-t border-[#DFE6E9] overflow-hidden">
         <div className="w-full px-4 sm:px-6 lg:px-10 space-y-6">
-          <div className="text-left space-y-1.5 vy-scroll-reveal">
-            <span className="text-xs font-bold text-[#0984E3] uppercase tracking-wider">
-              Tailored Solutions
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-[#1E272E] tracking-tight">
-              One Platform for Different Business Needs
-            </h2>
-            <p className="text-sm text-[#636E72] font-medium">
-              VYAPRIX is optimized for diverse Indian retail, wholesale, and service businesses.
-            </p>
+          <div className="text-left space-y-2 vy-scroll-reveal">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold text-[#0984E3] uppercase tracking-wider">
+                  {language === 'hi'
+                    ? 'हर दुकान के लिए आसान • TAILORED SOLUTIONS'
+                    : 'Tailored Solutions • For Every Indian Business'}
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-[#1E272E] tracking-tight">
+                  {language === 'hi'
+                    ? 'विभिन्न व्यापारों के लिए संपूर्ण समाधान'
+                    : 'One Platform for Different Business Needs'}
+                </h2>
+                <p className="text-sm text-[#636E72] font-medium mt-1">
+                  {language === 'hi'
+                    ? 'अपनी दुकान या व्यापार के कार्ड पर क्लिक करें और देखें इसे इस्तेमाल करने का सबसे आसान तरीका (फोटो और उदाहरण के साथ)।'
+                    : 'Explore purpose-built workflows, POS billing, inventory, and Khata for your industry. Click any business card to view its interactive step-by-step guide.'}
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200 text-[#0984E3] text-xs font-extrabold self-start sm:self-auto shrink-0 shadow-2xs">
+                <Sparkles className="w-3.5 h-3.5 text-[#0984E3]" />
+                <span>{language === 'hi' ? 'कार्ड पर क्लिक करें • गाइड देखें' : 'Click Card to View Guide'}</span>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-left">
             {[
-              { title: 'Grocery & Kirana Stores', desc: 'Fast barcode billing & weight items', icon: Store },
-              { title: 'Retail & Supermarkets', desc: 'Multi-category stock & quick checkout', icon: ShoppingCart },
-              { title: 'Wholesalers & Distributors', desc: 'Party ledgers & bulk order discounts', icon: Building2 },
-              { title: 'Manufacturers', desc: 'Raw material purchase & production billing', icon: Factory },
-              { title: 'Electronics & Mobiles', desc: 'IMEI/Serial tracking & warranty receipts', icon: Smartphone },
-              { title: 'Clothing & Garments', desc: 'Size, color, and variant item management', icon: Shirt },
-              { title: 'Jewellery Businesses', desc: 'Weight, wastage, and precious metal rates', icon: Sparkle },
-              { title: 'Services & Repairs', desc: 'Service estimates, job bills & customer records', icon: Wrench },
-            ].map((ind, i) => (
-              <div
-                key={i}
-                style={{ '--scroll-delay': `${i * 40}ms` } as React.CSSProperties}
-                className="vy-scroll-reveal p-5 rounded-2xl bg-white border border-[#DFE6E9] shadow-2xs hover:shadow-md hover:-translate-y-1 transition"
-              >
-                <div className="vy-card-icon-box inline-block">
-                  <ind.icon className="w-6 h-6 text-[#0984E3] mb-2" />
+              {
+                id: 'kirana' as IndustryKey,
+                title: 'Grocery & Kirana Stores',
+                titleHi: 'किराना और जनरल स्टोर',
+                desc: 'Fast barcode billing, loose items weighing, and Udhaar Khata management.',
+                descHi: 'तेज़ बारकोड बिलिंग, खुले सामान का वजन (किलो/ग्राम) और डिजिटल उधार खाता।',
+                icon: Store,
+                tag: 'Most Popular',
+                tagHi: 'सबसे लोकप्रिय',
+              },
+              {
+                id: 'supermarket' as IndustryKey,
+                title: 'Retail & Supermarkets',
+                titleHi: 'सुपरमार्केट और रीटेल मार्ट',
+                desc: 'Multi-counter billing, cashier PIN controls, and quick thermal receipts.',
+                descHi: 'मल्टी-काउंटर बिलिंग, कैशियर पिन कंट्रोल और तेज़ थर्मल रसीदें।',
+                icon: ShoppingCart,
+                tag: 'Multi-Counter',
+                tagHi: 'मल्टी-काउंटर',
+              },
+              {
+                id: 'wholesale' as IndustryKey,
+                title: 'Wholesalers & Distributors',
+                titleHi: 'होलसेल और डिस्ट्रीब्यूटर',
+                desc: 'Bulk quantity packs, party balance ledgers, and GST tax invoices.',
+                descHi: 'थोक पैकिंग, पार्टी लेजर बैलेंस और जीएसटी टैक्स इन्वॉइस।',
+                icon: Building2,
+                tag: 'B2B Wholesale',
+                tagHi: 'थोक व्यापार',
+              },
+              {
+                id: 'manufacturing' as IndustryKey,
+                title: 'Manufacturers',
+                titleHi: 'मैन्युफैक्चरिंग यूनिट्स',
+                desc: 'Raw material inward, batch tracking, production costs, and finished goods.',
+                descHi: 'कच्चा माल खरीद, बैच ट्रैकिंग और तैयार माल का बिल।',
+                icon: Factory,
+                tag: 'Production',
+                tagHi: 'उत्पादन',
+              },
+              {
+                id: 'electronics' as IndustryKey,
+                title: 'Electronics & Mobiles',
+                titleHi: 'इलेक्ट्रॉनिक्स और मोबाइल',
+                desc: 'IMEI & serial number tracking, warranty slips, and repair job cards.',
+                descHi: 'IMEI व सीरियल नंबर ट्रैकिंग, वारंटी स्लिप और रिपेयर बिल।',
+                icon: Smartphone,
+                tag: 'IMEI Billing',
+                tagHi: 'IMEI बिलिंग',
+              },
+              {
+                id: 'clothing' as IndustryKey,
+                title: 'Clothing & Garments',
+                titleHi: 'कपड़ा और गारमेंट्स स्टोर',
+                desc: 'Size, color, variant matrix, hangtag barcodes, and seasonal discounts.',
+                descHi: 'साइज, कलर, वैरियंट मैट्रिक्स और हैंगटैग बारकोड बिलिंग।',
+                icon: Shirt,
+                tag: 'Variants',
+                tagHi: 'वैरियंट्स',
+              },
+              {
+                id: 'jewellery' as IndustryKey,
+                title: 'Jewellery Businesses',
+                titleHi: 'ज्वेलरी और सर्राफा व्यापार',
+                desc: 'Daily gold/silver rates, hallmark verification, purity, and making charges.',
+                descHi: 'रोजाना सोने-चांदी के रेट, हॉलमार्क व मेकिंग चार्ज का बिल।',
+                icon: Sparkle,
+                tag: 'Gold & Silver',
+                tagHi: 'सोना-चांदी',
+              },
+              {
+                id: 'services' as IndustryKey,
+                title: 'Services & Repairs',
+                titleHi: 'सर्विस और रिपेयरिंग',
+                desc: 'Job cards, estimate slips, labor charges, and spare parts tracking.',
+                descHi: 'जॉब कार्ड्स, एस्टीमेट, लेबर चार्ज और स्पेयर पार्ट्स बिलिंग।',
+                icon: Wrench,
+                tag: 'Job Cards',
+                tagHi: 'जॉब कार्ड्स',
+              },
+            ].map((ind, i) => {
+              const displayTitle = language === 'hi' ? ind.titleHi : ind.title;
+              const displayDesc = language === 'hi' ? ind.descHi : ind.desc;
+              const displayTag = language === 'hi' ? ind.tagHi : ind.tag;
+
+              return (
+                <div
+                  key={i}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    playClickSound();
+                    setSelectedIndustryGuide(ind.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      playClickSound();
+                      setSelectedIndustryGuide(ind.id);
+                    }
+                  }}
+                  style={{ '--scroll-delay': `${i * 40}ms` } as React.CSSProperties}
+                  className="vy-scroll-reveal p-5 rounded-2xl bg-white border border-[#DFE6E9] shadow-2xs hover:shadow-xl hover:border-[#0984E3] hover:-translate-y-1.5 transition-all duration-300 cursor-pointer group flex flex-col justify-between relative overflow-hidden text-left"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="w-11 h-11 rounded-xl bg-[#0984E3]/10 text-[#0984E3] group-hover:bg-[#0984E3] group-hover:text-white transition-colors duration-200 flex items-center justify-center shadow-2xs shrink-0">
+                        <ind.icon className="w-5 h-5" />
+                      </div>
+                      <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-blue-50 text-[#0984E3] border border-blue-100 group-hover:bg-blue-100/80 transition-colors">
+                        {displayTag}
+                      </span>
+                    </div>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-[#1E272E] group-hover:text-[#0984E3] transition-colors leading-snug">
+                        {displayTitle}
+                      </h3>
+                      <p className="text-xs text-[#636E72] leading-relaxed mt-1.5 line-clamp-2">
+                        {displayDesc}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-[#DFE6E9]/60 flex items-center justify-between text-xs font-bold text-[#0984E3]">
+                    <span className="text-[11px] font-semibold text-[#636E72] group-hover:text-[#0984E3] transition-colors">
+                      {language === 'hi' ? 'गाइड देखें' : 'View Guide'}
+                    </span>
+                    <span className="w-6 h-6 rounded-full bg-blue-50 group-hover:bg-[#0984E3] text-[#0984E3] group-hover:text-white flex items-center justify-center transition-all duration-200">
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
                 </div>
-                <h4 className="text-sm font-bold text-[#1E272E] mb-1">{ind.title}</h4>
-                <p className="text-xs text-[#636E72]">{ind.desc}</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>
@@ -1614,15 +1901,15 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
         <div className="w-full px-4 sm:px-6 lg:px-10 space-y-6 text-left">
           <div className="space-y-1.5 vy-scroll-reveal">
             <span className="text-xs font-bold text-[#0984E3] uppercase tracking-wider">
-              Got Questions?
+              {language === 'hi' ? 'सवाल-जवाब' : 'Got Questions?'}
             </span>
             <h2 className="text-2xl sm:text-3xl font-black text-[#1E272E]">
-              Frequently Asked Questions
+              {language === 'hi' ? 'अक्सर पूछे जाने वाले सवाल' : 'Frequently Asked Questions'}
             </h2>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 vy-scroll-reveal items-start">
-            {faqs.map((faq, index) => {
+            {(language === 'hi' ? faqsHindi : faqs).map((faq, index) => {
               const isOpen = openFaqIndex === index;
               return (
                 <div
@@ -1658,7 +1945,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
               Your Business Deserves a Smarter Way to Work
             </h2>
             <p className="text-sm sm:text-base text-white/90 font-medium">
-              Bring your billing, inventory, payments and business insights together with VYAPRIX today.
+              Bring your billing, inventory, payments and business insights together with VYAPARRISE today.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -1666,79 +1953,99 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
               onClick={onSignUp}
               className="px-7 py-4 text-sm font-bold text-[#1E272E] bg-white rounded-xl shadow-2xl hover:bg-white/95 active:scale-95 transition cursor-pointer flex items-center gap-2"
             >
-              <span>Get Started with VYAPRIX</span>
+              <span>Get Started with VYAPARRISE</span>
               <ArrowRight className="w-4 h-4 text-[#0984E3]" />
             </button>
           </div>
         </div>
       </section>
 
-      {/* 14. FOOTER */}
-      <footer className="bg-[#1E272E] text-white py-10 border-t border-[#2D3436]">
+      {/* 14. FOOTER — 100% CLEAN LIGHT SCREEN */}
+      <footer className="bg-white text-[#2D3436] py-10 border-t border-[#DFE6E9]">
         <div className="w-full px-4 sm:px-6 lg:px-10 space-y-8 text-left">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-8">
             <div className="col-span-2 space-y-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-[#0984E3] text-white flex items-center justify-center font-black text-sm">
-                  V
+              <div className="flex items-center gap-2.5">
+                <div className="h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs flex items-center justify-center shrink-0">
+                  <img
+                    src={LOGO_IMAGE_PATH}
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
+                    }}
+                    alt="VYAPARRISE Logo"
+                    className="h-full w-auto object-contain rounded-lg"
+                  />
                 </div>
-                <span className="text-lg font-black tracking-tight text-white">VYAPRIX</span>
+                <VyapariseText size="lg" theme="light" />
               </div>
-              <p className="text-xs text-[#B2BEC3] max-w-md leading-relaxed">
-                Run Your Business Smarter. The modern Indian SaaS platform for billing, inventory, Khata, and business reports.
+              <p className="text-xs text-[#636E72] max-w-md leading-relaxed">
+                HAR BUSINESS KI UDAAN. The modern Indian SaaS platform for billing, inventory, Khata, and business reports.
               </p>
-              <p className="text-xs font-bold text-[#00CEC9]">Powered by GOLDEN BAZAAR</p>
+              <p className="text-xs font-bold text-[#0984E3]">Powered by GOLDEN BAZAAR</p>
             </div>
 
             <div>
-              <p className="text-xs font-bold text-white uppercase tracking-wider mb-3">Product</p>
-              <ul className="text-xs text-[#B2BEC3] space-y-2">
-                <li><button onClick={() => scrollToSection('billing')} className="hover:text-white transition cursor-pointer">GST Billing</button></li>
-                <li><button onClick={() => scrollToSection('inventory')} className="hover:text-white transition cursor-pointer">Inventory</button></li>
-                <li><button onClick={() => scrollToSection('workflow')} className="hover:text-white transition cursor-pointer">Sales & Purchases</button></li>
-                <li><button onClick={() => scrollToSection('workflow')} className="hover:text-white transition cursor-pointer">Khata & Udhaar</button></li>
-                <li><button onClick={() => scrollToSection('analytics')} className="hover:text-white transition cursor-pointer">Business Reports</button></li>
+              <p className="text-xs font-bold text-[#1E272E] uppercase tracking-wider mb-3">Product</p>
+              <ul className="text-xs text-[#636E72] space-y-2 font-medium">
+                <li><button onClick={() => scrollToSection('billing')} className="hover:text-[#0984E3] transition cursor-pointer">GST Billing</button></li>
+                <li><button onClick={() => scrollToSection('inventory')} className="hover:text-[#0984E3] transition cursor-pointer">Inventory</button></li>
+                <li><button onClick={() => scrollToSection('workflow')} className="hover:text-[#0984E3] transition cursor-pointer">Sales & Purchases</button></li>
+                <li><button onClick={() => scrollToSection('workflow')} className="hover:text-[#0984E3] transition cursor-pointer">Khata & Udhaar</button></li>
+                <li><button onClick={() => scrollToSection('analytics')} className="hover:text-[#0984E3] transition cursor-pointer">Business Reports</button></li>
               </ul>
             </div>
 
             <div>
-              <p className="text-xs font-bold text-white uppercase tracking-wider mb-3">Solutions</p>
-              <ul className="text-xs text-[#B2BEC3] space-y-2">
-                <li><button onClick={() => scrollToSection('industries')} className="hover:text-white transition cursor-pointer">Retail & Kirana</button></li>
-                <li><button onClick={() => scrollToSection('industries')} className="hover:text-white transition cursor-pointer">Wholesalers</button></li>
-                <li><button onClick={() => scrollToSection('industries')} className="hover:text-white transition cursor-pointer">Manufacturers</button></li>
-                <li><button onClick={() => scrollToSection('industries')} className="hover:text-white transition cursor-pointer">Services</button></li>
+              <p className="text-xs font-bold text-[#1E272E] uppercase tracking-wider mb-3">Solutions</p>
+              <ul className="text-xs text-[#636E72] space-y-2 font-medium">
+                <li><button onClick={() => scrollToSection('industries')} className="hover:text-[#0984E3] transition cursor-pointer">Retail & Kirana</button></li>
+                <li><button onClick={() => scrollToSection('industries')} className="hover:text-[#0984E3] transition cursor-pointer">Wholesalers</button></li>
+                <li><button onClick={() => scrollToSection('industries')} className="hover:text-[#0984E3] transition cursor-pointer">Manufacturers</button></li>
+                <li><button onClick={() => scrollToSection('industries')} className="hover:text-[#0984E3] transition cursor-pointer">Services</button></li>
               </ul>
             </div>
 
             <div>
-              <p className="text-xs font-bold text-white uppercase tracking-wider mb-3">Account</p>
-              <ul className="text-xs text-[#B2BEC3] space-y-2">
-                <li><button onClick={onLogin} className="hover:text-white transition cursor-pointer">Login to Workspace</button></li>
-                <li><button onClick={onSignUp} className="hover:text-white transition cursor-pointer">Create New Account</button></li>
-                <li><button onClick={() => scrollToSection('faq')} className="hover:text-white transition cursor-pointer">Support & FAQ</button></li>
+              <p className="text-xs font-bold text-[#1E272E] uppercase tracking-wider mb-3">Account</p>
+              <ul className="text-xs text-[#636E72] space-y-2 font-medium">
+                <li><button onClick={onLogin} className="hover:text-[#0984E3] transition cursor-pointer">Login to Workspace</button></li>
+                <li><button onClick={onSignUp} className="hover:text-[#0984E3] transition cursor-pointer">Create New Account</button></li>
+                <li><button onClick={() => scrollToSection('faq')} className="hover:text-[#0984E3] transition cursor-pointer">Support & FAQ</button></li>
               </ul>
             </div>
           </div>
 
-          <div className="pt-6 border-t border-[#2D3436] flex flex-col sm:flex-row justify-between items-center text-xs text-[#636E72] gap-4">
-            <p>© 2026 VYAPRIX. Powered by GOLDEN BAZAAR. All rights reserved.</p>
-            <p>Made for Indian Businesses</p>
+          <div className="pt-6 border-t border-[#DFE6E9] flex flex-col sm:flex-row justify-between items-center text-xs text-[#636E72] gap-4">
+            <p>© 2026 VYAPARRISE. Powered by GOLDEN BAZAAR. All rights reserved.</p>
+            <p className="font-semibold text-[#0984E3]">Made for Indian Businesses</p>
           </div>
         </div>
       </footer>
 
-      {/* Floating Download Feedback Toast */}
+      {/* Floating Download Feedback Toast — 100% Light Screen */}
       {downloadToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#1E272E] text-white px-5 py-3.5 rounded-2xl shadow-2xl border-2 border-[#0984E3] flex items-center gap-3.5 animate-in fade-in slide-in-from-bottom-4 duration-200">
-          <div className="w-10 h-10 rounded-xl bg-[#0984E3]/20 border border-[#0984E3]/40 flex items-center justify-center text-[#0984E3] shrink-0">
+        <div className="fixed bottom-6 right-6 z-50 bg-white text-[#1E272E] px-5 py-3.5 rounded-2xl shadow-2xl border-2 border-[#0984E3] flex items-center gap-3.5 animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-[#0984E3] shrink-0">
             <Download className="w-5 h-5 animate-bounce" />
           </div>
           <div>
-            <p className="text-xs font-bold text-white">{downloadToast}</p>
-            <p className="text-[11px] text-[#74B9FF] font-medium">Windows Setup Installer (VYAPRIX-Setup.exe)</p>
+            <p className="text-xs font-bold text-[#1E272E]">{downloadToast}</p>
+            <p className="text-[11px] text-[#0984E3] font-bold">Windows Setup Installer (VYAPARRISE-Setup.exe)</p>
           </div>
         </div>
+      )}
+
+      {/* Interactive Industry Guide Modal */}
+      {selectedIndustryGuide && (
+        <IndustryGuideModal
+          selectedId={selectedIndustryGuide}
+          language={language}
+          onClose={() => setSelectedIndustryGuide(null)}
+          onStartFree={() => {
+            setSelectedIndustryGuide(null);
+            onSignUp();
+          }}
+        />
       )}
     </div>
   );

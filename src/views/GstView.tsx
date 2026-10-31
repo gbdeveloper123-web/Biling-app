@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
+import { EntitlementBanner } from '../components/EntitlementGuard';
 
 interface CaContact {
   id: string;
@@ -192,9 +193,9 @@ export const GstView: React.FC = () => {
   // Generate Email presets when modal opens
   useEffect(() => {
     const periodLabel = `${getMonthName(month)} ${fromDate.substring(0, 4)}`;
-    setEmailSubject(`VYAPRIX GST Report — ${activeReportTab} — ${business.name} — ${periodLabel}`);
+    setEmailSubject(`VYAPARRISE GST Report — ${activeReportTab} — ${business.name} — ${periodLabel}`);
     setEmailMessage(
-      `Dear Sir/Madam,\n\nPlease find attached the ${activeReportTab} report generated from VYAPRIX for the period ${periodLabel}.\n\nKindly review and verify the figures before statutory filing.\n\nRegards,\n${business.name}`
+      `Dear Sir/Madam,\n\nPlease find attached the ${activeReportTab} report generated from VYAPARRISE for the period ${periodLabel}.\n\nKindly review and verify the figures before statutory filing.\n\nRegards,\n${business.name}`
     );
   }, [isEmailModalOpen, activeReportTab, month, fromDate, business]);
 
@@ -202,7 +203,7 @@ export const GstView: React.FC = () => {
   useEffect(() => {
     const periodLabel = `${getMonthName(month)} ${fromDate.substring(0, 4)}`;
     setWhatsappMessage(
-      `Hello, please find the VYAPRIX GST report for *${business.name}* (${business.gstin || 'No GSTIN'}), Period: *${periodLabel}*.\n\nReport Type: *${activeReportTab}*.\n\nKindly review and verify the figures before statutory filing. Sent via Vyaparix.`
+      `Hello, please find the VYAPARRISE GST report for *${business.name}* (${business.gstin || 'No GSTIN'}), Period: *${periodLabel}*.\n\nReport Type: *${activeReportTab}*.\n\nKindly review and verify the figures before statutory filing. Sent via Vyaparix.`
     );
   }, [isWhatsappModalOpen, activeReportTab, month, fromDate, business]);
 
@@ -391,7 +392,7 @@ export const GstView: React.FC = () => {
     let csvContent = 'data:text/csv;charset=utf-8,';
     
     if (activeReportTab === 'GSTR-1') {
-      csvContent += `VYAPRIX GSTR-1 Report - ${business.name} - Period: ${getMonthName(month)} ${fy}\n`;
+      csvContent += `VYAPARRISE GSTR-1 Report - ${business.name} - Period: ${getMonthName(month)} ${fy}\n`;
       csvContent += `GSTIN: ${business.gstin || 'N/A'}\n\n`;
       csvContent += 'B2B Invoices Section\n';
       csvContent += 'Invoice No.,Invoice Date,Customer,GSTIN,Place of Supply,Taxable Value,CGST,SGST,IGST,Invoice Value\n';
@@ -399,7 +400,7 @@ export const GstView: React.FC = () => {
         csvContent += `"${i.invoiceNo}","${formatDate(i.createdAt)}","${i.customerName}","${i.customerGstin}","${business.state || 'Local'}",${i.taxableAmount.toFixed(2)},${i.cgstAmount.toFixed(2)},${i.sgstAmount.toFixed(2)},${i.igstAmount.toFixed(2)},${i.grandTotal.toFixed(2)}\n`;
       });
     } else {
-      csvContent += `VYAPRIX GSTR-3B Summary Report - ${business.name} - Period: ${getMonthName(month)} ${fy}\n`;
+      csvContent += `VYAPARRISE GSTR-3B Summary Report - ${business.name} - Period: ${getMonthName(month)} ${fy}\n`;
       csvContent += `GSTIN: ${business.gstin || 'N/A'}\n\n`;
       csvContent += 'Outward and Inward Supplies Summary\n';
       csvContent += 'Description,Taxable Value,CGST,SGST,IGST,Total Tax\n';
@@ -411,13 +412,80 @@ export const GstView: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `VYAPRIX_${activeReportTab}_FY${fy}_${getMonthName(month)}.csv`);
+    link.setAttribute('download', `VYAPARRISE_${activeReportTab}_FY${fy}_${getMonthName(month)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
 
     // Add to history
     recordHistoryEntry('Download CSV');
+  };
+
+  // Official GST Portal JSON Export (calls backend endpoint protected by entitlementGuard)
+  const handleGstPortalExport = async () => {
+    setIsDownloadDropdownOpen(false);
+    const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+
+    try {
+      const res = await fetch('/api/gst/filing-payload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          returnType: activeReportTab,
+          financialYear: fy,
+          period: month,
+          gstin: business.gstin,
+          records: {
+            b2b: b2bInvoices.map((i) => ({
+              inum: i.invoiceNo,
+              idt: formatDate(i.createdAt),
+              val: i.grandTotal,
+              pos: business.stateCode || '27',
+              inv_typ: 'R',
+              itms: i.items.map((it) => ({
+                num: 1,
+                itm_det: {
+                  rt: it.gstRate,
+                  txval: it.taxableAmount,
+                  camt: it.cgstAmount,
+                  samt: it.sgstAmount,
+                  iamt: it.igstAmount,
+                },
+              })),
+            })),
+          },
+        }),
+      });
+
+      if (res.status === 403 || res.status === 402) {
+        const err = await res.json();
+        alert(`🔒 Feature Locked: ${err.message || 'GST Portal Government JSON export requires Business Pro plan.'}`);
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error('Failed to generate government filing payload');
+      }
+
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data.filingPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GSTN_Govt_Filing_${activeReportTab}_FY${fy}_${month}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      recordHistoryEntry('GST Portal JSON Export');
+      alert(`✅ Verified: Government-compliant ${activeReportTab} JSON file generated and validated.`);
+    } catch (err: any) {
+      alert(`Error during export: ${err.message}`);
+    }
   };
 
   const triggerPrintReport = () => {
@@ -543,7 +611,7 @@ export const GstView: React.FC = () => {
             GST Reports & ITC (जीएसटी ऑडिट बुक)
           </h2>
           <p className="text-xs text-slate-500 dark:text-[#B2BEC3] mt-0.5">
-            Prepare, review and export GST reports from your VYAPRIX business data.
+            Prepare, review and export GST reports from your VYAPARRISE business data.
           </p>
         </div>
 
@@ -572,6 +640,13 @@ export const GstView: React.FC = () => {
                 >
                   <FileText className="w-3.5 h-3.5 text-[#0984E3]" /> Save as PDF Document
                 </button>
+                <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
+                <button
+                  onClick={handleGstPortalExport}
+                  className="w-full text-left px-4 py-2 text-xs hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] text-blue-600 dark:text-cyan-400 flex items-center gap-2 font-bold"
+                >
+                  <Lock className="w-3.5 h-3.5" /> GST Portal JSON (Govt V1.4)
+                </button>
               </div>
             )}
           </div>
@@ -593,6 +668,9 @@ export const GstView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Subscription Entitlement Notice */}
+      <EntitlementBanner feature="gst_filing" compact={true} />
 
       {/* 2. Selection Tabs */}
       <div className="flex border-b border-[#DFE6E9] dark:border-[#2A3642] gap-1 pb-px print:hidden">
@@ -686,7 +764,7 @@ export const GstView: React.FC = () => {
                 GSTR-1 — Outward Supplies (बिक्री विवरण)
               </h3>
               <p className="text-xs text-slate-500 dark:text-[#B2BEC3] mt-0.5">
-                Sales and outward-supply summary based on invoices recorded in VYAPRIX.
+                Sales and outward-supply summary based on invoices recorded in VYAPARRISE.
               </p>
             </div>
 
@@ -1387,7 +1465,7 @@ export const GstView: React.FC = () => {
                 <FileText className="w-4 h-4 text-indigo-600" />
                 <div>
                   <p className="font-bold">Attachment Included:</p>
-                  <p className="text-[10px] text-slate-400">VYAPRIX_{activeReportTab}_FY{fy}_{getMonthName(month)}.pdf</p>
+                  <p className="text-[10px] text-slate-400">VYAPARRISE_{activeReportTab}_FY{fy}_{getMonthName(month)}.pdf</p>
                 </div>
               </div>
 

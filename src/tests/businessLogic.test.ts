@@ -15,6 +15,15 @@ import {
   generateOperationId,
   calculateReturnCreditNote,
 } from '../shared/businessLogic';
+import {
+  calculateGs1CheckDigit,
+  verifyGs1CheckDigit,
+  validateBarcodeValue,
+  generateInternalBarcode,
+  findDuplicateBarcodes,
+  encodeBarcodeBits,
+} from '../utils/barcodeEngine';
+import { INITIAL_PRODUCTS } from '../data/mockData';
 
 let passedCount = 0;
 let failedCount = 0;
@@ -45,14 +54,14 @@ console.log('🧪 RUNNING VYAPRIX SHARED BUSINESS LOGIC AUTOMATED TESTS');
 console.log('============================================================\n');
 
 // Group 1: Decimal-Safe Money Rounding
-console.log('[1/8] Testing Decimal-Safe Money Rounding...');
+console.log('[1/9] Testing Decimal-Safe Money Rounding...');
 assertEquals(roundMoney(10.555), 10.56, 'roundMoney rounds 10.555 up to 10.56');
 assertEquals(roundMoney(10.554), 10.55, 'roundMoney rounds 10.554 down to 10.55');
 assertEquals(roundMoney(0.0001), 0, 'roundMoney rounds 0.0001 to 0');
 assertEquals(roundMoney(NaN), 0, 'roundMoney handles NaN safely as 0');
 
 // Group 2: Line Item & GST Calculations
-console.log('\n[2/8] Testing Line Item & GST Calculations (Exclusive & Inclusive)...');
+console.log('\n[2/9] Testing Line Item & GST Calculations (Exclusive & Inclusive)...');
 const lineItemExclusive = computeLineItem({
   unitPrice: 1000,
   quantity: 2,
@@ -96,7 +105,7 @@ assertEquals(lineItemInclusive.totalTax, 18, 'Inclusive total tax is 18');
 assertEquals(lineItemInclusive.total, 118, 'Inclusive total matches unitPrice');
 
 // Group 3: Multi-Item Bill Calculation & Cascading Discounts
-console.log('\n[3/8] Testing Full Bill Calculation Engine & Round-Off...');
+console.log('\n[3/9] Testing Full Bill Calculation Engine & Round-Off...');
 const billResult = calculateBill({
   items: [
     { productName: 'Wireless Mouse', unitPrice: 500, quantity: 2, gstRate: 18 }, // 1000 + 18% = 1180
@@ -117,7 +126,7 @@ assert(billResult.paymentStatus === 'partially_paid', 'Payment status is partial
 assert(billResult.balanceDue > 0, 'Balance due tracked accurately');
 
 // Group 4: Discount Validation & Role Limits
-console.log('\n[4/8] Testing Staff Discount Limits & Validation...');
+console.log('\n[4/9] Testing Staff Discount Limits & Validation...');
 const validDisc = validateDiscount('percentage', 10, 1000, { applyDiscount: true, maxDiscountPercent: 15 });
 assert(validDisc.isValid === true, '10% discount is valid under 15% limit');
 
@@ -128,7 +137,7 @@ const disallowDisc = validateDiscount('fixed', 50, 1000, { applyDiscount: false 
 assert(disallowDisc.isValid === false, 'Discount rejected when staff lacks applyDiscount permission');
 
 // Group 5: Invoice Payload Validation
-console.log('\n[5/8] Testing Invoice Payload Validation...');
+console.log('\n[5/9] Testing Invoice Payload Validation...');
 const emptyInvoice = validateInvoicePayload({ items: [] });
 assert(emptyInvoice.isValid === false, 'Empty invoice rejected');
 
@@ -147,7 +156,7 @@ const validGstin = validateGstinFormat('27AABCU9603R1ZN');
 assert(validGstin === true, 'Valid Maharashtra GSTIN correctly accepted');
 
 // Group 6: Stock Deductions & Low Stock Alerting
-console.log('\n[6/8] Testing Atomic Stock Deductions & Low Stock Thresholds...');
+console.log('\n[6/9] Testing Atomic Stock Deductions & Low Stock Thresholds...');
 const stockResult = computeStockDeductions(
   [
     { id: 'p1', name: 'Product 1', currentStock: 15, minStockLevel: 5 },
@@ -166,7 +175,7 @@ assertEquals(stockResult.updatedProducts[1].status, 'out_of_stock', 'Product 2 m
 assert(stockResult.lowStockAlerts.length > 0, 'Low stock alerts triggered');
 
 // Group 7: Offline Collision-Resistant ID Generation
-console.log('\n[7/8] Testing Multi-Device Offline ID Generation...');
+console.log('\n[7/9] Testing Multi-Device Offline ID Generation...');
 const offlineInv1 = generateOfflineInvoiceNumber('VYA', 1, 'POS1');
 const offlineInv2 = generateOfflineInvoiceNumber('VYA', 2, 'POS1');
 assert(offlineInv1 !== offlineInv2, 'Consecutive invoice numbers are unique');
@@ -178,13 +187,39 @@ assert(opId1 !== opId2, 'Operation IDs are universally unique for idempotency');
 assert(opId1.startsWith('op_create_invoice_'), 'Operation ID has correct namespace prefix');
 
 // Group 8: Sales Return Credit Note Reversal
-console.log('\n[8/8] Testing Return & Credit Note Calculation...');
+console.log('\n[8/9] Testing Return & Credit Note Calculation...');
 const returnCalc = calculateReturnCreditNote([
   { price: 200, quantity: 2, gstRate: 18 }, // 400 + 72 = 472
 ]);
 assertEquals(returnCalc.taxableReturn, 400, 'Taxable return is 400');
 assertEquals(returnCalc.taxReturn, 72, 'Tax return is 72');
 assertEquals(returnCalc.totalRefundAmount, 472, 'Total refund amount is 472');
+
+// Group 9: Barcode Engine, GS1 Check Digits & Duplicate Prevention
+console.log('\n[9/9] Testing Barcode Engine, GS1 Check Digits & Duplicate Prevention...');
+const checkDigit = calculateGs1CheckDigit('890123456789');
+assert(typeof checkDigit === 'number' && checkDigit >= 0 && checkDigit <= 9, 'Calculates valid GS1 Modulo-10 check digit');
+const validEan13 = `890123456789${checkDigit}`;
+assert(verifyGs1CheckDigit(validEan13) === true, `Verifies valid EAN-13 (${validEan13})`);
+assert(verifyGs1CheckDigit('8901234567899') === (checkDigit === 9), 'Rejects tampered EAN-13 check digit');
+
+const internalCode128 = generateInternalBarcode('prod_99', INITIAL_PRODUCTS, 'CODE128');
+assert(internalCode128.barcodeValue.startsWith('VY26'), 'Internal Code 128 follows VY26XXXXXX policy');
+
+const internalEan13 = generateInternalBarcode('prod_99', INITIAL_PRODUCTS, 'EAN13', '200');
+assert(internalEan13.barcodeValue.length === 13 && verifyGs1CheckDigit(internalEan13.barcodeValue), 'Internal store EAN-13 has 13 digits and valid GS1 check digit');
+
+const dupValidation = validateBarcodeValue(INITIAL_PRODUCTS[0].barcode, 'CODE128', INITIAL_PRODUCTS, 'prod_other');
+assert(dupValidation.valid === false, 'Prevents duplicate barcode assignment across products');
+
+const eanBits = encodeBarcodeBits(validEan13, 'EAN13');
+assertEquals(eanBits.length, 95, 'EAN-13 bit pattern is exactly 95 modules wide');
+
+const code128Bits = encodeBarcodeBits('VY26000105', 'CODE128');
+assert(code128Bits.length > 60, 'Code 128 bit pattern encodes start, data, checksum, and stop bars');
+
+const noDuplicatesInSeed = findDuplicateBarcodes(INITIAL_PRODUCTS);
+assertEquals(noDuplicatesInSeed.length, 0, 'Zero duplicate barcodes in initial product catalog');
 
 console.log('\n============================================================');
 console.log(`📊 TEST RESULTS: ${passedCount} PASSED, ${failedCount} FAILED`);
@@ -193,5 +228,5 @@ console.log('============================================================\n');
 if (failedCount > 0) {
   process.exit(1);
 } else {
-  console.log('🎉 ALL SHARED BUSINESS LOGIC TESTS PASSED SUCCESSFULLY!\n');
+  console.log('🎉 ALL SHARED BUSINESS LOGIC & BARCODE ENGINE TESTS PASSED SUCCESSFULLY!\n');
 }

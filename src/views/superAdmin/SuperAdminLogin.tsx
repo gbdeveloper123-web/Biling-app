@@ -135,11 +135,18 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
       {/* Top Bar: Return to Merchant App */}
       <div className="w-full max-w-5xl mx-auto flex items-center justify-between z-10">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <ShieldAlert className="w-5 h-5 text-white" />
+          <div className="h-9 rounded-xl bg-white p-0.5 border border-slate-700 flex items-center justify-center shrink-0">
+            <img
+              src="/vyaparise-logo.jpg"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+              }}
+              alt="VYAPARRISE"
+              className="h-full w-auto object-contain rounded-lg"
+            />
           </div>
           <div>
-            <span className="font-extrabold text-sm tracking-wider text-white">VYAPRIX</span>
+            <span className="font-extrabold text-sm tracking-wider text-white">VYAPARRISE</span>
             <span className="text-[11px] font-semibold text-sky-400 ml-1.5 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20">
               SUPER ADMIN
             </span>
@@ -160,12 +167,22 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
         <div className="bg-[#151D26]/90 backdrop-blur-xl border border-slate-800/80 rounded-2xl p-6 sm:p-8 shadow-2xl shadow-black/60 relative">
           {/* Brand & Badge Header */}
           <div className="text-center space-y-2 mb-6">
+            <div className="h-14 rounded-2xl bg-white p-1 border border-slate-700 shadow-xs flex items-center justify-center mx-auto w-fit">
+              <img
+                src="/vyaparise-logo.jpg"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+                }}
+                alt="VYAPARRISE Logo"
+                className="h-full w-auto object-contain rounded-xl"
+              />
+            </div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-400 text-xs font-semibold">
               <Lock className="w-3.5 h-3.5" />
               <span>Platform Owner Access Only</span>
             </div>
             <h1 className="text-2xl font-black text-white tracking-tight">
-              VYAPRIX SUPER ADMIN
+              VYAPARRISE SUPER ADMIN
             </h1>
             <p className="text-xs text-slate-400">
               Powered by <span className="font-bold text-amber-400">GOLDEN BAZAAR</span>
@@ -321,7 +338,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
 
       {/* Footer Info */}
       <div className="w-full max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2 z-10 border-t border-slate-800/50 pt-4">
-        <span>© 2026 VYAPRIX Platform. All rights reserved.</span>
+        <span>© 2026 VYAPARRISE Platform. All rights reserved.</span>
         <span>Secured by GOLDEN BAZAAR Infrastructure</span>
       </div>
     </div>

@@ -26,7 +26,7 @@ export const INITIAL_DATE_RANGE: DateRangeState = {
   isCustomActive: false,
 };
 
-// Standard date matching utility across all VYAPRIX modules
+// Standard date matching utility across all VYAPARRISE modules
 export function matchesDateRange(dateStr: string, filter: DateRangeState): boolean {
   if (!dateStr) return true;
   if (filter.option === 'all' && !filter.isCustomActive) return true;

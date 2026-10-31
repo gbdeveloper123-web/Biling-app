@@ -184,14 +184,31 @@ export const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
         <div className="h-16 px-4 border-b border-slate-800/80 flex items-center justify-between shrink-0">
           {!collapsed ? (
             <div className="flex items-center gap-2">
-              <span className="font-black text-sm tracking-wider text-white">VYAPRIX SA</span>
-              <span className="text-[10px] font-bold text-amber-400 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20">
-                OWNER
+              <div className="h-8 rounded-lg bg-white p-0.5 border border-slate-700 flex items-center justify-center shrink-0">
+                <img
+                  src="/vyaparise-logo.jpg"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+                  }}
+                  alt="VYAPARRISE"
+                  className="h-full w-auto object-contain rounded-md"
+                />
+              </div>
+              <span className="font-black text-sm tracking-wider text-white">VYAPARRISE</span>
+              <span className="text-[10px] font-bold text-amber-400 px-1 py-0.2 rounded bg-amber-500/10 border border-amber-500/20">
+                SA
               </span>
             </div>
           ) : (
-            <div className="mx-auto w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-black text-xs">
-              SA
+            <div className="mx-auto w-8 h-8 rounded-lg bg-white p-0.5 border border-slate-700 flex items-center justify-center shrink-0">
+              <img
+                src="/vyaparise-logo.jpg"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+                }}
+                alt="VR"
+                className="w-full h-full object-cover object-top"
+              />
             </div>
           )}
 
@@ -291,7 +308,7 @@ export const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
         <div className="p-3 border-t border-slate-800/80 text-[10px] text-slate-500 text-center shrink-0">
           {!collapsed ? (
             <p>
-              VYAPRIX Control Center <br />
+              VYAPARRISE Control Center <br />
               <span className="text-slate-400 font-semibold">23 Owner Modules</span>
             </p>
           ) : (

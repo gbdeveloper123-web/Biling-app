@@ -43,8 +43,8 @@ export const SettingsSecurityTabs: React.FC<SettingsSecurityTabsProps> = ({
   onLockSession,
 }) => {
   // 21. PLATFORM SETTINGS
-  const [platformName, setPlatformName] = useState(settings.platformName || 'VYAPRIX');
-  const [supportEmail, setSupportEmail] = useState(settings.supportEmail || 'support@vyaprix.com');
+  const [platformName, setPlatformName] = useState(settings.platformName || 'VYAPARRISE');
+  const [supportEmail, setSupportEmail] = useState(settings.supportEmail || 'support@vyaparise.com');
   const [supportPhone, setSupportPhone] = useState(settings.supportPhone || '+91 80000 12345');
   const [maintenanceMode, setMaintenanceMode] = useState(settings.maintenanceMode || false);
   const [maintenanceNotice, setMaintenanceNotice] = useState(

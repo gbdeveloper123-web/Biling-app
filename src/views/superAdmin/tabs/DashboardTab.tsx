@@ -115,7 +115,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Platform Owner Telemetry
           </span>
           <h1 className="text-xl sm:text-2xl font-black text-white mt-1">
-            VYAPRIX SaaS Control Center
+            VYAPARRISE SaaS Control Center
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             Real-time multi-tenant monitoring across Indian retail stores, payment gateways & Goldnifi AI.
@@ -298,13 +298,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
-      {/* 4. RECENTLY JOINED BUSINESSES (Who joined VYAPRIX?) */}
+      {/* 4. RECENTLY JOINED BUSINESSES (Who joined VYAPARRISE?) */}
       <div className="bg-[#16202A] border border-slate-800 rounded-2xl p-5 space-y-4 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <Clock className="w-4 h-4 text-sky-400" />
-              <span>Recently Joined Businesses (Who Joined VYAPRIX?)</span>
+              <span>Recently Joined Businesses (Who Joined VYAPARRISE?)</span>
             </h2>
             <p className="text-xs text-slate-400">
               New tenant onboarding ledger. Click any business to open its complete Business 360° profile.

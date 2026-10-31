@@ -46,7 +46,7 @@ export const CustomerSupportTab: React.FC<CustomerSupportTabProps> = ({
     const newMsg = {
       id: 'msg_' + Date.now(),
       sender: 'support' as const,
-      senderName: isInternalNote ? 'Super Admin (Internal Note)' : 'VYAPRIX Official Support',
+      senderName: isInternalNote ? 'Super Admin (Internal Note)' : 'VYAPARRISE Official Support',
       text: replyText.trim(),
       timestamp: new Date().toISOString(),
       isInternalNote,

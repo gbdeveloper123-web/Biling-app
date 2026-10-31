@@ -5,7 +5,9 @@ export type SyncOperationType =
   | 'create_customer'
   | 'update_customer'
   | 'record_khata_payment'
-  | 'sales_return';
+  | 'sales_return'
+  | 'upsert_product'
+  | 'barcode_history';
 
 export type SyncState = 'pending' | 'syncing' | 'synced' | 'failed' | 'conflict';
 

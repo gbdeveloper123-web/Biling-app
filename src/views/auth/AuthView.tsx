@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { AuthUser } from '../../types/auth';
 import { VyaprixBrandingGraphic } from '../../components/VyaprixBrandingGraphic';
+import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../../components/VyapariseLogo';
 
 type AuthMode = 'login' | 'signup' | 'otp_verify' | 'forgot_password' | 'reset_password' | 'signup_success';
 
@@ -451,81 +452,73 @@ export const AuthView: React.FC<AuthViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-white dark:bg-[#1E272E] text-[#2D3436] dark:text-[#F5F6FA] font-sans selection:bg-[#0984E3] selection:text-white relative overflow-x-hidden p-0 m-0 border-0">
+    <div className="min-h-screen h-screen max-h-screen w-full flex flex-col lg:flex-row items-center justify-center bg-white dark:bg-[#1E272E] text-[#2D3436] dark:text-[#F5F6FA] font-sans selection:bg-[#0984E3] selection:text-white relative overflow-hidden p-0 m-0 border-0">
       {/* Top Left Navigation back to Public Landing Page */}
       {onBackToLanding && (
         <button
           onClick={onBackToLanding}
-          className="absolute top-5 left-5 z-50 px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl bg-white/90 dark:bg-[#1E272E]/90 backdrop-blur-md border border-slate-200 dark:border-[#2A3642] text-[#2D3436] dark:text-white text-xs sm:text-sm font-bold shadow-md hover:bg-white dark:hover:bg-[#1E272E] active:scale-95 transition flex items-center gap-2 cursor-pointer"
+          className="absolute top-2.5 left-3 sm:top-3.5 sm:left-4 z-50 px-2.5 py-1 rounded-xl bg-white/95 dark:bg-[#1E272E]/95 backdrop-blur-md border border-slate-200 dark:border-[#2A3642] text-[#2D3436] dark:text-white text-xs font-bold shadow-xs hover:bg-white dark:hover:bg-[#1E272E] active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4 text-[#0984E3]" />
-          <span>Back to VYAPRIX Home</span>
+          <ArrowLeft className="w-3.5 h-3.5 text-[#0984E3]" />
+          <span>Back to Home</span>
         </button>
       )}
 
       {/* LEFT PANEL: Branding Panel Right Next To Login */}
-      <div className="w-full lg:w-1/2 xl:w-7/12 hidden lg:block relative shrink-0">
+      <div className="w-full lg:w-1/2 xl:w-7/12 hidden lg:block h-full relative shrink-0">
         <VyaprixBrandingGraphic mode={mode} />
       </div>
 
-      {/* RIGHT PANEL: Centered Authentication Form Container */}
-      <div className="w-full lg:w-1/2 xl:w-5/12 flex flex-col justify-between p-6 sm:p-10 lg:p-12 xl:p-16 bg-white dark:bg-[#1E272E] my-auto relative z-10 min-h-screen overflow-y-auto">
-        <div className="w-full max-w-md mx-auto my-auto">
-          {/* Top Header: Brand Logo & Title */}
-          <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#0984E3] to-[#00CEC9] flex items-center justify-center shadow-lg shadow-blue-500/20 mb-3">
-            <svg className="w-8 h-8" viewBox="0 0 32 32" fill="none">
-              <path
-                d="M6 10L14 24L26 8"
-                stroke="white"
-                strokeWidth="4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+      {/* RIGHT PANEL: Vertically Centered Authentication Form Container (Zero Scroll) */}
+      <div className="w-full lg:w-1/2 xl:w-5/12 min-h-screen h-full flex items-center justify-center px-4 py-2 sm:px-6 lg:px-8 xl:px-12 bg-white dark:bg-[#1E272E] relative z-10 overflow-hidden">
+        <div className="w-full max-w-md mx-auto flex flex-col justify-center">
+          {/* Top Header: Compact Horizontal Brand Logo & Title */}
+          <div className="flex items-center justify-center gap-2.5 mb-2">
+            <div className="h-9 sm:h-10 rounded-xl bg-white p-1 shadow-sm border border-slate-200/80 dark:border-slate-700 flex items-center justify-center shrink-0">
+              <img
+                src={LOGO_IMAGE_PATH}
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
+                }}
+                alt="VYAPARRISE Full Logo"
+                className="h-full w-auto object-contain rounded-lg"
               />
-              <path
-                d="M14 18L26 8"
-                stroke="#00CEC9"
-                strokeWidth="4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            </div>
+            <div className="text-left">
+              <VyapariseText size="sm" />
+              <p className="text-[10px] font-bold text-[#0088FF] dark:text-[#00D4FF] tracking-wide leading-tight">
+                HAR BUSINESS KI UDAAN
+              </p>
+            </div>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-black text-[#2D3436] dark:text-white tracking-tight leading-tight">
-            VYAPRIX
-          </h2>
-          <p className="text-xs sm:text-sm font-bold text-[#0984E3] dark:text-[#00CEC9] tracking-wide mt-1">
-            Run Your Business Smarter
-          </p>
-        </div>
 
-        {/* Inner Form Content Container */}
-        <div
-          className={`w-full transition-all duration-300 transform ${
-            animating ? 'opacity-0 scale-[0.98]' : 'opacity-100 scale-100'
-          }`}
-        >
-          {/* Mode Switcher Tabs (Login / Sign Up Pills) */}
-          <div className="flex justify-center mb-6">
-            <div className="bg-[#F1F5F9] dark:bg-[#182026] p-1.5 rounded-2xl flex items-center gap-1.5 w-full max-w-[280px] border border-[#DFE6E9] dark:border-[#2A3642] shadow-sm">
+          {/* Inner Form Content Container */}
+          <div
+            className={`w-full transition-all duration-300 transform ${
+              animating ? 'opacity-0 scale-[0.98]' : 'opacity-100 scale-100'
+            }`}
+          >
+            {/* Mode Switcher Tabs (Login / Sign Up Pills) */}
+            <div className="flex justify-center mb-2">
+              <div className="bg-[#F1F5F9] dark:bg-[#182026] p-1 rounded-xl flex items-center gap-1 w-full max-w-xs border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs">
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className={`flex-1 py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-2 ${
+                  className={`flex-1 py-1 px-3 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 ${
                     mode === 'login'
-                      ? 'bg-[#0984E3] text-white shadow-md'
+                      ? 'bg-[#0984E3] text-white shadow-xs'
                       : 'text-[#636E72] dark:text-[#B2BEC3] hover:text-[#1E272E]'
                   }`}
                 >
-                  <KeyRound className="w-4 h-4" />
+                  <KeyRound className="w-3.5 h-3.5" />
                   <span>Login</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => switchMode('signup')}
-                  className={`flex-1 py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-2 ${
+                  className={`flex-1 py-1 px-3 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 ${
                     mode === 'signup'
-                      ? 'bg-[#0984E3] text-white shadow-md'
+                      ? 'bg-[#0984E3] text-white shadow-xs'
                       : 'text-[#636E72] dark:text-[#B2BEC3] hover:text-[#1E272E]'
                   }`}
                 >
@@ -536,20 +529,20 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
             {/* Global Inline Error Banner */}
             {errorMsg && (
-              <div className="mb-5 p-4 rounded-2xl bg-[#D63031]/10 border border-[#D63031]/30 text-[#D63031] text-xs sm:text-sm font-semibold flex items-start gap-3 animate-in fade-in duration-200">
-                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                <div className="flex-1">{errorMsg}</div>
+              <div className="mb-2 p-2 rounded-xl bg-[#D63031]/10 border border-[#D63031]/30 text-[#D63031] text-xs font-semibold flex items-start gap-2 animate-in fade-in duration-200">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <div className="flex-1 leading-tight">{errorMsg}</div>
                 <button onClick={() => setErrorMsg(null)} className="cursor-pointer text-[#D63031]/70 hover:text-[#D63031]">
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
             {/* Global Inline Success Banner */}
             {successMsg && (
-              <div className="mb-5 p-4 rounded-2xl bg-[#00B894]/10 border border-[#00B894]/30 text-[#00B894] text-xs sm:text-sm font-semibold flex items-center gap-3 animate-in fade-in duration-200">
-                <CheckCircle2 className="w-5 h-5 shrink-0" />
-                <div className="flex-1">{successMsg}</div>
+              <div className="mb-2 p-2 rounded-xl bg-[#00B894]/10 border border-[#00B894]/30 text-[#00B894] text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <div className="flex-1 leading-tight">{successMsg}</div>
               </div>
             )}
 
@@ -557,44 +550,37 @@ export const AuthView: React.FC<AuthViewProps> = ({
             {/* STATE 1: LOGIN FORM                                                 */}
             {/* =================================================================== */}
             {mode === 'login' && (
-              <div className="space-y-6">
+              <div className="space-y-2">
                 <div className="text-left">
-                  <h1 className="text-3xl sm:text-4xl font-black text-[#2D3436] dark:text-white tracking-tight flex items-center gap-2.5">
+                  <h1 className="text-base sm:text-lg font-black text-[#2D3436] dark:text-white tracking-tight flex items-center gap-1.5 leading-tight">
                     <span>Welcome Back</span>
-                    <span className="text-3xl">👋</span>
+                    <span className="text-base">👋</span>
                   </h1>
-                  <p className="text-sm sm:text-base text-[#636E72] dark:text-[#B2BEC3] mt-2 font-medium">
-                    Login to your VYAPRIX account to continue managing your business.
+                  <p className="text-[11px] text-[#636E72] dark:text-[#B2BEC3] font-medium">
+                    Login to your VYAPARRISE account to continue managing your business.
                   </p>
                 </div>
 
                 {/* Quick Demo Pre-fill Helper */}
-                <div className="p-3.5 rounded-2xl bg-[#F5F6FA] dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+                <div className="py-1.5 px-2.5 rounded-xl bg-[#F5F6FA] dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-bold text-[#636E72] dark:text-[#B2BEC3]">
-                    Demo Login Autofill:
+                    Demo Autofill:
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={fillDemoMerchant}
-                      className="px-3 py-1 rounded-lg bg-[#0984E3]/10 hover:bg-[#0984E3]/20 text-[#0984E3] dark:text-[#00CEC9] font-bold transition cursor-pointer text-xs"
+                      className="px-2 py-0.5 rounded-lg bg-[#0984E3]/10 hover:bg-[#0984E3]/20 text-[#0984E3] dark:text-[#00CEC9] font-bold transition cursor-pointer text-[11px]"
                     >
                       Store Merchant
-                    </button>
-                    <button
-                      type="button"
-                      onClick={fillDemoSuperAdmin}
-                      className="px-3 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 font-bold transition cursor-pointer text-xs"
-                    >
-                      Super Admin
                     </button>
                   </div>
                 </div>
 
-                <form onSubmit={handleLoginSubmit} className="space-y-5 text-left">
+                <form onSubmit={handleLoginSubmit} className="space-y-2 text-left">
                   {/* Field 1: Mobile Number or Email */}
-                  <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="space-y-0.5">
+                    <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                       Mobile Number or Email
                     </label>
                     <div className="relative">
@@ -604,15 +590,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         onChange={(e) => setLoginIdentifier(e.target.value)}
                         placeholder="Enter mobile number or email"
                         autoComplete="username"
-                        className="w-full h-12 pl-11 pr-4 text-base rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                        className="w-full h-9 pl-9 pr-3.5 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                       />
-                      <Mail className="w-5 h-5 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Mail className="w-3.5 h-3.5 text-[#636E72] absolute left-3 top-1/2 -translate-y-1/2" />
                     </div>
                   </div>
 
                   {/* Field 2: Password */}
-                  <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="space-y-0.5">
+                    <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                       Password
                     </label>
                     <div className="relative">
@@ -622,28 +608,28 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         onChange={(e) => setLoginPassword(e.target.value)}
                         placeholder="Enter your password"
                         autoComplete="current-password"
-                        className="w-full h-12 pl-11 pr-11 text-base rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                        className="w-full h-9 pl-9 pr-9 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                       />
-                      <Lock className="w-5 h-5 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Lock className="w-3.5 h-3.5 text-[#636E72] absolute left-3 top-1/2 -translate-y-1/2" />
                       <button
                         type="button"
                         onClick={() => setShowLoginPassword(!showLoginPassword)}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] dark:hover:text-white p-1 cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] dark:hover:text-white p-1 cursor-pointer"
                         aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
                       >
-                        {showLoginPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        {showLoginPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </div>
 
                   {/* Remember Me Checkbox & Forgot Password Link */}
-                  <div className="flex items-center justify-between pt-1 text-sm">
-                    <label className="flex items-center gap-2 cursor-pointer select-none text-[#636E72] dark:text-[#B2BEC3] font-semibold">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label className="flex items-center gap-1.5 cursor-pointer select-none text-[#636E72] dark:text-[#B2BEC3] font-semibold">
                       <input
                         type="checkbox"
                         checked={rememberMe}
                         onChange={(e) => setRememberMe(e.target.checked)}
-                        className="w-4 h-4 rounded border-[#DFE6E9] text-[#0984E3] focus:ring-[#0984E3]"
+                        className="w-3.5 h-3.5 rounded border-[#DFE6E9] text-[#0984E3] focus:ring-[#0984E3]"
                       />
                       <span>Remember me</span>
                     </label>
@@ -660,26 +646,26 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full h-12 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-base rounded-2xl shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center gap-2.5 cursor-pointer active:scale-[0.99]"
+                    className="w-full h-9 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
                   >
                     {loading ? (
                       <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                         <span>Logging in...</span>
                       </>
                     ) : (
                       <>
-                        <span>Login to VYAPRIX</span>
-                        <ArrowRight className="w-5 h-5" />
+                        <span>Login to VYAPARRISE</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
                       </>
                     )}
                   </button>
                 </form>
 
                 {/* OR Divider */}
-                <div className="relative flex items-center justify-center my-4">
+                <div className="relative flex items-center justify-center my-1">
                   <div className="border-t border-[#DFE6E9] dark:border-[#2A3642] w-full" />
-                  <span className="bg-white dark:bg-[#1E272E] px-4 text-xs font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase absolute">
+                  <span className="bg-white dark:bg-[#1E272E] px-2 text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase absolute">
                     OR
                   </span>
                 </div>
@@ -691,9 +677,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     fillDemoMerchant();
                     setSuccessMsg('Connecting via Google Single Sign-On...');
                   }}
-                  className="w-full h-12 bg-[#F8FAFC] dark:bg-[#182026] hover:bg-[#F1F5F9] border border-[#DFE6E9] dark:border-[#2A3642] text-[#2D3436] dark:text-white font-bold text-sm rounded-2xl shadow-xs transition flex items-center justify-center gap-3 cursor-pointer"
+                  className="w-full h-9 bg-[#F8FAFC] dark:bg-[#182026] hover:bg-[#F1F5F9] border border-[#DFE6E9] dark:border-[#2A3642] text-[#2D3436] dark:text-white font-bold text-xs rounded-xl shadow-2xs transition flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <svg className="w-5 h-5" viewBox="0 0 24 24">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24">
                     <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                     <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
                     <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
@@ -703,7 +689,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </button>
 
                 {/* Bottom Switch to Sign Up */}
-                <div className="pt-2 text-center text-sm text-[#636E72] dark:text-[#B2BEC3]">
+                <div className="pt-0.5 text-center text-xs text-[#636E72] dark:text-[#B2BEC3]">
                   <span>Don't have an account? </span>
                   <button
                     type="button"
@@ -720,21 +706,21 @@ export const AuthView: React.FC<AuthViewProps> = ({
             {/* STATE 2: SIGN UP FORM                                               */}
             {/* =================================================================== */}
             {mode === 'signup' && (
-              <div className="space-y-6">
+              <div className="space-y-2.5">
                 <div>
-                  <h1 className="text-3xl sm:text-4xl font-black text-[#2D3436] dark:text-white tracking-tight">
-                    Create Your VYAPRIX Account
+                  <h1 className="text-lg sm:text-xl font-black text-[#2D3436] dark:text-white tracking-tight">
+                    Create Your VYAPARRISE Account
                   </h1>
-                  <p className="text-sm sm:text-base text-[#636E72] dark:text-[#B2BEC3] mt-2 font-medium">
+                  <p className="text-[11px] sm:text-xs text-[#636E72] dark:text-[#B2BEC3] font-medium">
                     Start managing your business smarter in minutes.
                   </p>
                 </div>
 
-                <form onSubmit={handleSignupSubmit} className="space-y-4">
+                <form onSubmit={handleSignupSubmit} className="space-y-2 text-left">
                   {/* Two column grid for Name & Business */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="block text-xs sm:text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                         Full Name *
                       </label>
                       <div className="relative">
@@ -742,15 +728,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           type="text"
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
-                          placeholder="Enter your full name"
-                          className="w-full h-11 pl-10 pr-3 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                          placeholder="Full name"
+                          className="w-full h-9 sm:h-9.5 pl-8 pr-2.5 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                         />
-                        <User className="w-4 h-4 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <User className="w-3.5 h-3.5 text-[#636E72] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="block text-xs sm:text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                         Business Name *
                       </label>
                       <div className="relative">
@@ -758,18 +744,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           type="text"
                           value={businessName}
                           onChange={(e) => setBusinessName(e.target.value)}
-                          placeholder="Enter your business name"
-                          className="w-full h-11 pl-10 pr-3 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                          placeholder="Shop name"
+                          className="w-full h-9 sm:h-9.5 pl-8 pr-2.5 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                         />
-                        <Building className="w-4 h-4 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Building className="w-3.5 h-3.5 text-[#636E72] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       </div>
                     </div>
                   </div>
 
                   {/* Two column grid for Mobile & Email */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="block text-xs sm:text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                         Mobile Number *
                       </label>
                       <div className="relative">
@@ -777,34 +763,34 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           type="tel"
                           value={signupPhone}
                           onChange={(e) => setSignupPhone(e.target.value)}
-                          placeholder="Enter mobile number"
-                          className="w-full h-11 pl-10 pr-3 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none font-mono"
+                          placeholder="10-digit mobile"
+                          className="w-full h-9 sm:h-9.5 pl-8 pr-2.5 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none font-mono"
                         />
-                        <Phone className="w-4 h-4 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Phone className="w-3.5 h-3.5 text-[#636E72] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="block text-xs sm:text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
-                        Email Address <span className="text-xs text-[#636E72] font-normal">(optional)</span>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                        Email <span className="text-[10px] text-[#636E72] font-normal">(opt)</span>
                       </label>
                       <div className="relative">
                         <input
                           type="email"
                           value={signupEmail}
                           onChange={(e) => setSignupEmail(e.target.value)}
-                          placeholder="Enter email address"
-                          className="w-full h-11 pl-10 pr-3 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                          placeholder="Email"
+                          className="w-full h-9 sm:h-9.5 pl-8 pr-2.5 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                         />
-                        <Mail className="w-4 h-4 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Mail className="w-3.5 h-3.5 text-[#636E72] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       </div>
                     </div>
                   </div>
 
                   {/* Password & Confirm Password */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="block text-xs sm:text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                         Password *
                       </label>
                       <div className="relative">
@@ -812,39 +798,39 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           type={showSignupPassword ? 'text' : 'password'}
                           value={signupPassword}
                           onChange={(e) => setSignupPassword(e.target.value)}
-                          placeholder="Create strong password"
-                          className="w-full h-11 pl-10 pr-10 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                          placeholder="Password"
+                          className="w-full h-9 sm:h-9.5 pl-8 pr-8 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                         />
-                        <Lock className="w-4 h-4 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Lock className="w-3.5 h-3.5 text-[#636E72] absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <button
                           type="button"
                           onClick={() => setShowSignupPassword(!showSignupPassword)}
-                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] p-1 cursor-pointer"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] p-0.5 cursor-pointer"
                         >
-                          {showSignupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          {showSignupPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                         </button>
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <label className="block text-xs sm:text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
-                        Confirm Password *
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                        Confirm *
                       </label>
                       <div className="relative">
                         <input
                           type={showConfirmPassword ? 'text' : 'password'}
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
-                          placeholder="Confirm your password"
-                          className="w-full h-11 pl-10 pr-10 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                          placeholder="Confirm"
+                          className="w-full h-9 sm:h-9.5 pl-8 pr-8 text-xs rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                         />
-                        <KeyRound className="w-4 h-4 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <KeyRound className="w-3.5 h-3.5 text-[#636E72] absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <button
                           type="button"
                           onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] p-1 cursor-pointer"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] p-0.5 cursor-pointer"
                         >
-                          {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                         </button>
                       </div>
                     </div>
@@ -852,30 +838,30 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
                   {/* Dynamic Password Strength Checklist */}
                   {signupPassword && (
-                    <div className="p-3 rounded-2xl bg-[#F5F6FA] dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="p-1.5 px-2.5 rounded-lg bg-[#F5F6FA] dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] grid grid-cols-4 gap-1 text-[10px]">
                       <span className={`flex items-center gap-1 font-medium ${hasMinLength ? 'text-[#00B894]' : 'text-[#636E72]'}`}>
-                        {hasMinLength ? '✓' : '○'} 8+ characters
+                        {hasMinLength ? '✓' : '○'} 8+ chars
                       </span>
                       <span className={`flex items-center gap-1 font-medium ${hasUpperCase ? 'text-[#00B894]' : 'text-[#636E72]'}`}>
-                        {hasUpperCase ? '✓' : '○'} Uppercase letter
+                        {hasUpperCase ? '✓' : '○'} Upper
                       </span>
                       <span className={`flex items-center gap-1 font-medium ${hasLowerCase ? 'text-[#00B894]' : 'text-[#636E72]'}`}>
-                        {hasLowerCase ? '✓' : '○'} Lowercase letter
+                        {hasLowerCase ? '✓' : '○'} Lower
                       </span>
                       <span className={`flex items-center gap-1 font-medium ${hasNumber ? 'text-[#00B894]' : 'text-[#636E72]'}`}>
-                        {hasNumber ? '✓' : '○'} One number
+                        {hasNumber ? '✓' : '○'} Number
                       </span>
                     </div>
                   )}
 
                   {/* Terms & Privacy Agreement */}
-                  <div className="pt-1">
-                    <label className="flex items-start gap-2.5 cursor-pointer select-none text-xs sm:text-sm text-[#636E72] dark:text-[#B2BEC3] leading-snug">
+                  <div>
+                    <label className="flex items-start gap-2 cursor-pointer select-none text-[11px] text-[#636E72] dark:text-[#B2BEC3] leading-snug">
                       <input
                         type="checkbox"
                         checked={agreeTerms}
                         onChange={(e) => setAgreeTerms(e.target.checked)}
-                        className="mt-0.5 w-4 h-4 rounded border-[#DFE6E9] text-[#0984E3] focus:ring-[#0984E3]"
+                        className="mt-0.5 w-3.5 h-3.5 rounded border-[#DFE6E9] text-[#0984E3] focus:ring-[#0984E3]"
                       />
                       <span>
                         I agree to the{' '}
@@ -889,7 +875,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         >
                           Terms of Service
                         </button>{' '}
-                        and{' '}
+                        &{' '}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -909,24 +895,24 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full h-12 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-base rounded-2xl shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center gap-2.5 cursor-pointer active:scale-[0.99]"
+                    className="w-full h-10 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-xs sm:text-sm rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
                   >
                     {loading ? (
                       <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <RefreshCw className="w-4 h-4 animate-spin" />
                         <span>Creating Account...</span>
                       </>
                     ) : (
                       <>
                         <span>Create Account</span>
-                        <ArrowRight className="w-5 h-5" />
+                        <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </form>
 
                 {/* Bottom Switch back to Login */}
-                <div className="pt-3 border-t border-[#DFE6E9] dark:border-[#2A3642] text-center text-sm text-[#636E72] dark:text-[#B2BEC3]">
+                <div className="pt-1.5 border-t border-[#DFE6E9] dark:border-[#2A3642] text-center text-xs text-[#636E72] dark:text-[#B2BEC3]">
                   <span>Already have an account? </span>
                   <button
                     type="button"
@@ -943,12 +929,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
             {/* STATE 3: OTP VERIFICATION (6 Digits)                                */}
             {/* =================================================================== */}
             {mode === 'otp_verify' && (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 <div>
-                  <h1 className="text-3xl sm:text-4xl font-black text-[#2D3436] dark:text-white tracking-tight">
+                  <h1 className="text-xl sm:text-2xl font-black text-[#2D3436] dark:text-white tracking-tight">
                     Verify Your Account
                   </h1>
-                  <p className="text-sm sm:text-base text-[#636E72] dark:text-[#B2BEC3] mt-2 font-medium">
+                  <p className="text-xs sm:text-sm text-[#636E72] dark:text-[#B2BEC3] mt-1 font-medium">
                     We sent a 6-digit verification code to{' '}
                     <span className="font-bold text-[#2D3436] dark:text-white font-mono">
                       {activeIdentifier}
@@ -957,9 +943,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </p>
                 </div>
 
-                <form onSubmit={handleVerifyOtpSubmit} className="space-y-6">
+                <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
                   {/* 6 Digit Input Boxes */}
-                  <div className="flex items-center justify-between gap-3 max-w-md mx-auto">
+                  <div className="flex items-center justify-between gap-2 max-w-sm mx-auto">
                     {otpValues.map((val, idx) => (
                       <input
                         key={idx}
@@ -973,13 +959,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         onChange={(e) => handleOtpChange(idx, e.target.value)}
                         onKeyDown={(e) => handleOtpKeyDown(idx, e)}
                         onPaste={idx === 0 ? handleOtpPaste : undefined}
-                        className="w-13 h-16 sm:w-15 sm:h-18 text-center text-2xl sm:text-3xl font-black font-mono rounded-2xl border-2 border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                        className="w-11 h-12 sm:w-12 sm:h-14 text-center text-xl font-black font-mono rounded-xl border-2 border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                       />
                     ))}
                   </div>
 
                   {/* Resend Code with 30s Cooldown */}
-                  <div className="text-center text-sm text-[#636E72] dark:text-[#B2BEC3]">
+                  <div className="text-center text-xs text-[#636E72] dark:text-[#B2BEC3]">
                     {canResendOtp ? (
                       <button
                         type="button"
@@ -996,23 +982,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full h-12 bg-[#00B894] hover:bg-[#009879] disabled:opacity-60 text-white font-bold text-base rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2.5 cursor-pointer active:scale-[0.99]"
+                    className="w-full h-10 bg-[#00B894] hover:bg-[#009879] disabled:opacity-60 text-white font-bold text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
                   >
                     {loading ? (
                       <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <RefreshCw className="w-4 h-4 animate-spin" />
                         <span>Verifying...</span>
                       </>
                     ) : (
                       <>
                         <span>Verify & Continue</span>
-                        <ArrowRight className="w-5 h-5" />
+                        <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </form>
 
-                <div className="text-center text-sm">
+                <div className="text-center text-xs">
                   <button
                     type="button"
                     onClick={() => switchMode('signup')}
@@ -1028,19 +1014,19 @@ export const AuthView: React.FC<AuthViewProps> = ({
             {/* STATE 4: FORGOT PASSWORD REQUEST                                    */}
             {/* =================================================================== */}
             {mode === 'forgot_password' && (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 <div>
-                  <h1 className="text-3xl sm:text-4xl font-black text-[#2D3436] dark:text-white tracking-tight">
+                  <h1 className="text-xl sm:text-2xl font-black text-[#2D3436] dark:text-white tracking-tight">
                     Reset Your Password
                   </h1>
-                  <p className="text-sm sm:text-base text-[#636E72] dark:text-[#B2BEC3] mt-2 font-medium">
+                  <p className="text-xs sm:text-sm text-[#636E72] dark:text-[#B2BEC3] mt-1 font-medium">
                     Enter your registered mobile number or email to receive a recovery code.
                   </p>
                 </div>
 
-                <form onSubmit={handleForgotPasswordSubmit} className="space-y-5">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                <form onSubmit={handleForgotPasswordSubmit} className="space-y-3.5">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                       Mobile Number or Email
                     </label>
                     <div className="relative">
@@ -1049,32 +1035,32 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         value={forgotIdentifier}
                         onChange={(e) => setForgotIdentifier(e.target.value)}
                         placeholder="Enter mobile number or email"
-                        className="w-full h-12 pl-11 pr-4 text-base rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
+                        className="w-full h-10 pl-10 pr-4 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white placeholder-[#636E72]/50 focus:border-[#0984E3] focus:ring-2 focus:ring-[#0984E3]/20 transition outline-none"
                       />
-                      <Phone className="w-5 h-5 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Phone className="w-4 h-4 text-[#636E72] absolute left-3 top-1/2 -translate-y-1/2" />
                     </div>
                   </div>
 
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full h-12 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-base rounded-2xl shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer active:scale-[0.99]"
+                    className="w-full h-10 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-sm rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
                   >
                     {loading ? (
                       <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <RefreshCw className="w-4 h-4 animate-spin" />
                         <span>Sending code...</span>
                       </>
                     ) : (
                       <>
                         <span>Continue</span>
-                        <ArrowRight className="w-5 h-5" />
+                        <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </form>
 
-                <div className="pt-4 border-t border-[#DFE6E9] dark:border-[#2A3642] text-center text-sm">
+                <div className="pt-2 border-t border-[#DFE6E9] dark:border-[#2A3642] text-center text-xs">
                   <button
                     type="button"
                     onClick={() => switchMode('login')}
@@ -1090,19 +1076,19 @@ export const AuthView: React.FC<AuthViewProps> = ({
             {/* STATE 5: ENTER NEW PASSWORD (RESET)                                 */}
             {/* =================================================================== */}
             {mode === 'reset_password' && (
-              <div className="space-y-6">
+              <div className="space-y-3.5">
                 <div>
-                  <h1 className="text-3xl sm:text-4xl font-black text-[#2D3436] dark:text-white tracking-tight">
+                  <h1 className="text-xl sm:text-2xl font-black text-[#2D3436] dark:text-white tracking-tight">
                     Create New Password
                   </h1>
-                  <p className="text-sm sm:text-base text-[#636E72] dark:text-[#B2BEC3] mt-2 font-medium">
+                  <p className="text-xs text-[#636E72] dark:text-[#B2BEC3] mt-1 font-medium">
                     Enter the code sent to {activeIdentifier} and set your new password.
                   </p>
                 </div>
 
-                <form onSubmit={handleResetPasswordSubmit} className="space-y-5">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                <form onSubmit={handleResetPasswordSubmit} className="space-y-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                       6-Digit Recovery Code
                     </label>
                     <input
@@ -1111,12 +1097,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       value={resetOtp}
                       onChange={(e) => setResetOtp(e.target.value)}
                       placeholder="e.g. 123456"
-                      className="w-full h-12 px-4 text-base font-mono tracking-widest rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
+                      className="w-full h-10 px-3.5 text-sm font-mono tracking-widest rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
                     />
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                       New Password
                     </label>
                     <div className="relative">
@@ -1125,21 +1111,21 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="Create strong new password"
-                        className="w-full h-12 pl-11 pr-11 text-base rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
+                        className="w-full h-10 pl-10 pr-10 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
                       />
-                      <Lock className="w-5 h-5 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Lock className="w-4 h-4 text-[#636E72] absolute left-3 top-1/2 -translate-y-1/2" />
                       <button
                         type="button"
                         onClick={() => setShowNewPassword(!showNewPassword)}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] p-1 cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#636E72] hover:text-[#2D3436] p-1 cursor-pointer"
                       >
-                        {showNewPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#2D3436] dark:text-[#F5F6FA]">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#2D3436] dark:text-[#F5F6FA]">
                       Confirm New Password
                     </label>
                     <div className="relative">
@@ -1148,32 +1134,32 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         value={confirmNewPassword}
                         onChange={(e) => setConfirmNewPassword(e.target.value)}
                         placeholder="Confirm new password"
-                        className="w-full h-12 pl-11 pr-4 text-base rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
+                        className="w-full h-10 pl-10 pr-4 text-sm rounded-xl border border-[#DFE6E9] dark:border-[#2A3642] bg-white dark:bg-[#182026] text-[#2D3436] dark:text-white outline-none focus:border-[#0984E3]"
                       />
-                      <KeyRound className="w-5 h-5 text-[#636E72] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <KeyRound className="w-4 h-4 text-[#636E72] absolute left-3 top-1/2 -translate-y-1/2" />
                     </div>
                   </div>
 
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full h-12 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-base rounded-2xl shadow-lg transition flex items-center justify-center gap-2.5 cursor-pointer active:scale-[0.99]"
+                    className="w-full h-10 bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-60 text-white font-bold text-sm rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
                   >
                     {loading ? (
                       <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <RefreshCw className="w-4 h-4 animate-spin" />
                         <span>Updating Password...</span>
                       </>
                     ) : (
                       <>
                         <span>Reset Password</span>
-                        <ArrowRight className="w-5 h-5" />
+                        <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
                 </form>
 
-                <div className="text-center text-sm">
+                <div className="text-center text-xs">
                   <button
                     type="button"
                     onClick={() => switchMode('login')}
@@ -1187,7 +1173,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           </div>
 
           {/* Powered by GOLDEN BAZAAR Footer */}
-          <div className="mt-8 pt-4 border-t border-[#DFE6E9] dark:border-[#2A3642] text-center text-xs text-[#636E72] dark:text-[#B2BEC3] font-bold">
+          <div className="mt-3 pt-2.5 border-t border-[#DFE6E9] dark:border-[#2A3642] text-center text-[11px] text-[#636E72] dark:text-[#B2BEC3] font-bold">
             <span>Powered by </span>
             <span className="text-[#2D3436] dark:text-white">GOLDEN BAZAAR</span>
           </div>
@@ -1212,7 +1198,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
             <div className="text-xs text-[#636E72] dark:text-[#B2BEC3] space-y-3 leading-relaxed">
               <p>
-                <strong>1. Data Ownership:</strong> All business data, customer ledgers, invoices, inventory records, and financial summaries entered into VYAPRIX remain 100% your property.
+                <strong>1. Data Ownership:</strong> All business data, customer ledgers, invoices, inventory records, and financial summaries entered into VYAPARRISE remain 100% your property.
               </p>
               <p>
                 <strong>2. Security & Privacy:</strong> We employ end-to-end multi-tenant isolation, ensuring your invoices and customers are strictly confidential and inaccessible to other merchants.

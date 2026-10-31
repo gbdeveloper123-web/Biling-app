@@ -7,6 +7,7 @@ import { NotificationDrawer } from './components/NotificationDrawer';
 import { InvoicePrintModal } from './components/InvoicePrintModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { QuickAddModal } from './components/QuickAddModal';
+import { DraggableQuickAddButton } from './components/DraggableQuickAddButton';
 
 // Views
 import { DashboardView } from './views/DashboardView';
@@ -21,6 +22,7 @@ import { ExpensesView } from './views/ExpensesView';
 import { ReturnsView } from './views/ReturnsView';
 import { ReportsView } from './views/ReportsView';
 import { GstView } from './views/GstView';
+import { BarcodeManagementView } from './views/BarcodeManagementView';
 import { AiAssistantView } from './views/AiAssistantView';
 import { StaffView } from './views/StaffView';
 import { SettingsView } from './views/SettingsView';
@@ -112,6 +114,8 @@ const AppContent: React.FC = () => {
         return <ReportsView />;
       case 'gst':
         return <GstView />;
+      case 'barcode_manager':
+        return <BarcodeManagementView />;
       case 'ai_assistant':
         return <AiAssistantView />;
       case 'staff':
@@ -176,9 +180,6 @@ const AppContent: React.FC = () => {
     return <SuperAdminView onExit={() => setActiveView('dashboard')} />;
   }
 
-  // Determine if Contextual Right Panel should be displayed
-  const showRightPanel = ['dashboard', 'inventory', 'khata'].includes(activeView);
-
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-white dark:bg-[#12181F] text-[#2D3436] dark:text-[#F5F6FA] font-sans">
       {/* 1. Left Sidebar */}
@@ -187,7 +188,7 @@ const AppContent: React.FC = () => {
         onCloseMobile={() => setIsSidebarMobileOpen(false)}
       />
 
-      {/* 2. Main Body (Header + Content + Contextual Panel) */}
+      {/* 2. Main Body (Header + Full-Width Content) */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white dark:bg-[#12181F]">
         {/* Top Header */}
         <Header
@@ -195,30 +196,22 @@ const AppContent: React.FC = () => {
           onOpenNotifications={() => setIsNotifDrawerOpen(true)}
         />
 
-        {/* Viewport Area */}
+        {/* Viewport Area — Full Width with Zero Clutter */}
         <div className="flex-1 flex min-h-0 overflow-hidden relative bg-white dark:bg-[#12181F]">
-          {/* Main Scrollable View with Smooth Transition Animation */}
-          <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-20 lg:pb-6 bg-white dark:bg-[#12181F]">
-            <div key={activeView} className="animate-view-fade-in w-full min-h-full">
+          {/* Main Scrollable View without up-down slide animation */}
+          <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-24 lg:pb-6 bg-white dark:bg-[#12181F]">
+            <div key={activeView} className="w-full min-h-full">
               {renderView()}
             </div>
           </main>
-
-          {/* Contextual Right-Side Quick Panel */}
-          {showRightPanel && (
-            <QuickPanel
-              onOpenQuickAdd={() => setIsQuickAddOpen(true)}
-              onOpenAddProduct={() => setActiveView('inventory')}
-            />
-          )}
         </div>
 
         {/* Mobile Bottom Navigation Bar */}
-        <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#182026]/95 backdrop-blur-md border-t border-[#DFE6E9] dark:border-[#2A3642] lg:hidden flex items-center justify-around py-2 px-1 text-[10px] font-semibold text-[#636E72] dark:text-[#B2BEC3] print:hidden shadow-lg">
+        <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#182026]/95 backdrop-blur-md border-t border-[#DFE6E9] dark:border-[#2A3642] lg:hidden flex items-center justify-around py-1.5 px-1 text-[10px] font-semibold text-[#636E72] dark:text-[#B2BEC3] print:hidden shadow-lg">
           <button
             onClick={() => setActiveView('dashboard')}
-            className={`flex flex-col items-center gap-0.5 transition ${
-              activeView === 'dashboard' ? 'text-[#0984E3] dark:text-[#00CEC9]' : 'text-[#636E72] dark:text-[#B2BEC3]'
+            className={`flex flex-col items-center justify-center min-w-[52px] min-h-[48px] py-1 gap-0.5 transition active:scale-95 cursor-pointer ${
+              activeView === 'dashboard' ? 'text-[#0984E3] dark:text-[#00CEC9] font-bold' : 'text-[#636E72] dark:text-[#B2BEC3]'
             }`}
           >
             <LayoutDashboard className="w-5 h-5" />
@@ -227,8 +220,8 @@ const AppContent: React.FC = () => {
 
           <button
             onClick={() => setActiveView('billing')}
-            className={`flex flex-col items-center gap-0.5 transition ${
-              activeView === 'billing' ? 'text-[#0984E3] dark:text-[#00CEC9]' : 'text-[#636E72] dark:text-[#B2BEC3]'
+            className={`flex flex-col items-center justify-center min-w-[52px] min-h-[48px] py-1 gap-0.5 transition active:scale-95 cursor-pointer ${
+              activeView === 'billing' ? 'text-[#0984E3] dark:text-[#00CEC9] font-bold' : 'text-[#636E72] dark:text-[#B2BEC3]'
             }`}
           >
             <CreditCard className="w-5 h-5" />
@@ -238,16 +231,16 @@ const AppContent: React.FC = () => {
           {/* Floating Quick Add "+" in Mobile Bottom Nav */}
           <button
             onClick={() => setIsQuickAddOpen(true)}
-            className="w-11 h-11 -mt-5 rounded-full bg-[#0984E3] hover:bg-[#0770C2] text-white flex items-center justify-center shadow-lg active:scale-90 transition border-2 border-white dark:border-[#1E272E]"
+            className="w-12 h-12 -mt-5 rounded-full bg-linear-to-tr from-[#0984E3] to-[#00CEC9] hover:from-[#0770C2] hover:to-[#00B5B0] text-white flex items-center justify-center shadow-lg active:scale-90 transition border-2 border-white dark:border-[#1E272E] cursor-pointer"
             aria-label="Quick Add"
           >
-            <Plus className="w-6 h-6" />
+            <Plus className="w-6 h-6 stroke-[2.5]" />
           </button>
 
           <button
             onClick={() => setActiveView('inventory')}
-            className={`flex flex-col items-center gap-0.5 transition ${
-              activeView === 'inventory' ? 'text-[#0984E3] dark:text-[#00CEC9]' : 'text-[#636E72] dark:text-[#B2BEC3]'
+            className={`flex flex-col items-center justify-center min-w-[52px] min-h-[48px] py-1 gap-0.5 transition active:scale-95 cursor-pointer ${
+              activeView === 'inventory' ? 'text-[#0984E3] dark:text-[#00CEC9] font-bold' : 'text-[#636E72] dark:text-[#B2BEC3]'
             }`}
           >
             <Boxes className="w-5 h-5" />
@@ -257,8 +250,8 @@ const AppContent: React.FC = () => {
           {/* Menu button to open sidebar on mobile */}
           <button
             onClick={() => setIsSidebarMobileOpen(true)}
-            className={`flex flex-col items-center gap-0.5 transition ${
-              isSidebarMobileOpen ? 'text-[#0984E3] dark:text-[#00CEC9]' : 'text-[#636E72] dark:text-[#B2BEC3]'
+            className={`flex flex-col items-center justify-center min-w-[52px] min-h-[48px] py-1 gap-0.5 transition active:scale-95 cursor-pointer ${
+              isSidebarMobileOpen ? 'text-[#0984E3] dark:text-[#00CEC9] font-bold' : 'text-[#636E72] dark:text-[#B2BEC3]'
             }`}
             aria-label="Open Sidebar Menu"
           >
@@ -285,6 +278,9 @@ const AppContent: React.FC = () => {
         isOpen={isOnboardingOpen}
         onClose={() => setIsOnboardingOpen(false)}
       />
+
+      {/* Free-floating draggable Quick Action button on desktop */}
+      <DraggableQuickAddButton onClick={() => setIsQuickAddOpen(true)} />
 
       <QuickAddModal
         isOpen={isQuickAddOpen}
