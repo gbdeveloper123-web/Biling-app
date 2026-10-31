@@ -196,12 +196,9 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
             <span>Goldnifi AI</span>
           </button>
 
-          {/* Real-time Multi-Platform & Firebase (biliing-app) Sync Indicator */}
+          {/* Real-time Multi-Platform & Offline Sync Indicator */}
           <button
-            onClick={() => {
-              triggerManualSync();
-              setActiveView('settings');
-            }}
+            onClick={() => triggerManualSync()}
             disabled={isSyncing}
             className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
               !isOnline
@@ -212,10 +209,12 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
             }`}
             title={
               !isOnline
-                ? `Offline POS Active (${pendingSyncCount} pending upload). Click to open Firebase Integration.`
+                ? `Offline POS Active (${pendingSyncCount} pending upload). Click to retry.`
                 : isSyncing
-                ? 'Syncing with Firebase Cloud (biliing-app)...'
-                : 'Connected to Firebase (biliing-app) — Click to view Integration & Auto-Save status'
+                ? 'Syncing data...'
+                : pendingSyncCount > 0
+                ? `${pendingSyncCount} operations waiting to sync. Click to sync now.`
+                : 'Cloud Backup 100% Synced'
             }
           >
             {isSyncing ? (
@@ -225,9 +224,9 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
             ) : (
               <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             )}
-            <span>Firebase</span>
-            <span className="text-[10px] opacity-85 font-mono">
-              {isSyncing ? 'Saving...' : !isOnline ? `Offline (${pendingSyncCount})` : 'biliing-app ✓'}
+            <span className="capitalize">{platform}</span>
+            <span className="text-[10px] opacity-80">
+              {isSyncing ? 'Syncing...' : !isOnline ? `Offline (${pendingSyncCount})` : pendingSyncCount > 0 ? `Pending (${pendingSyncCount})` : 'Synced'}
             </span>
           </button>
 

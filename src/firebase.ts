@@ -3,8 +3,9 @@ import { getAnalytics, isSupported as isAnalyticsSupported, Analytics } from 'fi
 import { getAuth } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getDatabase } from 'firebase/database';
+import appletFirebaseConfig from '../firebase-applet-config.json';
 
-// Your web app's Firebase configuration (Connected to biliing-app)
+// User's Realtime Database & Analytics Firebase configuration (biliing-app)
 export const firebaseConfig = {
   apiKey: 'AIzaSyAyo8w6A6aOkaz9OrcHzymM38RGQT3c8ts',
   authDomain: 'biliing-app.firebaseapp.com',
@@ -16,42 +17,34 @@ export const firebaseConfig = {
   measurementId: 'G-5SSJVRH9R2',
 };
 
-// Initialize Firebase App
-export const app = initializeApp(firebaseConfig);
+// 1. Primary Firebase App for provisioned Cloud Firestore & Auth
+export const app = initializeApp(appletFirebaseConfig);
+export const db = getFirestore(app, appletFirebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
 
-// Initialize Firebase Analytics safely in browser environments
+// 2. Dedicated Firebase App for User's Realtime Database (biliing-app) & Analytics
+export const billingRtdbApp = initializeApp(firebaseConfig, 'biliing-app-client');
+export const rtdb = getDatabase(billingRtdbApp);
+
 export let analytics: Analytics | null = null;
 if (typeof window !== 'undefined') {
   try {
     isAnalyticsSupported()
       .then((supported) => {
         if (supported) {
-          analytics = getAnalytics(app);
+          analytics = getAnalytics(billingRtdbApp);
         }
       })
-      .catch(() => {
-        // Ignore analytics init warnings in restricted iframe contexts
-      });
-  } catch {
-    // Ignore
-  }
+      .catch(() => {});
+  } catch {}
 }
-
-// Initialize Realtime Database (https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app)
-export const rtdb = getDatabase(app);
-
-// Initialize Cloud Firestore
-export const db = getFirestore(app);
-
-// Initialize Firebase Authentication
-export const auth = getAuth(app);
 
 async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore connection check notice:', error.message);
     }
   }
 }
