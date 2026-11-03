@@ -209,14 +209,14 @@ export function triggerConfetti(origin?: { x: number; y: number }) {
     // Secondary side bursts
     setTimeout(() => {
       confetti({
-        particleCount: 30,
+        particleCount: 35,
         angle: 60,
         spread: 55,
         origin: { x: 0.1, y: 0.7 },
         colors: ['#0984E3', '#00CEC9', '#FDCB6E'],
       });
       confetti({
-        particleCount: 30,
+        particleCount: 35,
         angle: 120,
         spread: 55,
         origin: { x: 0.9, y: 0.7 },
@@ -225,6 +225,198 @@ export function triggerConfetti(origin?: { x: number; y: number }) {
     }, 120);
   } catch (err) {
     // Graceful fallback
+  }
+}
+
+/**
+ * Theatrical Grand Curtain Fireworks — Multi-phase explosive burst with gold & royal colors
+ */
+export function triggerCurtainFireworks() {
+  try {
+    // Phase 1: Dual corner cannons
+    confetti({
+      particleCount: 70,
+      angle: 60,
+      spread: 65,
+      origin: { x: 0, y: 0.75 },
+      colors: ['#F59E0B', '#FBBF24', '#0984E3', '#00CEC9', '#FFFFFF'],
+      ticks: 250,
+      scalar: 1.2,
+    });
+    confetti({
+      particleCount: 70,
+      angle: 120,
+      spread: 65,
+      origin: { x: 1, y: 0.75 },
+      colors: ['#F59E0B', '#10B981', '#0984E3', '#00CEC9', '#FFFFFF'],
+      ticks: 250,
+      scalar: 1.2,
+    });
+
+    // Phase 2: Center sky shower (golden stars)
+    setTimeout(() => {
+      confetti({
+        particleCount: 90,
+        spread: 100,
+        origin: { x: 0.5, y: 0.4 },
+        colors: ['#F59E0B', '#FCD34D', '#F43F5E', '#10B981', '#6366F1'],
+        ticks: 280,
+        gravity: 0.8,
+        scalar: 1.25,
+      });
+    }, 350);
+
+    // Phase 3: Finale ground streamers
+    setTimeout(() => {
+      confetti({
+        particleCount: 45,
+        spread: 75,
+        origin: { x: 0.5, y: 0.65 },
+        colors: ['#00CEC9', '#0984E3', '#F59E0B'],
+      });
+    }, 700);
+  } catch (err) {
+    // Fallback
+  }
+}
+
+/**
+ * Majestic Royal Fanfare Sound for Curtain Opening and VIP Plan Unlocks
+ */
+export function playRoyalFanfareSound() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    // Harmonic fanfare sequence: G4 -> C5 -> E5 -> G5 -> C6 (Royal Major Chord Arpeggio)
+    const notes = [
+      { freq: 392.0, time: 0.0, dur: 0.14 },    // G4
+      { freq: 523.25, time: 0.12, dur: 0.15 },  // C5
+      { freq: 659.25, time: 0.24, dur: 0.18 },  // E5
+      { freq: 783.99, time: 0.38, dur: 0.35 },  // G5
+      { freq: 1046.5, time: 0.56, dur: 0.75 },  // C6 (Triumphant hold)
+    ];
+
+    const now = ctx.currentTime;
+
+    notes.forEach((n) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      // Brass-like rich harmonic overtone mix
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(n.freq, now + n.time);
+
+      const noteStart = now + n.time;
+      gain.gain.setValueAtTime(0.0001, noteStart);
+      gain.gain.exponentialRampToValueAtTime(0.18, noteStart + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + n.dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(noteStart);
+      osc.stop(noteStart + n.dur);
+    });
+  } catch (err) {
+    // Graceful fallback
+  }
+}
+
+/**
+ * Theatrical Velvet Curtain Opening Swoosh Effect
+ */
+export function playCurtainOpeningSound() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.4);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.9);
+
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.3);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.95);
+  } catch (err) {
+    // Fallback
+  }
+}
+
+/**
+ * Crisp metallic gold coins ringing for payments / cash transactions
+ */
+export function playCoinSound() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    [1200, 1600, 2400].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.04);
+
+      const t = now + idx * 0.04;
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.12, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  } catch (err) {
+    // Fallback
+  }
+}
+
+/**
+ * Satisfying rubber stamp thud & chime for invoice generation and approval
+ */
+export function playSuccessStampSound() {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+
+    // Low stamp thud
+    const thudOsc = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thudOsc.type = 'triangle';
+    thudOsc.frequency.setValueAtTime(110, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(45, now + 0.08);
+
+    thudGain.gain.setValueAtTime(0.2, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    thudOsc.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.1);
+
+    // High golden chime following stamp
+    setTimeout(() => {
+      playTaskSuccessSound();
+    }, 60);
+  } catch (err) {
+    // Fallback
   }
 }
 
@@ -255,4 +447,19 @@ export function celebrateTaskCompletion(message?: string) {
   triggerConfetti();
   playTaskSuccessSound();
   triggerHaptic('success');
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('vyaparise_celebration', {
+          detail: {
+            message: message || 'Work Completed Successfully! / कार्य सफलतापूर्वक पूर्ण हुआ',
+            timestamp: Date.now(),
+          },
+        })
+      );
+    } catch {
+      // Ignore
+    }
+  }
 }

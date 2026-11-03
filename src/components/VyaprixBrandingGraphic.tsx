@@ -55,7 +55,7 @@ export const VyaprixBrandingGraphic: React.FC<VyaprixBrandingGraphicProps> = ({ 
           <div>
             <VyapariseText size="lg" theme="on-dark" />
             <span className="text-[11px] font-bold text-white/80 tracking-wide block">
-              HAR BUSINESS KI UDAAN
+              SMART BUSINESS BILLING &amp; POS
             </span>
           </div>
         </div>

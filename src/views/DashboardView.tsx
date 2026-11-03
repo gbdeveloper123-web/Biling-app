@@ -16,6 +16,7 @@ import {
   ChevronRight,
   Calendar,
   Share2,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -85,37 +86,6 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="vy-view-container space-y-5 sm:space-y-6 overflow-x-hidden">
-      {/* Top Banner Greeting & Date Filter */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-[#1E272E] text-[#2D3436] dark:text-[#F5F6FA] p-4 sm:p-5 rounded-2xl shadow-xs border border-[#DFE6E9] dark:border-[#2A3642]">
-        <div>
-          <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[#0984E3] dark:text-[#00CEC9]">
-            {formatDate(new Date().toISOString())} • Store Overview
-          </span>
-          <h2 className="text-lg sm:text-2xl font-bold tracking-tight mt-0.5 text-[#2D3436] dark:text-white">
-            {greeting}, {business.name}!
-          </h2>
-          <p className="text-xs sm:text-sm text-[#636E72] dark:text-[#B2BEC3] mt-0.5 max-w-xl">
-            Live overview: <span className="font-bold text-[#2D3436] dark:text-white">{periodOrdersCount} invoices</span> in <span className="font-bold text-[#0984E3] dark:text-[#00CEC9]">{periodLabel}</span> ({formatCurrency(periodSales)})
-            and{' '}
-            <span className="font-bold text-[#E1A73E] dark:text-[#FDCB6E]">
-              {formatCurrency(analytics.pendingPayments)}
-            </span>{' '}
-            in customer udhaar dues.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <DateRangeFilter value={dateFilter} onChange={setDateFilter} />
-          <button
-            onClick={() => setActiveView('billing')}
-            className="flex items-center gap-1.5 h-10 px-3.5 bg-[#0984E3] hover:bg-[#0770C2] text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs active:scale-95 transition whitespace-nowrap cursor-pointer"
-          >
-            <FilePlus className="w-4 h-4 text-white" />
-            Make Invoice
-          </button>
-        </div>
-      </div>
-
       {/* KPI Cards Grid - Compact and Professional */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Sales in Selected Period */}

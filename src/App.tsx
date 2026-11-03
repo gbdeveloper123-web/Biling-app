@@ -8,11 +8,13 @@ import { InvoicePrintModal } from './components/InvoicePrintModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { QuickAddModal } from './components/QuickAddModal';
 import { DraggableQuickAddButton } from './components/DraggableQuickAddButton';
+import { TaskCelebrationToast } from './components/TaskCelebrationToast';
 
 // Views
 import { DashboardView } from './views/DashboardView';
 import { BillingView } from './views/BillingView';
 import { InvoicesView } from './views/InvoicesView';
+import { QuotationsView } from './views/QuotationsView';
 import { InventoryView } from './views/InventoryView';
 import { CustomersView } from './views/CustomersView';
 import { SuppliersView } from './views/SuppliersView';
@@ -27,6 +29,11 @@ import { AiAssistantView } from './views/AiAssistantView';
 import { StaffView } from './views/StaffView';
 import { SettingsView } from './views/SettingsView';
 import { SuperAdminView } from './views/SuperAdminView';
+import { CartView } from './views/CartView';
+import { SubscriptionView } from './views/SubscriptionView';
+import { AddOnsView } from './views/AddOnsView';
+import { UsageLimitsView } from './views/UsageLimitsView';
+import { PaymentHistoryView } from './views/PaymentHistoryView';
 import { AuthView } from './views/auth/AuthView';
 import { BusinessOnboardingView } from './views/auth/BusinessOnboardingView';
 import { LandingView } from './views/LandingView';
@@ -40,6 +47,8 @@ import {
   BarChart3,
   Plus,
   Menu,
+  ShoppingCart,
+  X,
 } from 'lucide-react';
 
 const AppContent: React.FC = () => {
@@ -54,6 +63,14 @@ const AppContent: React.FC = () => {
     loginUser,
     logoutUser,
     completeOnboardingUser,
+    cartToast,
+    dismissCartToast,
+    cartCount,
+    isCurrentStaffOwner,
+    hasPermission,
+    currentStaff,
+    staff,
+    setCurrentStaff,
   } = useShop();
 
   const [isSidebarMobileOpen, setIsSidebarMobileOpen] = useState(false);
@@ -87,8 +104,78 @@ const AppContent: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [setActiveView, selectedInvoiceForPrint]);
 
-  // View routing
+  // View routing with RBAC guard (Owner always has 100% access)
   const renderView = () => {
+    const viewModuleMap: Partial<Record<AppView, any>> = {
+      dashboard: 'dashboard',
+      billing: 'billing',
+      invoices: 'invoices',
+      quotations: 'invoices',
+      purchases: 'purchases',
+      inventory: 'inventory',
+      barcode_manager: 'barcode_manager',
+      customers: 'customers',
+      suppliers: 'suppliers',
+      khata: 'khata',
+      expenses: 'expenses',
+      returns: 'returns',
+      reports: 'reports',
+      gst: 'gst',
+      cart: 'subscription',
+      subscription: 'subscription',
+      addons: 'subscription',
+      usage_limits: 'subscription',
+      payment_history: 'subscription',
+      staff: 'staff',
+      settings: 'settings',
+      ai_assistant: 'ai_assistant',
+    };
+
+    const mappedMod = viewModuleMap[activeView];
+    if (
+      !isCurrentStaffOwner &&
+      mappedMod &&
+      mappedMod !== 'staff' &&
+      !hasPermission(mappedMod, 'view')
+    ) {
+      const ownerProfile = staff.find((s) => s.isOwner || s.role === 'owner');
+      return (
+        <div className="vy-view-container py-16 flex items-center justify-center">
+          <div className="max-w-md w-full p-6 rounded-3xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-[#2A3642] shadow-lg text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-rose-500/10 text-rose-600 flex items-center justify-center mx-auto font-black text-xl">
+              !
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                Module Restricted for Your Role
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Your current active staff profile (<strong>{currentStaff.name}</strong>) does not have permission to view this module. Contact the Business Owner to request access.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setActiveView('billing')}
+                className="px-4 py-2 rounded-xl bg-[#0984E3] text-white text-xs font-bold cursor-pointer"
+              >
+                Go to POS / Billing
+              </button>
+              {ownerProfile && (
+                <button
+                  type="button"
+                  onClick={() => setCurrentStaff(ownerProfile)}
+                  className="px-4 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  Switch to Owner ({ownerProfile.name})
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     switch (activeView) {
       case 'dashboard':
         return <DashboardView />;
@@ -96,6 +183,8 @@ const AppContent: React.FC = () => {
         return <BillingView />;
       case 'invoices':
         return <InvoicesView />;
+      case 'quotations':
+        return <QuotationsView />;
       case 'inventory':
         return <InventoryView />;
       case 'customers':
@@ -122,6 +211,16 @@ const AppContent: React.FC = () => {
         return <StaffView />;
       case 'settings':
         return <SettingsView />;
+      case 'cart':
+        return <CartView />;
+      case 'subscription':
+        return <SubscriptionView />;
+      case 'addons':
+        return <AddOnsView />;
+      case 'usage_limits':
+        return <UsageLimitsView />;
+      case 'payment_history':
+        return <PaymentHistoryView />;
       case 'super_admin':
         return <SuperAdminView />;
       case 'notifications':
@@ -287,6 +386,38 @@ const AppContent: React.FC = () => {
         onClose={() => setIsQuickAddOpen(false)}
         onOpenAddProduct={() => setActiveView('inventory')}
       />
+
+      {/* Global Animated Cart Toast Notification */}
+      {cartToast?.show && (
+        <div className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-50 flex items-center gap-3 p-3.5 sm:p-4 rounded-2xl bg-[#182026] text-white border border-[#0984E3]/40 shadow-2xl animate-in slide-in-from-bottom-5">
+          <div className="p-2 rounded-xl bg-gradient-to-r from-[#0984E3] to-[#00CEC9] text-white shrink-0">
+            <ShoppingCart className="w-4 h-4 sm:w-5 sm:h-5" />
+          </div>
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-white">{cartToast.message}</p>
+            <p className="text-[11px] text-slate-400">Total items in cart: {cartCount}</p>
+          </div>
+          <button
+            onClick={() => {
+              dismissCartToast();
+              setActiveView('cart');
+            }}
+            className="ml-2 px-3 py-1.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-xs font-bold text-white shadow-xs cursor-pointer whitespace-nowrap"
+          >
+            View Cart
+          </button>
+          <button
+            onClick={dismissCartToast}
+            className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+            aria-label="Dismiss Notification"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Global Animated Task Verification Celebration Toast */}
+      <TaskCelebrationToast />
     </div>
   );
 };

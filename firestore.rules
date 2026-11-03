@@ -15,6 +15,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isSuperAdmin() {
+      return isSignedIn() && request.auth.token.email == 'gbdeveloper123@gmail.com';
+    }
+
     // Test connection doc
     match /test/connection {
       allow read: if true;
@@ -23,28 +27,61 @@ service cloud.firestore {
     // Merchants multi-tenant profile
     match /merchants/{merchantId} {
       allow read: if isSignedIn();
-      allow create, update: if isOwner(merchantId);
+      allow create, update: if isOwner(merchantId) || isSuperAdmin();
       allow delete: if false;
 
       // Products subcollection
       match /products/{productId} {
         allow read: if isSignedIn();
-        allow write: if isOwner(merchantId);
+        allow write: if isOwner(merchantId) || isSuperAdmin();
       }
 
       // Invoices subcollection
       match /invoices/{invoiceId} {
-        allow read: if isOwner(merchantId);
-        allow create, update: if isOwner(merchantId);
+        allow read: if isOwner(merchantId) || isSuperAdmin();
+        allow create, update: if isOwner(merchantId) || isSuperAdmin();
         allow delete: if false;
       }
 
       // Barcode History subcollection
       match /barcodeHistory/{barcodeId} {
         allow read: if isSignedIn();
-        allow create, update: if isOwner(merchantId);
+        allow create, update: if isOwner(merchantId) || isSuperAdmin();
         allow delete: if false;
       }
+
+      // Template Entitlements: Merchant can only read their own verified status; ONLY Super Admin or server write
+      match /templateEntitlements/{entitlementId} {
+        allow read: if isOwner(merchantId) || isSuperAdmin();
+        allow write: if isSuperAdmin();
+      }
+
+      // Template Orders: Merchant can initiate orders; only Super Admin or server can update/settle
+      match /templateOrders/{orderId} {
+        allow read: if isOwner(merchantId) || isSuperAdmin();
+        allow create: if isOwner(merchantId);
+        allow update, delete: if isSuperAdmin();
+      }
+
+      // Staff Members & Multi-Role RBAC Records: Tenant isolated; only Business Owner or Super Admin can write
+      match /staffMembers/{staffId} {
+        allow read: if isOwner(merchantId) || isSuperAdmin();
+        allow create, update: if (isOwner(merchantId) || isSuperAdmin())
+          && request.resource.data.businessId == merchantId;
+        allow delete: if false;
+      }
+
+      // Protected Staff Security & Activity Audit Logs: Append-only, immutable
+      match /staffAuditLogs/{auditId} {
+        allow read: if isOwner(merchantId) || isSuperAdmin();
+        allow create: if isOwner(merchantId) || isSuperAdmin();
+        allow update, delete: if false;
+      }
+    }
+
+    // Super Admin Audit Trail & Security Alerts
+    match /superadmin_audit_logs/{logId} {
+      allow read, write: if isSuperAdmin();
     }
   }
 }

@@ -91,36 +91,36 @@
   }
 }
 
-/* VYAPRIX Global Design System Tokens & Utility Classes */
+/* VYAPRIX Global Design System Tokens & Compact Utility Classes */
 .vy-view-container {
   width: 100%;
   max-width: 1600px;
   margin-left: auto;
   margin-right: auto;
-  padding: 1rem 1rem 1.5rem 1rem;
+  padding: 0.75rem 0.75rem 1.25rem 0.75rem;
 }
 
 @media (min-width: 640px) {
   .vy-view-container {
-    padding: 1.5rem 1.5rem 2rem 1.5rem;
+    padding: 1rem 1.25rem 1.5rem 1.25rem;
   }
 }
 
 @media (min-width: 1024px) {
   .vy-view-container {
-    padding: 1.75rem 2rem 2.5rem 2rem;
+    padding: 1.125rem 1.5rem 1.75rem 1.5rem;
   }
 }
 
 @media (min-width: 1536px) {
   .vy-view-container {
-    padding: 2rem 2.5rem 3rem 2.5rem;
+    padding: 1.25rem 2rem 2rem 2rem;
   }
 }
 
-/* Standardized Table Row Heights (44px - 52px) */
+/* Standardized Compact Table Row Heights (40px - 44px) */
 .vy-table-row {
-  height: 48px;
+  height: 42px;
   border-bottom: 1px solid #DFE6E9;
   transition: background-color 0.15s ease;
 }
@@ -137,13 +137,13 @@
   background-color: #1E272E;
 }
 
-/* Standard Form Input Sizing */
+/* Compact Form Input Sizing */
 .vy-input-field {
-  height: 42px;
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-  font-size: 0.875rem;
-  border-radius: 0.75rem;
+  height: 36px;
+  padding-left: 0.65rem;
+  padding-right: 0.65rem;
+  font-size: 0.8125rem;
+  border-radius: 0.625rem;
   border: 1px solid #DFE6E9;
   background-color: #FFFFFF;
   color: #2D3436;
@@ -162,14 +162,14 @@
   box-shadow: 0 0 0 2px rgba(9, 132, 227, 0.2);
 }
 
-/* Standard Action Button Sizing */
+/* Compact Action Button Sizing */
 .vy-btn-primary {
-  height: 42px;
-  padding-left: 1rem;
-  padding-right: 1rem;
-  font-size: 0.8125rem;
+  height: 36px;
+  padding-left: 0.875rem;
+  padding-right: 0.875rem;
+  font-size: 0.78125rem;
   font-weight: 600;
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
   background-color: #0984E3;
   color: #FFFFFF;
   display: inline-flex;
@@ -189,12 +189,12 @@
 }
 
 .vy-btn-secondary {
-  height: 40px;
-  padding-left: 0.875rem;
-  padding-right: 0.875rem;
-  font-size: 0.8125rem;
+  height: 36px;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  font-size: 0.78125rem;
   font-weight: 600;
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
   background-color: #F5F6FA;
   color: #2D3436;
   border: 1px solid #DFE6E9;
@@ -519,4 +519,21 @@
 .vy-scroll-reveal.vy-in-view .vy-card-icon-box {
   animation: iconFlyBurst 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
+
+/* Hide black/dark scrollbars in sidebar slider and custom scrollable containers */
+.no-scrollbar::-webkit-scrollbar,
+aside::-webkit-scrollbar,
+aside *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.no-scrollbar,
+aside,
+aside * {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
 

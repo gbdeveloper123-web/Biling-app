@@ -4,6 +4,7 @@ import {
   CreditCard,
   TrendingUp,
   ShoppingCart,
+  ShoppingBag,
   Boxes,
   Users,
   Building2,
@@ -24,10 +25,15 @@ import {
   ChevronRight,
   LogOut,
   Barcode,
+  Crown,
+  FileSpreadsheet,
+  Activity,
+  History,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
 import { playClickSound, triggerHaptic } from '../utils/motion';
 import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
+import { mapViewToPermissionModule } from '../shared/staffPermissions';
 
 interface Props {
   isOpenMobile: boolean;
@@ -46,12 +52,17 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
     setDesktopSidebarCollapsed,
     logoutUser,
     authUser,
+    language,
     t,
+    cartCount,
+    quotations,
+    isCurrentStaffOwner,
+    hasPermission,
   } = useShop();
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
-  const navItems: {
+  const allNavItems: {
     id: AppView;
     label: string;
     icon: React.ElementType;
@@ -61,7 +72,14 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
     { id: 'dashboard', label: t('dashboard') || 'Dashboard', icon: LayoutDashboard },
     { id: 'billing', label: t('billing') || 'Quick Billing / POS', icon: CreditCard, badge: 'Fast', badgeColor: 'bg-emerald-500' },
     { id: 'invoices', label: t('invoices') || 'Invoices & Sales', icon: TrendingUp },
-    { id: 'purchases', label: t('purchases') || 'Purchases & Bills', icon: ShoppingCart },
+    {
+      id: 'quotations',
+      label: 'Quotations & Estimates',
+      icon: FileSpreadsheet,
+      badge: quotations.length > 0 ? quotations.length : 'Quote',
+      badgeColor: 'bg-indigo-600',
+    },
+    { id: 'purchases', label: t('purchases') || 'Purchases & Bills', icon: ShoppingBag },
     {
       id: 'inventory',
       label: t('inventory') || 'Inventory & Stock',
@@ -79,7 +97,7 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
       badgeColor: 'bg-amber-500',
     },
     { id: 'expenses', label: t('expenses') || 'Expenses', icon: Receipt },
-    { id: 'returns', label: t('returns') || 'Returns', icon: RotateCcw },
+    { id: 'returns', label: 'Returns & Credit Notes', icon: RotateCcw, badge: 'CN', badgeColor: 'bg-cyan-600' },
     { id: 'reports', label: t('reports') || 'Reports & P&L', icon: BarChart3 },
     { id: 'gst', label: t('gst') || 'GST Reports & ITC', icon: FileCheck2 },
     {
@@ -90,7 +108,38 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
       badgeColor: 'bg-blue-600',
     },
     { id: 'ai_assistant', label: t('ai_assistant') || 'Goldnifi AI', icon: Sparkles, badge: 'AI', badgeColor: 'bg-purple-600' },
+    {
+      id: 'cart',
+      label: 'Cart & Plans',
+      icon: ShoppingCart,
+      badge: cartCount > 0 ? cartCount : undefined,
+      badgeColor: 'bg-gradient-to-r from-[#0984E3] to-[#00CEC9]',
+    },
     { id: 'staff', label: t('staff') || 'Staff & Roles', icon: ShieldCheck },
+    {
+      id: 'subscription',
+      label: 'Subscription Plans',
+      icon: Crown,
+      badge: 'PRO',
+      badgeColor: 'bg-gradient-to-r from-amber-500 to-orange-500',
+    },
+    {
+      id: 'usage_limits',
+      label: 'My Usage & Limits',
+      icon: Activity,
+    },
+    {
+      id: 'addons',
+      label: 'Add-ons',
+      icon: Layers,
+      badge: 'Store',
+      badgeColor: 'bg-indigo-600',
+    },
+    {
+      id: 'payment_history',
+      label: 'Payment History',
+      icon: History,
+    },
     {
       id: 'notifications',
       label: t('notifications') || 'Notifications',
@@ -101,6 +150,16 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
     { id: 'settings', label: t('settings') || 'Settings & Profile', icon: Settings },
     { id: 'super_admin', label: 'Super Admin (Owner Only)', icon: ShieldAlert, badge: 'Owner', badgeColor: 'bg-amber-600' },
   ];
+
+  // Owner always sees every module ("owner ke pass sab acces ho sab kar sakta hai").
+  // Non-owner staff only see modules for which they have 'view' permission.
+  const navItems = allNavItems.filter((item) => {
+    if (isCurrentStaffOwner) return true;
+    if (item.id === 'super_admin') return false;
+    const modId = mapViewToPermissionModule(item.id);
+    if (!modId) return true;
+    return hasPermission(modId, 'view');
+  });
 
   const handleSelect = (view: AppView) => {
     playClickSound();
@@ -121,7 +180,7 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 h-screen bg-white dark:bg-[#182026] text-[#2D3436] dark:text-[#F5F6FA] flex flex-col border-r border-[#DFE6E9] dark:border-[#2A3642] transition-all duration-300 ease-in-out print:hidden ${
+        className={`fixed top-0 bottom-0 left-0 z-50 h-screen bg-white dark:bg-[#182026] text-[#2D3436] dark:text-[#F5F6FA] flex flex-col border-r border-[#DFE6E9] dark:border-[#2A3642] transition-all duration-300 ease-in-out print:hidden no-scrollbar ${
           desktopSidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'
         } ${
           isOpenMobile ? 'w-72 max-w-[85vw] translate-x-0 shadow-2xl animate-drawer-left' : 'max-lg:-translate-x-full'
@@ -155,7 +214,7 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
                   </span>
                 </div>
                 <p className="text-[9.5px] text-[#636E72] dark:text-[#B2BEC3] font-bold uppercase tracking-wider leading-none truncate mt-0.5">
-                  HAR BUSINESS KI UDAAN
+                  {language === 'hi' ? 'HAR BUSINESS KI UDAAN' : 'SMART GST BILLING & POS'}
                 </p>
               </div>
             </button>
@@ -189,8 +248,8 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
           </div>
         </div>
 
-        {/* Scrollable Navigation */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-3 space-y-1">
+        {/* Scrollable Navigation (no black scrollbar when scrolling up/down) */}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-3 space-y-1 no-scrollbar">
           {!desktopSidebarCollapsed && (
             <p className="text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase tracking-wider px-2.5 mb-1.5 hidden lg:block">
               Main Menu

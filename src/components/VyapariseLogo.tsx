@@ -12,7 +12,7 @@ export interface VyapariseLogoProps {
 }
 
 export const LOGO_IMAGE_PATH = '/vyaparise-logo.jpg';
-export const LOGO_FALLBACK_PATH = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+export const LOGO_FALLBACK_PATH = '/assets/aistudio/52e47829-616d-4dfe-85ce-f6ca73d8b004_4331d3cc.jpg';
 
 /**
  * Text-only wordmark matching the exact typography and coloring written below the logo image:

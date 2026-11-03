@@ -70,7 +70,9 @@ export interface AdminAuditLog {
     | 'backup'
     | 'support'
     | 'announcement'
-    | 'settings';
+    | 'settings'
+    | 'template_subscription'
+    | 'template_entitlement';
   targetId: string;
   targetName: string;
   previousValue?: string;
@@ -159,13 +161,22 @@ export interface PlanPricingConfig {
   name: string;
   badge?: string;
   monthlyPrice: number;
-  yearlyPrice: number;
-  invoiceLimitPerMonth: number; // 0 = unlimited
-  userLimit: number;
-  branchLimit: number;
+  yearlyPrice: number; // 0 = not configured by Super Admin yet
+  yearlyConfigured?: boolean;
+  ownerLimit?: number; // 1
+  includedStaff?: number; // Starter: 0, Professional: 2, Business: 9
+  productLimit?: number; // Starter: 1200, Professional: 2500, Business: 10000
+  invoiceLimitPerMonth: number; // Starter: 1000, Professional: 5000, Business: 25000
+  purchaseLimitPerMonth?: number; // Starter: 1000, Professional: 5000, Business: 10000
+  customersUnlimited?: boolean; // true
+  suppliersUnlimited?: boolean; // true
+  storageDisplay?: string; // 'No fixed customer-facing limit'
+  userLimit: number; // legacy alias for includedStaff
+  branchLimit: number; // Starter: 1, Professional: 1, Business: 3
   warehouseLimit: number;
   storageLimitMb: number;
-  aiRequestsLimitPerMonth: number;
+  aiRequestsLimitPerMonth: number; // Starter: 0, Professional: 100, Business: -1 (Unlimited*)
+  aiUnlimited?: boolean; // true for Business
   trialDays: number;
   features: string[];
   hasAi: boolean;
@@ -174,7 +185,56 @@ export interface PlanPricingConfig {
   hasAdvancedReports: boolean;
   hasGstAudit: boolean;
   isPopular?: boolean;
+  isPremium?: boolean;
+  description?: string;
+  yearlyDiscountPercent?: number;
+  version?: number;
+  updatedAt?: string;
   active: boolean;
+}
+
+export interface PlatformAddOnsConfig {
+  version: number;
+  updatedAt: string;
+  additionalProductsAddon: {
+    id: 'additional_products_addon';
+    name: string;
+    monthlyPricePerUnit: number; // ₹50
+    monthlyPrice?: number; // alias for monthlyPricePerUnit
+    productsPerUnit: number; // 2000
+    productsIncluded?: number; // alias for productsPerUnit
+    active: boolean;
+    description: string;
+    features: string[];
+  };
+  aiAssistantAddon: {
+    id: 'ai_assistant_addon';
+    name: string;
+    monthlyPrice: number; // ₹50 per unit
+    additionalRequestsPerMonth: number; // 200 per unit
+    requestsIncluded?: number; // alias for additionalRequestsPerMonth
+    active: boolean;
+    description: string;
+    features: string[];
+  };
+  additionalStaffAddon: {
+    id: 'additional_staff_addon';
+    name: string;
+    monthlyPricePerStaff: number; // ₹49 per unit
+    active: boolean;
+    description: string;
+    features: string[];
+  };
+  invoiceTemplateCollections: {
+    freeCount: number; // 3
+    professionalTierPrice: number; // ₹8
+    professionalPrice?: number;
+    executiveTierPrice: number; // ₹15
+    executivePrice?: number;
+    luxuryTierPrice: number; // ₹30
+    luxuryPrice?: number;
+    active: boolean;
+  };
 }
 
 export interface PaymentRecord {

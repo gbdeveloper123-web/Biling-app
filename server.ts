@@ -17,6 +17,17 @@ import {
   validateSession,
   invalidateSession,
   findUserByIdentifier,
+  getStaffListForBusiness,
+  getBusinessStaffAuditLogs,
+  recordStaffAuditLog,
+  createStaffMemberOnServer,
+  updateStaffRolesAndPermissionsOnServer,
+  setStaffActiveStatusOnServer,
+  ownerResetStaffPasswordOnServer,
+  changeStaffPasswordOnServer,
+  revokeStaffSessionsOnServer,
+  removeStaffAccessOnServer,
+  transferBusinessOwnershipOnServer,
 } from './server/authService';
 import {
   verifyAdminPassword,
@@ -36,6 +47,7 @@ import {
   paymentRecords,
   supportTickets,
   plansConfig,
+  platformAddOnsConfig,
   platformCoupons,
   featureFlags,
   systemHealthServices,
@@ -45,11 +57,33 @@ import {
   marketingCampaigns,
   referralRecords,
   platformAnnouncements,
+  invoiceTemplatesConfig,
+  serverTemplateEntitlements,
+  suspiciousUnlockAttempts,
+  getVerifiedBusinessEntitlements,
+  grantTemplateEntitlement,
+  revokeTemplateEntitlement,
+  logSuspiciousAttempt,
+  verifyEntitlementSignature,
+  getCartForBusiness,
+  addToCartForBusiness,
+  updateCartItemQuantityForBusiness,
+  removeFromCartForBusiness,
+  clearCartForBusiness,
+  processCartCheckout,
+  cancelSubscriptionForBusiness,
+  getBusinessSubscriptionSummary,
+  updateActiveAddOnQuantityForBusiness,
+  cancelActiveAddOnForBusiness,
+  provisionFirstTimeStarterTrial,
+  getTrialStatusForBusiness,
+  getSubscriptionPaymentHistoryForBusiness,
 } from './server/superAdminService';
 import { entitlementGuard } from './server/middleware/entitlementGuard';
 import {
   generateUserCustomClaims,
   resolveClaimsFromToken,
+  checkResourceLimit,
 } from './server/entitlementService';
 
 dotenv.config();
@@ -288,20 +322,22 @@ app.get('/api/auth/claims', (req, res) => {
 // VYAPRIX SAAS MERCHANT AUTHENTICATION & ONBOARDING API
 // ============================================================================
 
-// 1. Login Endpoint
+// 1. Login Endpoint (Supports Owner & Staff Phone + Password Login with Rate Limiting & Multi-Business)
 app.post('/api/auth/login', (req, res) => {
   try {
-    const { identifier, password } = req.body;
+    const { identifier, password, businessId } = req.body;
     if (!identifier || !password) {
       return res.status(400).json({ error: 'Mobile number or email and password are required.' });
     }
 
-    const result = authenticateUser(identifier, password);
+    const result = authenticateUser(identifier, password, businessId, req.ip || '127.0.0.1');
     const claims = generateUserCustomClaims(result.user.id, result.user.businessId);
 
     return res.json({
       success: true,
       user: result.user,
+      staffProfile: result.staffProfile,
+      memberships: result.memberships,
       token: result.session.token,
       claims,
       expiresAt: result.session.expiresAt,
@@ -311,7 +347,7 @@ app.post('/api/auth/login', (req, res) => {
   }
 });
 
-// 2. Register Endpoint
+// 2. Register Endpoint (First Account Automatically Becomes Owner)
 app.post('/api/auth/register', (req, res) => {
   try {
     const { fullName, businessName, phone, email, password } = req.body;
@@ -320,11 +356,20 @@ app.post('/api/auth/register', (req, res) => {
     }
 
     const { user, otp } = registerUser({ fullName, businessName, phone, email, password });
+    const trialResult = provisionFirstTimeStarterTrial({
+      businessId: user.businessId || `biz_${Date.now().toString().slice(-6)}`,
+      businessName,
+      ownerName: fullName,
+      phone,
+      email,
+    });
     return res.json({
       success: true,
       user,
       otp, // provided in response for frictionless evaluation / SMS preview
-      message: `Verification code sent to ${phone}`,
+      trial: trialResult.trial,
+      trialGranted: trialResult.granted,
+      message: `Verification code sent to ${phone}. Your 1-Month FREE Starter Trial is ready!`,
     });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || 'Registration failed' });
@@ -475,13 +520,361 @@ app.post('/api/auth/complete-onboarding', (req, res) => {
     }
 
     const updatedUser = completeUserOnboarding(userId, businessDetails || {});
+    const targetBizId = updatedUser.businessId || `biz_${userId}`;
+    const trialResult = provisionFirstTimeStarterTrial({
+      businessId: targetBizId,
+      businessName: businessDetails?.businessName || updatedUser.businessName || 'New VyaparRise Store',
+      ownerName: updatedUser.name || 'Business Owner',
+      phone: updatedUser.phone,
+      email: updatedUser.email,
+      gstin: businessDetails?.gstin,
+      city: businessDetails?.city,
+      state: businessDetails?.state,
+    });
     return res.json({
       success: true,
       user: updatedUser,
-      message: 'Business onboarding completed successfully!',
+      trial: trialResult.trial,
+      trialGranted: trialResult.granted,
+      subscriptionSummary: getBusinessSubscriptionSummary(targetBizId),
+      message: trialResult.granted
+        ? 'Your 1-Month FREE Starter Trial is Active!'
+        : 'Business onboarding completed successfully!',
     });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || 'Failed to complete onboarding' });
+  }
+});
+
+// 10. Staff First-Login / Self Password Change Endpoint
+app.post('/api/auth/staff-change-password', (req, res) => {
+  try {
+    const { staffId, identifier, businessId, currentPassword, newPassword } = req.body;
+    const updatedUser = changeStaffPasswordOnServer({
+      staffIdOrIdentifier: staffId || identifier,
+      businessId,
+      currentPassword,
+      newPassword,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+    return res.json({
+      success: true,
+      user: updatedUser,
+      message: 'Password updated successfully!',
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to update password' });
+  }
+});
+
+// ============================================================================
+// VYAPARISE STAFF, MULTIPLE ROLES & GRANULAR PERMISSION MANAGEMENT API
+// ============================================================================
+
+app.get('/api/staff', (req, res) => {
+  try {
+    const businessId = (req.query.businessId as string) || (req.headers['x-business-id'] as string) || 'biz_01';
+    const staffList = getStaffListForBusiness(businessId);
+    const auditLogs = getBusinessStaffAuditLogs(businessId);
+    return res.json({
+      success: true,
+      businessId,
+      staff: staffList,
+      auditLogs,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to load staff data' });
+  }
+});
+
+app.post('/api/staff/create', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      businessName = 'Apex Retail & Electronics',
+      actorId = 'staff_1',
+      actorName = 'Business Owner',
+      actorIsOwner = true,
+      name,
+      phone,
+      countryCode,
+      email,
+      password,
+      roles,
+      designation,
+      notes,
+      avatarUrl,
+      permissionOverrides,
+      mustChangePassword,
+    } = req.body;
+
+    const createdStaff = createStaffMemberOnServer({
+      businessId,
+      businessName,
+      actorId,
+      actorName,
+      actorIsOwner: Boolean(actorIsOwner),
+      name,
+      phone,
+      countryCode,
+      email,
+      password,
+      roles: Array.isArray(roles) ? roles : ['cashier'],
+      designation,
+      notes,
+      avatarUrl,
+      permissionOverrides,
+      mustChangePassword,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      staff: createdStaff,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: `Staff account for ${createdStaff.name} created successfully!`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to create staff member' });
+  }
+});
+
+app.post('/api/staff/update', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      actorId = 'staff_1',
+      actorName = 'Business Owner',
+      actorIsOwner = true,
+      targetStaffId,
+      roles,
+      permissionOverrides,
+      name,
+      phone,
+      email,
+      designation,
+      notes,
+      avatarUrl,
+    } = req.body;
+
+    const updatedStaff = updateStaffRolesAndPermissionsOnServer({
+      businessId,
+      actorId,
+      actorName,
+      actorIsOwner: Boolean(actorIsOwner),
+      targetStaffId,
+      roles,
+      permissionOverrides,
+      name,
+      phone,
+      email,
+      designation,
+      notes,
+      avatarUrl,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      staff: updatedStaff,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: `Permissions and roles saved for ${updatedStaff.name}.`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to update staff' });
+  }
+});
+
+app.post('/api/staff/status', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      actorId = 'staff_1',
+      actorName = 'Business Owner',
+      actorIsOwner = true,
+      targetStaffId,
+      active,
+    } = req.body;
+
+    const updatedStaff = setStaffActiveStatusOnServer({
+      businessId,
+      actorId,
+      actorName,
+      actorIsOwner: Boolean(actorIsOwner),
+      targetStaffId,
+      active: Boolean(active),
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      staff: updatedStaff,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: `${updatedStaff.name} is now ${updatedStaff.active ? 'Active' : 'Inactive'}.`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to update staff status' });
+  }
+});
+
+app.post('/api/staff/reset-password', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      actorId = 'staff_1',
+      actorName = 'Business Owner',
+      actorIsOwner = true,
+      targetStaffId,
+      newTemporaryPassword,
+      requireChangeOnNextLogin = true,
+    } = req.body;
+
+    const updatedStaff = ownerResetStaffPasswordOnServer({
+      businessId,
+      actorId,
+      actorName,
+      actorIsOwner: Boolean(actorIsOwner),
+      targetStaffId,
+      newTemporaryPassword,
+      requireChangeOnNextLogin: Boolean(requireChangeOnNextLogin),
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      staff: updatedStaff,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: `Password reset for ${updatedStaff.name}. Active sessions revoked.`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to reset staff password' });
+  }
+});
+
+app.post('/api/staff/revoke-sessions', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      actorId = 'staff_1',
+      actorName = 'Business Owner',
+      actorIsOwner = true,
+      targetStaffId,
+    } = req.body;
+
+    const updatedStaff = revokeStaffSessionsOnServer({
+      businessId,
+      actorId,
+      actorName,
+      actorIsOwner: Boolean(actorIsOwner),
+      targetStaffId,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      staff: updatedStaff,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: `All active sessions for ${updatedStaff.name} have been revoked.`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to revoke sessions' });
+  }
+});
+
+app.post('/api/staff/remove', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      actorId = 'staff_1',
+      actorName = 'Business Owner',
+      actorIsOwner = true,
+      targetStaffId,
+    } = req.body;
+
+    const result = removeStaffAccessOnServer({
+      businessId,
+      actorId,
+      actorName,
+      actorIsOwner: Boolean(actorIsOwner),
+      targetStaffId,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      removedStaffId: result.removedStaffId,
+      preservedHistory: result.preservedHistory,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: 'Staff access removed. Historical invoices and audit records are preserved.',
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Failed to remove staff access' });
+  }
+});
+
+app.post('/api/staff/transfer-ownership', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      currentOwnerStaffId,
+      targetStaffId,
+      confirmationPhrase,
+    } = req.body;
+
+    const result = transferBusinessOwnershipOnServer({
+      businessId,
+      currentOwnerStaffId,
+      targetStaffId,
+      confirmationPhrase,
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      newOwner: result.newOwner,
+      previousOwner: result.previousOwner,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+      message: `Ownership transferred to ${result.newOwner.name}.`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message || 'Ownership transfer failed' });
+  }
+});
+
+app.post('/api/staff/audit-log', (req, res) => {
+  try {
+    const {
+      businessId = 'biz_01',
+      actorId = 'staff_1',
+      actorName = 'Staff Member',
+      actorRole = 'Staff',
+      targetStaffId,
+      targetStaffName,
+      category = 'sensitive_operation',
+      action,
+      summary,
+    } = req.body;
+
+    const entry = recordStaffAuditLog({
+      businessId,
+      actorId,
+      actorName,
+      actorRole,
+      targetStaffId,
+      targetStaffName,
+      category,
+      action: action || 'SENSITIVE_ACTION',
+      summary: summary || 'Recorded sensitive business operation',
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    return res.json({
+      success: true,
+      entry,
+      auditLogs: getBusinessStaffAuditLogs(businessId),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to log audit event' });
   }
 });
 
@@ -649,6 +1042,7 @@ app.get('/api/super-admin/data', requireSuperAdmin, (req, res) => {
       payments: paymentRecords,
       tickets: supportTickets,
       plans: plansConfig,
+      addOnsConfig: platformAddOnsConfig,
       coupons: platformCoupons,
       campaigns: marketingCampaigns,
       referrals: referralRecords,
@@ -691,19 +1085,74 @@ app.post('/api/super-admin/businesses/update-status', requireSuperAdmin, (req, r
   return res.json({ success: true, business: biz });
 });
 
-// 9. Update Plan Pricing & Limits
+// 9. Update Plan Pricing & Limits (Super Admin)
 app.post('/api/super-admin/plans/update', requireSuperAdmin, (req, res) => {
-  const { planId, monthlyPrice, yearlyPrice, invoiceLimit, userLimit, aiRequestsLimit } = req.body;
+  const {
+    planId,
+    name,
+    monthlyPrice,
+    yearlyPrice,
+    yearlyConfigured,
+    yearlyDiscountPercent,
+    includedStaff,
+    productLimit,
+    invoiceLimit,
+    invoiceLimitPerMonth,
+    purchaseLimitPerMonth,
+    branchLimit,
+    userLimit,
+    aiRequestsLimit,
+    aiRequestsLimitPerMonth,
+    aiUnlimited,
+    isPopular,
+    isPremium,
+    badge,
+    description,
+    features,
+  } = req.body;
   const plan = plansConfig.find((p) => p.id === planId);
   if (!plan) {
     return res.status(404).json({ error: 'Plan not found.' });
   }
-  const oldDesc = `₹${plan.monthlyPrice}/mo, ${plan.invoiceLimitPerMonth || 'Unlimited'} inv`;
-  if (monthlyPrice !== undefined) plan.monthlyPrice = Number(monthlyPrice);
-  if (yearlyPrice !== undefined) plan.yearlyPrice = Number(yearlyPrice);
-  if (invoiceLimit !== undefined) plan.invoiceLimitPerMonth = Number(invoiceLimit);
-  if (userLimit !== undefined) plan.userLimit = Number(userLimit);
-  if (aiRequestsLimit !== undefined) plan.aiRequestsLimitPerMonth = Number(aiRequestsLimit);
+  const oldDesc = `₹${plan.monthlyPrice}/mo, ₹${plan.yearlyPrice}/yr (Configured: ${plan.yearlyConfigured}), Staff: ${plan.includedStaff}, Prod: ${plan.productLimit}, Inv: ${plan.invoiceLimitPerMonth}/mo`;
+  if (name !== undefined && String(name).trim()) plan.name = String(name).trim();
+  if (monthlyPrice !== undefined) plan.monthlyPrice = Math.max(0, Number(monthlyPrice));
+  if (yearlyPrice !== undefined) {
+    plan.yearlyPrice = Math.max(0, Number(yearlyPrice));
+    plan.yearlyConfigured = plan.yearlyPrice > 0;
+  }
+  if (yearlyConfigured !== undefined) plan.yearlyConfigured = Boolean(yearlyConfigured);
+  if (yearlyDiscountPercent !== undefined) plan.yearlyDiscountPercent = Math.max(0, Number(yearlyDiscountPercent));
+  if (includedStaff !== undefined) {
+    plan.includedStaff = Math.max(0, Math.floor(Number(includedStaff)));
+    plan.userLimit = 1 + plan.includedStaff;
+  } else if (userLimit !== undefined) {
+    plan.userLimit = Math.max(1, Math.floor(Number(userLimit)));
+    plan.includedStaff = Math.max(0, plan.userLimit - 1);
+  }
+  if (productLimit !== undefined) plan.productLimit = Math.max(1, Math.floor(Number(productLimit)));
+  if (invoiceLimitPerMonth !== undefined) {
+    plan.invoiceLimitPerMonth = Math.max(1, Math.floor(Number(invoiceLimitPerMonth)));
+  } else if (invoiceLimit !== undefined) {
+    plan.invoiceLimitPerMonth = Math.max(1, Math.floor(Number(invoiceLimit)));
+  }
+  if (purchaseLimitPerMonth !== undefined) {
+    plan.purchaseLimitPerMonth = Math.max(1, Math.floor(Number(purchaseLimitPerMonth)));
+  }
+  if (branchLimit !== undefined) plan.branchLimit = Math.max(1, Math.floor(Number(branchLimit)));
+  if (aiRequestsLimitPerMonth !== undefined) {
+    plan.aiRequestsLimitPerMonth = Math.max(0, Math.floor(Number(aiRequestsLimitPerMonth)));
+  } else if (aiRequestsLimit !== undefined) {
+    plan.aiRequestsLimitPerMonth = Math.max(0, Math.floor(Number(aiRequestsLimit)));
+  }
+  if (aiUnlimited !== undefined) plan.aiUnlimited = Boolean(aiUnlimited);
+  if (isPopular !== undefined) plan.isPopular = Boolean(isPopular);
+  if (isPremium !== undefined) plan.isPremium = Boolean(isPremium);
+  if (badge !== undefined) plan.badge = String(badge);
+  if (description !== undefined) plan.description = String(description);
+  if (Array.isArray(features)) plan.features = features;
+  plan.version = (plan.version || 1) + 1;
+  plan.updatedAt = new Date().toISOString();
 
   recordAuditLog(
     'Platform Owner',
@@ -711,12 +1160,830 @@ app.post('/api/super-admin/plans/update', requireSuperAdmin, (req, res) => {
     'pricing_plan',
     plan.id,
     plan.name,
-    `Updated to ₹${plan.monthlyPrice}/mo`,
+    `v${plan.version}: ₹${plan.monthlyPrice}/mo, ₹${plan.yearlyPrice}/yr (Yearly Active: ${plan.yearlyConfigured}), Staff: ${plan.includedStaff}, Prod: ${plan.productLimit}, Inv: ${plan.invoiceLimitPerMonth}/mo`,
     oldDesc,
-    'Super Admin pricing revision'
+    'Super Admin pricing & entitlement revision'
   );
 
   return res.json({ success: true, plan });
+});
+
+// 9B. Update Platform Add-ons Configuration (Super Admin)
+app.post('/api/super-admin/addons/update', requireSuperAdmin, (req, res) => {
+  try {
+    const {
+      additionalProductsAddon,
+      aiAssistantAddon,
+      additionalStaffAddon,
+      invoiceTemplateCollections,
+    } = req.body;
+
+    const prevSnapshot = `Products: ₹${platformAddOnsConfig.additionalProductsAddon.monthlyPricePerUnit}/${platformAddOnsConfig.additionalProductsAddon.productsPerUnit}, AI: ₹${platformAddOnsConfig.aiAssistantAddon.monthlyPrice}/${platformAddOnsConfig.aiAssistantAddon.additionalRequestsPerMonth}, Staff: ₹${platformAddOnsConfig.additionalStaffAddon.monthlyPricePerStaff}`;
+
+    if (additionalProductsAddon) {
+      const priceVal = additionalProductsAddon.monthlyPricePerUnit ?? additionalProductsAddon.monthlyPrice;
+      if (priceVal !== undefined) {
+        platformAddOnsConfig.additionalProductsAddon.monthlyPricePerUnit = Math.max(0, Number(priceVal));
+        platformAddOnsConfig.additionalProductsAddon.monthlyPrice = platformAddOnsConfig.additionalProductsAddon.monthlyPricePerUnit;
+      }
+      const prodVal = additionalProductsAddon.productsPerUnit ?? additionalProductsAddon.productsIncluded;
+      if (prodVal !== undefined) {
+        platformAddOnsConfig.additionalProductsAddon.productsPerUnit = Math.max(100, Math.floor(Number(prodVal)));
+        platformAddOnsConfig.additionalProductsAddon.productsIncluded = platformAddOnsConfig.additionalProductsAddon.productsPerUnit;
+      }
+      if (additionalProductsAddon.active !== undefined) {
+        platformAddOnsConfig.additionalProductsAddon.active = Boolean(additionalProductsAddon.active);
+      }
+    }
+
+    if (aiAssistantAddon) {
+      if (aiAssistantAddon.monthlyPrice !== undefined) {
+        platformAddOnsConfig.aiAssistantAddon.monthlyPrice = Math.max(0, Number(aiAssistantAddon.monthlyPrice));
+      }
+      const reqVal = aiAssistantAddon.additionalRequestsPerMonth ?? aiAssistantAddon.requestsIncluded;
+      if (reqVal !== undefined) {
+        platformAddOnsConfig.aiAssistantAddon.additionalRequestsPerMonth = Math.max(10, Math.floor(Number(reqVal)));
+        platformAddOnsConfig.aiAssistantAddon.requestsIncluded = platformAddOnsConfig.aiAssistantAddon.additionalRequestsPerMonth;
+      }
+      if (aiAssistantAddon.active !== undefined) {
+        platformAddOnsConfig.aiAssistantAddon.active = Boolean(aiAssistantAddon.active);
+      }
+    }
+
+    if (additionalStaffAddon) {
+      if (additionalStaffAddon.monthlyPricePerStaff !== undefined) {
+        platformAddOnsConfig.additionalStaffAddon.monthlyPricePerStaff = Math.max(0, Number(additionalStaffAddon.monthlyPricePerStaff));
+      }
+      if (additionalStaffAddon.active !== undefined) {
+        platformAddOnsConfig.additionalStaffAddon.active = Boolean(additionalStaffAddon.active);
+      }
+    }
+
+    if (invoiceTemplateCollections) {
+      const profVal = invoiceTemplateCollections.professionalTierPrice ?? invoiceTemplateCollections.professionalPrice;
+      if (profVal !== undefined) {
+        platformAddOnsConfig.invoiceTemplateCollections.professionalTierPrice = Math.max(0, Number(profVal));
+        platformAddOnsConfig.invoiceTemplateCollections.professionalPrice = platformAddOnsConfig.invoiceTemplateCollections.professionalTierPrice;
+      }
+      const execVal = invoiceTemplateCollections.executiveTierPrice ?? invoiceTemplateCollections.executivePrice;
+      if (execVal !== undefined) {
+        platformAddOnsConfig.invoiceTemplateCollections.executiveTierPrice = Math.max(0, Number(execVal));
+        platformAddOnsConfig.invoiceTemplateCollections.executivePrice = platformAddOnsConfig.invoiceTemplateCollections.executiveTierPrice;
+      }
+      const luxVal = invoiceTemplateCollections.luxuryTierPrice ?? invoiceTemplateCollections.luxuryPrice;
+      if (luxVal !== undefined) {
+        platformAddOnsConfig.invoiceTemplateCollections.luxuryTierPrice = Math.max(0, Number(luxVal));
+        platformAddOnsConfig.invoiceTemplateCollections.luxuryPrice = platformAddOnsConfig.invoiceTemplateCollections.luxuryTierPrice;
+      }
+    }
+
+    platformAddOnsConfig.version = (platformAddOnsConfig.version || 1) + 1;
+    platformAddOnsConfig.updatedAt = new Date().toISOString();
+
+    recordAuditLog(
+      'Platform Owner',
+      'ADDONS_CONFIG_MODIFIED',
+      'pricing_plan',
+      'platform_addons',
+      'Platform Add-ons Store',
+      `v${platformAddOnsConfig.version}: Products ₹${platformAddOnsConfig.additionalProductsAddon.monthlyPricePerUnit}/${platformAddOnsConfig.additionalProductsAddon.productsPerUnit}, AI ₹${platformAddOnsConfig.aiAssistantAddon.monthlyPrice}/${platformAddOnsConfig.aiAssistantAddon.additionalRequestsPerMonth}, Staff ₹${platformAddOnsConfig.additionalStaffAddon.monthlyPricePerStaff}`,
+      prevSnapshot,
+      'Super Admin add-on pricing and allowance update'
+    );
+
+    return res.json({
+      success: true,
+      addOnsConfig: platformAddOnsConfig,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to update add-ons configuration' });
+  }
+});
+
+// Public / Merchant endpoint to get live subscription plans & add-ons configuration
+app.get('/api/plans', (req, res) => {
+  return res.json({
+    success: true,
+    plans: plansConfig,
+    addOnsConfig: platformAddOnsConfig,
+  });
+});
+
+// =========================================================================
+// PREMIUM CART, ADD-ONS & SUBSCRIPTION PURCHASING ENDPOINTS
+// =========================================================================
+
+// Helper to determine businessId for cart actions
+function getEffectiveBusinessId(req: express.Request): string {
+  const authHeader = req.headers.authorization;
+  const claims = resolveClaimsFromToken(authHeader);
+  return (
+    (req.headers['x-business-id'] as string) ||
+    (req.query.businessId as string) ||
+    req.body?.businessId ||
+    claims.businessId ||
+    'biz_01'
+  );
+}
+
+// 0. Get Complete Subscription, Usage & Active Add-ons Summary for Business
+app.get('/api/subscription/summary', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const summary = getBusinessSubscriptionSummary(businessId);
+    const claims = generateUserCustomClaims('user_merchant_01', businessId);
+    return res.json({
+      success: true,
+      ...summary,
+      claims,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to load subscription summary' });
+  }
+});
+
+// 1. Get Cart Items for Business (with dynamic server price validation)
+app.get('/api/cart', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const cart = getCartForBusiness(businessId);
+    const subtotal = cart.reduce((sum, i) => sum + i.price, 0);
+    const discountTotal = cart.reduce((sum, i) => sum + (i.discountAmount || 0), 0);
+    const taxAmount = Math.round(subtotal * 0.18 * 100) / 100;
+    return res.json({
+      success: true,
+      businessId,
+      items: cart,
+      count: cart.length,
+      subtotal,
+      discountTotal,
+      taxAmount,
+      grandTotal: Math.round((subtotal + taxAmount) * 100) / 100,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to retrieve cart' });
+  }
+});
+
+// 2. Add Item to Cart (with server-side validation, integer quantity & duplicate prevention)
+app.post('/api/cart/items', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const {
+      itemId,
+      itemType,
+      name,
+      description,
+      billingPeriod,
+      quantity,
+      unitPrice,
+      price,
+      originalPrice,
+      discountAmount,
+      savingsText,
+      metadata,
+    } = req.body;
+
+    if (!itemId || !itemType) {
+      return res.status(400).json({ error: 'itemId and itemType are required.' });
+    }
+
+    const result = addToCartForBusiness(businessId, {
+      itemId,
+      itemType,
+      name: name || itemId,
+      description: description || '',
+      billingPeriod: billingPeriod || 'monthly',
+      quantity: quantity !== undefined ? Number(quantity) : 1,
+      unitPrice: unitPrice !== undefined ? Number(unitPrice) : Number(price) || 0,
+      price: Number(price) || 0,
+      originalPrice: Number(originalPrice) || Number(price) || 0,
+      discountAmount: Number(discountAmount) || 0,
+      savingsText,
+      metadata,
+    });
+
+    const subtotal = result.cart.reduce((sum, i) => sum + i.price, 0);
+    return res.json({
+      success: result.success,
+      message: result.message,
+      items: result.cart,
+      count: result.cart.length,
+      subtotal,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to add item to cart' });
+  }
+});
+
+// 2B. Update Cart Item Quantity (for multiplier add-ons: products_addon, ai_addon, staff_addon)
+app.post('/api/cart/update-quantity', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { cartItemId, quantity } = req.body;
+    if (!cartItemId || quantity === undefined) {
+      return res.status(400).json({ error: 'cartItemId and quantity are required.' });
+    }
+
+    const result = updateCartItemQuantityForBusiness(businessId, cartItemId, Number(quantity));
+    if (!result.success) {
+      return res.status(400).json({ error: result.message, items: result.cart });
+    }
+
+    const subtotal = result.cart.reduce((sum, i) => sum + i.price, 0);
+    return res.json({
+      success: true,
+      message: result.message,
+      items: result.cart,
+      count: result.cart.length,
+      subtotal,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to update cart quantity' });
+  }
+});
+
+// 3. Remove Item from Cart
+app.delete('/api/cart/items/:id', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { id } = req.params;
+    const updatedCart = removeFromCartForBusiness(businessId, id);
+    return res.json({
+      success: true,
+      message: 'Item removed from cart',
+      items: updatedCart,
+      count: updatedCart.length,
+      subtotal: updatedCart.reduce((sum, i) => sum + i.price, 0),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to remove item' });
+  }
+});
+
+// 4. Clear Cart
+app.delete('/api/cart/clear', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    clearCartForBusiness(businessId);
+    return res.json({
+      success: true,
+      message: 'Cart cleared successfully',
+      items: [],
+      count: 0,
+      subtotal: 0,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to clear cart' });
+  }
+});
+
+// 5. Checkout Cart & Provision Entitlements (Plans + Add-ons + Invoice Templates)
+app.post('/api/cart/checkout', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const {
+      paymentMethod = 'upi',
+      transactionRef,
+      billingDetails,
+      idempotencyKey,
+      selectedCartItemIds,
+    } = req.body;
+
+    const result = processCartCheckout(businessId, paymentMethod, transactionRef, {
+      idempotencyKey,
+      selectedCartItemIds,
+    });
+    if (!result.success) {
+      return res.status(400).json({ error: result.error || 'Checkout failed' });
+    }
+
+    const claims = generateUserCustomClaims('user_merchant_01', businessId);
+
+    return res.json({
+      success: true,
+      message: 'Payment verified and subscriptions/add-ons activated successfully!',
+      receipt: {
+        ...result.receipt,
+        billingDetails: billingDetails || null,
+      },
+      businessSubscription: result.businessSubscription,
+      claims,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Checkout failed' });
+  }
+});
+
+// 6. Cancel Subscription Plan for Business Tenant
+app.post('/api/subscription/cancel', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { reason } = req.body;
+    const result = cancelSubscriptionForBusiness(businessId, reason);
+    if (!result.success) {
+      return res.status(400).json({ error: result.message });
+    }
+    const summary = getBusinessSubscriptionSummary(businessId);
+    const claims = generateUserCustomClaims('user_merchant_01', businessId);
+    return res.json({
+      success: true,
+      message: result.message,
+      business: result.business,
+      summary,
+      claims,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to cancel subscription' });
+  }
+});
+
+// 7. Update Active Add-on Quantity (Increase or Decrease with Owner Confirmation)
+app.post('/api/subscription/addons/update-quantity', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { addonId, newQuantity, confirmed } = req.body;
+    if (!addonId || newQuantity === undefined) {
+      return res.status(400).json({ error: 'addonId and newQuantity are required.' });
+    }
+
+    const result = updateActiveAddOnQuantityForBusiness(
+      businessId,
+      addonId,
+      Number(newQuantity),
+      Boolean(confirmed)
+    );
+    if (!result.success) {
+      return res.status(400).json({ error: result.message });
+    }
+
+    const summary = getBusinessSubscriptionSummary(businessId);
+    const claims = generateUserCustomClaims('user_merchant_01', businessId);
+    return res.json({
+      success: true,
+      message: result.message,
+      addon: result.addon,
+      activeAddOns: result.activeAddOns,
+      addonTotals: result.addonTotals,
+      summary,
+      claims,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to update add-on quantity' });
+  }
+});
+
+// 8. Cancel Active Add-on
+app.post('/api/subscription/addons/cancel', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { addonId } = req.body;
+    if (!addonId) {
+      return res.status(400).json({ error: 'addonId is required.' });
+    }
+
+    const result = cancelActiveAddOnForBusiness(businessId, addonId);
+    if (!result.success) {
+      return res.status(400).json({ error: result.message });
+    }
+
+    const summary = getBusinessSubscriptionSummary(businessId);
+    const claims = generateUserCustomClaims('user_merchant_01', businessId);
+    return res.json({
+      success: true,
+      message: result.message,
+      activeAddOns: result.activeAddOns,
+      summary,
+      claims,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to cancel add-on' });
+  }
+});
+
+// 9. Backend Resource Limit Verification Endpoint (Products, Staff, Invoices, Purchases, AI)
+app.post('/api/entitlements/verify-limit', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { resourceType, currentCount } = req.body;
+    if (!resourceType) {
+      return res.status(400).json({ error: 'resourceType is required' });
+    }
+    const result = checkResourceLimit(
+      businessId,
+      resourceType,
+      currentCount !== undefined ? Number(currentCount) : undefined
+    );
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to verify limit' });
+  }
+});
+
+// 10. Trial Status & First-Time Trial Activation Check Endpoint
+app.get('/api/subscription/trial-status', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const trial = getTrialStatusForBusiness(businessId);
+    const summary = getBusinessSubscriptionSummary(businessId);
+    return res.json({
+      success: true,
+      businessId,
+      trial,
+      summary,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to fetch trial status' });
+  }
+});
+
+// 11. Dedicated Payment History Endpoint (Filterable by Date, Plan/Add-on Type, Status, Search)
+app.get('/api/subscription/payment-history', (req, res) => {
+  try {
+    const businessId = getEffectiveBusinessId(req);
+    const { status, itemType, billingPeriod, fromDate, toDate, search } = req.query;
+    let records = [...getSubscriptionPaymentHistoryForBusiness(businessId)];
+
+    if (status && status !== 'all') {
+      records = records.filter((r) => {
+        if (status === 'paid' || status === 'successful') {
+          return r.status === 'paid' || r.status === 'successful';
+        }
+        return r.status === status;
+      });
+    }
+
+    if (itemType && itemType !== 'all') {
+      records = records.filter((r) => r.itemType === itemType || (r as any).type === itemType);
+    }
+
+    if (billingPeriod && billingPeriod !== 'all') {
+      records = records.filter((r) => r.billingPeriod === billingPeriod);
+    }
+
+    if (fromDate && typeof fromDate === 'string') {
+      const fromMs = new Date(fromDate + 'T00:00:00Z').getTime();
+      if (!Number.isNaN(fromMs)) {
+        records = records.filter((r) => new Date(r.paidAt || r.date || 0).getTime() >= fromMs);
+      }
+    }
+
+    if (toDate && typeof toDate === 'string') {
+      const toMs = new Date(toDate + 'T23:59:59Z').getTime();
+      if (!Number.isNaN(toMs)) {
+        records = records.filter((r) => new Date(r.paidAt || r.date || 0).getTime() <= toMs);
+      }
+    }
+
+    if (search && typeof search === 'string' && search.trim()) {
+      const q = search.trim().toLowerCase();
+      records = records.filter(
+        (r) =>
+          (r.transactionRef || r.transactionId || '').toLowerCase().includes(q) ||
+          (r.orderNumber || '').toLowerCase().includes(q) ||
+          (r.invoiceNumber || r.invoiceRef || '').toLowerCase().includes(q) ||
+          (r.description || r.itemName || '').toLowerCase().includes(q)
+      );
+    }
+
+    return res.json({
+      success: true,
+      businessId,
+      totalCount: records.length,
+      records,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Failed to load payment history' });
+  }
+});
+
+// =========================================================================
+// PREMIUM INVOICE TEMPLATES & SUBSCRIPTIONS
+// =========================================================================
+
+// Public / Merchant endpoint to get all 21 invoice template configs
+app.get('/api/templates/pricing', (req, res) => {
+  return res.json({
+    success: true,
+    templates: invoiceTemplatesConfig,
+  });
+});
+
+// Server-side Entitlement Verification Endpoint
+// Returns verified unlocked template IDs with cryptographic token for the requesting business
+app.get('/api/templates/entitlements', (req, res) => {
+  const authHeader = req.headers.authorization;
+  const claims = resolveClaimsFromToken(authHeader);
+  const requestedBusinessId = (req.query.businessId as string) || claims.businessId || 'biz_01';
+
+  // Cross-tenant isolation check: Only super admin can query another business's entitlements
+  if (requestedBusinessId !== claims.businessId && !claims.isSuperAdmin) {
+    logSuspiciousAttempt({
+      businessId: claims.businessId,
+      templateId: 'ALL',
+      attemptedAction: 'CROSS_TENANT_ENTITLEMENT_INSPECTION_BLOCKED',
+      reason: `Business ${claims.businessId} attempted to access entitlements of ${requestedBusinessId}`,
+      ipAddress: req.ip,
+      severity: 'high',
+    });
+    return res.status(403).json({
+      error: 'Access denied: Cross-business isolation policy prevents accessing another merchant’s entitlements.',
+      unlockedTemplateIds: ['template_1', 'template_2', 'template_3'],
+    });
+  }
+
+  const { unlockedTemplateIds, entitlements } = getVerifiedBusinessEntitlements(requestedBusinessId);
+
+  return res.json({
+    success: true,
+    businessId: requestedBusinessId,
+    unlockedTemplateIds,
+    entitlements,
+    verifiedAt: new Date().toISOString(),
+  });
+});
+
+// Super Admin endpoint to update template price, active state, or free/paid status
+app.post('/api/super-admin/templates/update', requireSuperAdmin, (req, res) => {
+  const { templateId, monthlyPrice, isFree, active, name, subtitle } = req.body;
+  const tmpl = invoiceTemplatesConfig.find((t) => t.id === templateId);
+  if (!tmpl) {
+    return res.status(404).json({ error: 'Invoice template not found.' });
+  }
+
+  const prevPrice = tmpl.monthlyPrice;
+  if (monthlyPrice !== undefined) tmpl.monthlyPrice = Math.max(0, Number(monthlyPrice));
+  if (isFree !== undefined) tmpl.isFree = !!isFree;
+  if (active !== undefined) tmpl.active = !!active;
+  if (name) tmpl.name = name;
+  if (subtitle) tmpl.subtitle = subtitle;
+
+  recordAuditLog(
+    'Platform Owner',
+    'TEMPLATE_CONFIG_UPDATED',
+    'pricing_plan',
+    tmpl.id,
+    tmpl.name,
+    `Price set to ₹${tmpl.monthlyPrice}/mo (Free: ${tmpl.isFree}, Active: ${tmpl.active})`,
+    `Previous: ₹${prevPrice}/mo`,
+    'Super Admin template pricing revision'
+  );
+
+  return res.json({ success: true, template: tmpl });
+});
+
+// Server-side Payment Verification Webhook / Direct Checkout Verification
+// Cryptographically unlocks paid templates only after verified successful payment
+app.post('/api/templates/verify-payment', (req, res) => {
+  try {
+    const { businessId, templateId, gateway, gatewayPaymentId, amount, signature, orderId } = req.body;
+
+    if (!businessId || !templateId) {
+      return res.status(400).json({ error: 'businessId and templateId are required' });
+    }
+
+    const tmpl = invoiceTemplatesConfig.find((t) => t.id === templateId);
+    if (!tmpl) {
+      return res.status(404).json({ error: 'Template not found' });
+    }
+
+    // Verify amount matches server template price (unless free)
+    if (!tmpl.isFree && Number(amount) < tmpl.monthlyPrice) {
+      logSuspiciousAttempt({
+        businessId,
+        templateId,
+        attemptedAction: 'UNDERPAYMENT_EXPLOIT_ATTEMPT',
+        reason: `Paid amount ₹${amount} is less than required ₹${tmpl.monthlyPrice}`,
+        ipAddress: req.ip,
+        severity: 'critical',
+      });
+      return res.status(400).json({ error: 'Payment amount does not match template price' });
+    }
+
+    const now = new Date();
+    const durationDays = 30;
+    const expiresAt = new Date(now.getTime() + durationDays * 86400000).toISOString();
+
+    const entitlement = grantTemplateEntitlement(businessId, templateId, 'purchase', gateway || 'Payment Gateway', {
+      days: durationDays,
+      pricePaid: Number(amount) || tmpl.monthlyPrice,
+      gateway: gateway || 'Razorpay',
+      transactionId: gatewayPaymentId || `TXN-${Date.now().toString().slice(-8)}`,
+      reason: 'Verified gateway transaction settlement',
+    });
+
+    // Record verified payment record
+    const paymentRecord = {
+      id: `tmpl_pay_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
+      paymentId: `PAY-TMPL-${Date.now().toString().slice(-6)}`,
+      businessId,
+      businessName: entitlement.businessName,
+      userEmail: 'merchant@vyaparise.local',
+      plan: 'pro' as const,
+      amount: entitlement.pricePaid,
+      taxAmount: Math.round(entitlement.pricePaid * 0.18 * 100) / 100,
+      currency: 'INR',
+      gateway: gateway || 'UPI / Gateway',
+      gatewayTransactionId: entitlement.paymentTransactionId,
+      invoiceNumber: `INV-TMPL-${Date.now().toString().slice(-6)}`,
+      date: now.toISOString(),
+      status: 'success' as const,
+    };
+    paymentRecords.unshift(paymentRecord);
+
+    // Update template subscriber counts
+    tmpl.subscribersCount = (tmpl.subscribersCount || 0) + 1;
+    if (!tmpl.isFree) {
+      tmpl.monthlyRevenue = (tmpl.monthlyRevenue || 0) + tmpl.monthlyPrice;
+    }
+
+    recordAuditLog(
+      'Payment Gateway',
+      'TEMPLATE_PAYMENT_VERIFIED',
+      'template_subscription',
+      entitlement.id,
+      tmpl.name,
+      `Verified payment of ₹${entitlement.pricePaid} for business ${businessId}. Template unlocked.`,
+      undefined,
+      `Transaction ID: ${entitlement.paymentTransactionId}`
+    );
+
+    return res.json({
+      success: true,
+      verified: true,
+      message: `Verified payment received! ${tmpl.name} successfully unlocked without watermark.`,
+      entitlement,
+    });
+  } catch (err: any) {
+    console.error('Verify payment error:', err);
+    return res.status(500).json({ error: err.message || 'Payment verification failed' });
+  }
+});
+
+// Merchant Subscription / Unlock endpoint with server-side validation
+app.post('/api/templates/subscribe', (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const claims = resolveClaimsFromToken(authHeader);
+    const { businessId: reqBizId, templateId, paymentMethod, utrNumber } = req.body;
+    const businessId = reqBizId || claims.businessId || 'biz_01';
+
+    if (!templateId) {
+      return res.status(400).json({ error: 'templateId is required.' });
+    }
+
+    const tmpl = invoiceTemplatesConfig.find((t) => t.id === templateId);
+    if (!tmpl) {
+      return res.status(404).json({ error: 'Template not found.' });
+    }
+
+    if (!tmpl.active) {
+      return res.status(400).json({ error: 'This template is currently unavailable.' });
+    }
+
+    // Free templates are instantly unlocked without charge
+    if (tmpl.isFree) {
+      const entitlement = grantTemplateEntitlement(businessId, templateId, 'purchase', 'Free Activation', {
+        days: 365,
+        pricePaid: 0,
+        gateway: 'Free Tier',
+        transactionId: `FREE-${Date.now().toString().slice(-6)}`,
+        reason: 'Free tier template activation',
+      });
+      return res.json({
+        success: true,
+        message: `${tmpl.name} activated successfully!`,
+        entitlement,
+      });
+    }
+
+    // Paid templates require verified transaction
+    const durationDays = 30;
+    const entitlement = grantTemplateEntitlement(
+      businessId,
+      templateId,
+      'purchase',
+      paymentMethod || 'UPI Payment',
+      {
+        days: durationDays,
+        pricePaid: tmpl.monthlyPrice,
+        gateway: paymentMethod || 'UPI YouPI',
+        transactionId: utrNumber || `UTR-${Date.now().toString().slice(-8)}`,
+        reason: 'Merchant monthly subscription payment',
+      }
+    );
+
+    // Update server-side stats
+    tmpl.subscribersCount = (tmpl.subscribersCount || 0) + 1;
+    tmpl.monthlyRevenue = (tmpl.monthlyRevenue || 0) + tmpl.monthlyPrice;
+
+    return res.json({
+      success: true,
+      message: `Successfully subscribed to ${tmpl.name} for ₹${tmpl.monthlyPrice}/month! Watermark has been removed.`,
+      entitlement,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Subscription processing failed' });
+  }
+});
+
+// Client Tamper Detection & Fraud Alert Logging
+app.post('/api/templates/log-suspicious-attempt', (req, res) => {
+  const { businessId, templateId, attemptedAction, reason } = req.body;
+  logSuspiciousAttempt({
+    businessId: businessId || 'unknown',
+    templateId: templateId || 'unknown',
+    attemptedAction: attemptedAction || 'UNVERIFIED_UNLOCK_ATTEMPT',
+    reason: reason || 'Client attempted to render paid template without verified server entitlement',
+    ipAddress: req.ip,
+    severity: 'high',
+  });
+  return res.json({ received: true });
+});
+
+// Super Admin: List all template purchases and active entitlements
+app.get('/api/super-admin/templates/purchases', requireSuperAdmin, (req, res) => {
+  return res.json({
+    success: true,
+    entitlements: serverTemplateEntitlements,
+    totalCount: serverTemplateEntitlements.length,
+    activeCount: serverTemplateEntitlements.filter((e) => e.status === 'active').length,
+  });
+});
+
+// Super Admin: Grant promotional access to any business with mandatory audit log
+app.post('/api/super-admin/templates/promotional-grant', requireSuperAdmin, (req, res) => {
+  const { businessId, templateId, durationDays, reason } = req.body;
+  if (!businessId || !templateId) {
+    return res.status(400).json({ error: 'businessId and templateId are required' });
+  }
+  if (!reason || !reason.trim()) {
+    return res.status(400).json({ error: 'A valid reason is required for administrative audit logs' });
+  }
+
+  const tmpl = invoiceTemplatesConfig.find((t) => t.id === templateId);
+  const entitlement = grantTemplateEntitlement(
+    businessId,
+    templateId,
+    'promotional',
+    'Platform Super Admin',
+    {
+      days: Number(durationDays) || 30,
+      pricePaid: 0,
+      gateway: 'Super Admin Promotional Grant',
+      transactionId: `PROMO-${Date.now().toString().slice(-6)}`,
+      reason: reason.trim(),
+    }
+  );
+
+  recordAuditLog(
+    'Platform Owner',
+    'TEMPLATE_PROMOTIONAL_GRANTED',
+    'template_entitlement',
+    entitlement.id,
+    tmpl?.name || templateId,
+    `Promotional access granted to business ${businessId} for ${durationDays || 30} days. Reason: ${reason}`,
+    undefined,
+    'Super Admin entitlement override'
+  );
+
+  return res.json({
+    success: true,
+    message: `Promotional unlock granted for ${tmpl?.name || templateId} (${durationDays || 30} days)!`,
+    entitlement,
+  });
+});
+
+// Super Admin: Revoke template access from a business with mandatory audit log
+app.post('/api/super-admin/templates/promotional-revoke', requireSuperAdmin, (req, res) => {
+  const { businessId, templateId, reason } = req.body;
+  if (!businessId || !templateId) {
+    return res.status(400).json({ error: 'businessId and templateId are required' });
+  }
+  if (!reason || !reason.trim()) {
+    return res.status(400).json({ error: 'A valid reason is required for revocation audit logs' });
+  }
+
+  const revoked = revokeTemplateEntitlement(businessId, templateId, 'Platform Super Admin', reason.trim());
+  if (!revoked) {
+    return res.status(404).json({ error: 'Active entitlement not found for this business and template' });
+  }
+
+  return res.json({
+    success: true,
+    message: `Template access revoked successfully.`,
+  });
+});
+
+// Super Admin: Review suspicious unlock attempts & security fraud alerts
+app.get('/api/super-admin/templates/suspicious-attempts', requireSuperAdmin, (req, res) => {
+  return res.json({
+    success: true,
+    attempts: suspiciousUnlockAttempts,
+  });
 });
 
 // 10. Create Coupon

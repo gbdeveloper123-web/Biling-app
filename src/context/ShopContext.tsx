@@ -5,6 +5,9 @@ import {
   Customer,
   Supplier,
   Invoice,
+  Quotation,
+  QuotationStatus,
+  PaymentMethod,
   Purchase,
   KhataEntry,
   Expense,
@@ -18,6 +21,11 @@ import {
   SmtpSettings,
   BarcodeFormat,
   BarcodeHistoryEntry,
+  CartItem,
+  StaffRole,
+  StaffPermissionOverrides,
+  StaffAuditLogEntry,
+  StaffAuditCategory,
 } from '../types';
 import { AuthUser, OnboardingPayload } from '../types/auth';
 import { SupportedLanguage, TRANSLATIONS } from '../utils/translations';
@@ -30,11 +38,25 @@ import {
   generateInternalBarcode,
 } from '../utils/barcodeEngine';
 import {
+  PermissionModuleId,
+  PermissionActionId,
+  EffectivePermissionsMatrix,
+  normalizeStaffRoles,
+  calculateEffectivePermissions,
+  checkGranularPermission,
+  matrixToLegacyPermissions,
+} from '../shared/staffPermissions';
+import {
+  safeApiJsonFetch,
+  syncStaffCredentialToLocalFallback,
+} from '../utils/clientAuthEngine';
+import {
   INITIAL_BUSINESS,
   INITIAL_PRODUCTS,
   INITIAL_CUSTOMERS,
   INITIAL_SUPPLIERS,
   INITIAL_INVOICES,
+  INITIAL_QUOTATIONS,
   INITIAL_PURCHASES,
   INITIAL_KHATA,
   INITIAL_EXPENSES,
@@ -47,6 +69,7 @@ export type AppView =
   | 'dashboard'
   | 'billing'
   | 'invoices'
+  | 'quotations'
   | 'purchases'
   | 'inventory'
   | 'customers'
@@ -61,6 +84,11 @@ export type AppView =
   | 'notifications'
   | 'ai_assistant'
   | 'settings'
+  | 'cart'
+  | 'subscription'
+  | 'addons'
+  | 'usage_limits'
+  | 'payment_history'
   | 'super_admin';
 
 interface ShopContextType {
@@ -79,6 +107,7 @@ interface ShopContextType {
   customers: Customer[];
   suppliers: Supplier[];
   invoices: Invoice[];
+  quotations: Quotation[];
   purchases: Purchase[];
   khata: KhataEntry[];
   expenses: Expense[];
@@ -115,6 +144,16 @@ interface ShopContextType {
   // Actions
   createInvoice: (inv: Omit<Invoice, 'id' | 'createdAt' | 'businessId'>) => Invoice;
   cancelInvoice: (id: string, reason: string) => void;
+  createQuotation: (qtn: Omit<Quotation, 'id' | 'createdAt' | 'businessId'>) => Quotation;
+  updateQuotation: (id: string, updates: Partial<Quotation>) => void;
+  updateQuotationStatus: (id: string, status: QuotationStatus) => void;
+  deleteQuotation: (id: string) => void;
+  duplicateQuotation: (id: string) => Quotation | null;
+  convertQuotationToInvoice: (
+    quotationId: string,
+    paymentMethod?: PaymentMethod,
+    amountPaid?: number
+  ) => Invoice | null;
   addProduct: (p: Omit<Product, 'id' | 'businessId' | 'createdAt' | 'updatedAt'>) => Product;
   updateProduct: (id: string, p: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
@@ -156,6 +195,58 @@ interface ShopContextType {
   addStaff: (s: Omit<Staff, 'id' | 'businessId' | 'createdAt'>) => Staff;
   updateStaff: (id: string, s: Partial<Staff>) => void;
   setCurrentStaff: (s: Staff) => void;
+  isCurrentStaffOwner: boolean;
+  effectivePermissions: EffectivePermissionsMatrix;
+  hasPermission: (moduleId: PermissionModuleId, action?: PermissionActionId) => boolean;
+  staffAuditLogs: StaffAuditLogEntry[];
+  recordSensitiveStaffAudit: (
+    category: StaffAuditCategory,
+    action: string,
+    summary: string,
+    targetStaffId?: string,
+    targetStaffName?: string
+  ) => void;
+  createStaffWithCredentials: (payload: {
+    name: string;
+    phone: string;
+    countryCode?: string;
+    email?: string;
+    password: string;
+    roles: StaffRole[];
+    designation?: string;
+    notes?: string;
+    avatarUrl?: string;
+    permissionOverrides?: StaffPermissionOverrides;
+    mustChangePassword?: boolean;
+  }) => Promise<{ success: boolean; staff?: Staff; error?: string }>;
+  updateStaffRolesAndPermissions: (
+    targetStaffId: string,
+    updates: {
+      roles?: StaffRole[];
+      permissionOverrides?: StaffPermissionOverrides;
+      name?: string;
+      phone?: string;
+      email?: string;
+      designation?: string;
+      notes?: string;
+      avatarUrl?: string;
+    }
+  ) => Promise<{ success: boolean; staff?: Staff; error?: string }>;
+  toggleStaffActiveStatus: (
+    targetStaffId: string,
+    active: boolean
+  ) => Promise<{ success: boolean; staff?: Staff; error?: string }>;
+  resetStaffPasswordByOwner: (
+    targetStaffId: string,
+    newTemporaryPassword: string,
+    requireChangeOnNextLogin?: boolean
+  ) => Promise<{ success: boolean; error?: string }>;
+  revokeStaffActiveSessions: (targetStaffId: string) => Promise<{ success: boolean; error?: string }>;
+  removeStaffMemberAccess: (targetStaffId: string) => Promise<{ success: boolean; error?: string }>;
+  transferBusinessOwnership: (
+    targetStaffId: string,
+    confirmationPhrase: string
+  ) => Promise<{ success: boolean; error?: string }>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   updateBusiness: (b: Partial<Business>) => void;
@@ -173,6 +264,26 @@ interface ShopContextType {
   lastSyncedAt: string | null;
   triggerManualSync: () => Promise<void>;
   restoreFromFirebaseCloud: () => Promise<boolean>;
+
+  // Premium Cart & Subscriptions
+  cart: CartItem[];
+  cartCount: number;
+  cartTotal: number;
+  addToCart: (item: Omit<CartItem, 'id' | 'addedAt'>) => Promise<boolean>;
+  updateCartItemQuantity: (cartItemId: string, quantity: number) => Promise<boolean>;
+  removeFromCart: (cartItemId: string) => Promise<void>;
+  clearCart: () => Promise<void>;
+  isInCart: (itemId: string, billingPeriod?: string) => boolean;
+  isAddingToCart: boolean;
+  cartToast: { show: boolean; message: string; itemName?: string } | null;
+  dismissCartToast: () => void;
+  refreshSubscriptionSummary: () => Promise<void>;
+  updateActiveAddOnQuantity: (
+    addonId: string,
+    newQuantity: number,
+    confirmed: boolean
+  ) => Promise<{ success: boolean; message: string }>;
+  cancelActiveAddOn: (addonId: string) => Promise<{ success: boolean; message: string }>;
 
   // Computed Business Analytics
   analytics: {
@@ -251,6 +362,15 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return saved ? JSON.parse(saved) : INITIAL_INVOICES;
   });
 
+  const [quotations, setQuotations] = useState<Quotation[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_qtns`);
+      return saved ? JSON.parse(saved) : INITIAL_QUOTATIONS;
+    } catch {
+      return INITIAL_QUOTATIONS;
+    }
+  });
+
   const [purchases, setPurchases] = useState<Purchase[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_purch`);
     return saved ? JSON.parse(saved) : INITIAL_PURCHASES;
@@ -267,11 +387,95 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [staff, setStaff] = useState<Staff[]>(() => {
-    const saved = localStorage.getItem(`${STORAGE_KEY}_staff`);
-    return saved ? JSON.parse(saved) : INITIAL_STAFF;
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_staff`);
+      if (saved) {
+        const parsed: Staff[] = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          // Ensure existing business owner is preserved and multi-role fields are normalized
+          let hasOwner = false;
+          const normalized = parsed
+            .filter((s) => !s.removedAt)
+            .map((s, idx) => {
+              const isOwn = Boolean(s.isOwner || s.role === 'owner' || idx === 0);
+              if (isOwn) hasOwner = true;
+              const roles = normalizeStaffRoles(s.role, s.roles, isOwn);
+              const matrix = calculateEffectivePermissions(roles, s.permissionOverrides, isOwn);
+              return {
+                ...s,
+                isOwner: isOwn,
+                role: isOwn ? ('owner' as const) : roles[0],
+                roles,
+                permissions: matrixToLegacyPermissions(matrix, isOwn),
+                permissionOverrides: isOwn ? {} : s.permissionOverrides || {},
+                joinedAt: s.joinedAt || s.createdAt,
+                sessionVersion: s.sessionVersion || 1,
+              };
+            });
+          if (!hasOwner && normalized.length > 0) {
+            normalized[0].isOwner = true;
+            normalized[0].role = 'owner';
+            normalized[0].roles = ['owner'];
+          }
+          return normalized;
+        }
+      }
+    } catch {}
+    return INITIAL_STAFF;
   });
 
   const [currentStaff, setCurrentStaff] = useState<Staff>(() => staff[0] || INITIAL_STAFF[0]);
+
+  const [staffAuditLogs, setStaffAuditLogs] = useState<StaffAuditLogEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_staff_audit_logs`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      {
+        id: 'saud_init_1',
+        businessId: INITIAL_BUSINESS.id,
+        actorId: 'staff_1',
+        actorName: INITIAL_STAFF[0].name,
+        actorRole: 'Owner',
+        targetStaffId: 'staff_1',
+        targetStaffName: INITIAL_STAFF[0].name,
+        category: 'staff_created',
+        action: 'BUSINESS_OWNER_PROVISIONED',
+        summary: 'First business account automatically provisioned as Owner with complete module and action access.',
+        timestamp: '2026-01-10T10:00:00Z',
+        ipAddress: '127.0.0.1',
+      },
+      {
+        id: 'saud_init_2',
+        businessId: INITIAL_BUSINESS.id,
+        actorId: 'staff_1',
+        actorName: INITIAL_STAFF[0].name,
+        actorRole: 'Owner',
+        targetStaffId: 'staff_2',
+        targetStaffName: 'Vikram Joshi',
+        category: 'role_changed',
+        action: 'MULTI_ROLE_ASSIGNED',
+        summary: 'Assigned multiple roles [Manager, Accountant] to Vikram Joshi.',
+        timestamp: '2026-01-15T10:00:00Z',
+        ipAddress: '127.0.0.1',
+      },
+      {
+        id: 'saud_init_3',
+        businessId: INITIAL_BUSINESS.id,
+        actorId: 'staff_1',
+        actorName: INITIAL_STAFF[0].name,
+        actorRole: 'Owner',
+        targetStaffId: 'staff_3',
+        targetStaffName: 'Sunil Kumar',
+        category: 'role_changed',
+        action: 'MULTI_ROLE_ASSIGNED',
+        summary: 'Assigned multiple roles [Cashier, Inventory Manager] to Sunil Kumar.',
+        timestamp: '2026-01-20T10:00:00Z',
+        ipAddress: '127.0.0.1',
+      },
+    ];
+  });
 
   const [notifications, setNotifications] = useState<Notification[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_notif`);
@@ -446,6 +650,108 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         name: user.businessName,
       }));
     }
+
+    // Automatically match logged-in user to their Staff profile or Owner profile
+    setStaff((prevStaff) => {
+      const cleanPhone = (user.phone || '').replace(/\D/g, '').slice(-10);
+      const matched = prevStaff.find(
+        (s) =>
+          s.id === user.staffId ||
+          s.id === user.id ||
+          (cleanPhone.length === 10 && s.phone.replace(/\D/g, '').endsWith(cleanPhone))
+      );
+
+      if (matched) {
+        const isOwn = Boolean(matched.isOwner || matched.role === 'owner' || user.isOwner || user.role === 'owner');
+        const roles = normalizeStaffRoles(matched.role, matched.roles || user.roles, isOwn);
+        const matrix = calculateEffectivePermissions(roles, matched.permissionOverrides || user.permissionOverrides, isOwn);
+        const updatedProfile: Staff = {
+          ...matched,
+          isOwner: isOwn,
+          role: isOwn ? 'owner' : roles[0],
+          roles,
+          permissions: matrixToLegacyPermissions(matrix, isOwn),
+          lastLoginAt: new Date().toISOString(),
+        };
+        setCurrentStaff(updatedProfile);
+        return prevStaff.map((s) => (s.id === matched.id ? updatedProfile : s));
+      }
+
+      // If first account creator or Owner logging in without an existing staff entry, provision as Owner
+      if (user.isOwner || user.role === 'owner' || user.role === 'super_admin') {
+        const ownerMatrix = calculateEffectivePermissions(['owner'], {}, true);
+        const existingOwner = prevStaff.find((s) => s.isOwner || s.role === 'owner');
+        if (existingOwner) {
+          const updatedOwner: Staff = {
+            ...existingOwner,
+            name: user.name || existingOwner.name,
+            email: user.email || existingOwner.email,
+            phone: user.phone || existingOwner.phone,
+            isOwner: true,
+            role: 'owner',
+            roles: ['owner'],
+            permissions: matrixToLegacyPermissions(ownerMatrix, true),
+            permissionOverrides: {},
+            active: true,
+            lastLoginAt: new Date().toISOString(),
+          };
+          setCurrentStaff(updatedOwner);
+          return prevStaff.map((s) => (s.id === existingOwner.id ? updatedOwner : s));
+        }
+
+        const newOwnerStaff: Staff = {
+          id: user.staffId || 'staff_1',
+          businessId: user.businessId || business.id,
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          countryCode: '+91',
+          role: 'owner',
+          roles: ['owner'],
+          isOwner: true,
+          designation: 'Business Owner',
+          pin: '****',
+          permissions: matrixToLegacyPermissions(ownerMatrix, true),
+          permissionOverrides: {},
+          active: true,
+          mustChangePassword: false,
+          sessionVersion: 1,
+          lastLoginAt: new Date().toISOString(),
+          joinedAt: new Date().toISOString(),
+          createdAt: new Date().toISOString(),
+        };
+        setCurrentStaff(newOwnerStaff);
+        return [newOwnerStaff, ...prevStaff];
+      }
+
+      // If staff logged in from backend and wasn't in local array yet, add them
+      const staffRoles = normalizeStaffRoles(user.role as StaffRole, user.roles, false);
+      const staffMatrix = calculateEffectivePermissions(staffRoles, user.permissionOverrides, false);
+      const syncedStaff: Staff = {
+        id: user.staffId || user.id,
+        businessId: user.businessId || business.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        countryCode: '+91',
+        role: staffRoles[0],
+        roles: staffRoles,
+        isOwner: false,
+        designation: user.designation || '',
+        avatarUrl: user.avatarUrl || '',
+        pin: '****',
+        permissions: matrixToLegacyPermissions(staffMatrix, false),
+        permissionOverrides: user.permissionOverrides || {},
+        active: true,
+        mustChangePassword: user.mustChangePassword,
+        sessionVersion: user.sessionVersion || 1,
+        lastLoginAt: new Date().toISOString(),
+        joinedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+      };
+      setCurrentStaff(syncedStaff);
+      return [...prevStaff, syncedStaff];
+    });
   };
 
   const logoutUser = () => {
@@ -468,17 +774,25 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const completeOnboardingUser = async (payload: OnboardingPayload) => {
+    let serverTrialData: any = null;
     if (authUser) {
       try {
-        await fetch('/api/auth/complete-onboarding', {
+        const res = await fetch('/api/auth/complete-onboarding', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId: authUser.id, businessDetails: payload }),
         });
+        if (res.ok) {
+          serverTrialData = await res.json();
+        }
       } catch (e) {}
 
+      // First account creator automatically becomes OWNER of the business with full permissions
       const updatedUser: AuthUser = {
         ...authUser,
+        role: 'owner',
+        roles: ['owner'],
+        isOwner: true,
         onboardingComplete: true,
         businessName: payload.businessName,
       };
@@ -486,8 +800,61 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('vyaprix_auth_user', JSON.stringify(updatedUser));
     }
 
+    const ownerMatrix = calculateEffectivePermissions(['owner'], {}, true);
+    setStaff((prev) => {
+      const existingOwner = prev.find((s) => s.isOwner || s.role === 'owner');
+      const updatedOwner: Staff = {
+        ...(existingOwner || INITIAL_STAFF[0]),
+        id: existingOwner?.id || authUser?.staffId || 'staff_1',
+        businessId: business.id,
+        name: payload.ownerName || authUser?.name || 'Business Owner',
+        phone: payload.phone || authUser?.phone || '',
+        email: payload.email || authUser?.email || '',
+        role: 'owner',
+        roles: ['owner'],
+        isOwner: true,
+        designation: 'Founder & Business Owner',
+        permissions: matrixToLegacyPermissions(ownerMatrix, true),
+        permissionOverrides: {},
+        active: true,
+      };
+      setCurrentStaff(updatedOwner);
+      if (existingOwner) {
+        return prev.map((s) => (s.id === existingOwner.id ? updatedOwner : s));
+      }
+      return [updatedOwner, ...prev];
+    });
+
+    // Check first-time customer eligibility for 1-Month FREE Starter Trial (prevent duplicate trial)
+    const claimedRegistryRaw = localStorage.getItem('vyaprix_claimed_free_trials_v1');
+    const claimedRegistry: string[] = claimedRegistryRaw ? JSON.parse(claimedRegistryRaw) : ['9876543210'];
+    const cleanPhone = (payload.phone || authUser?.phone || '').replace(/\D/g, '').slice(-10);
+    const cleanEmail = (payload.email || authUser?.email || '').trim().toLowerCase();
+    const cleanGstin = (payload.gstin || '').trim().toLowerCase();
+    const alreadyClaimedLocal =
+      (cleanPhone && claimedRegistry.includes(`phone:${cleanPhone}`)) ||
+      (cleanEmail && claimedRegistry.includes(`email:${cleanEmail}`)) ||
+      (cleanGstin && claimedRegistry.includes(`gstin:${cleanGstin}`));
+
+    const trialGranted =
+      serverTrialData?.trialGranted !== undefined
+        ? Boolean(serverTrialData.trialGranted)
+        : !alreadyClaimedLocal;
+
+    const nowIso = new Date().toISOString();
+    const endIso = new Date(Date.now() + 30 * 86400000).toISOString();
+
+    if (trialGranted) {
+      const nextRegistry = [...claimedRegistry];
+      if (cleanPhone) nextRegistry.push(`phone:${cleanPhone}`);
+      if (cleanEmail) nextRegistry.push(`email:${cleanEmail}`);
+      if (cleanGstin) nextRegistry.push(`gstin:${cleanGstin}`);
+      localStorage.setItem('vyaprix_claimed_free_trials_v1', JSON.stringify(nextRegistry));
+    }
+
     updateBusiness({
       name: payload.businessName,
+      ownerName: payload.ownerName,
       businessType: payload.businessType as any,
       gstin: payload.isGstRegistered ? payload.gstin : undefined,
       state: payload.state,
@@ -496,12 +863,35 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       address: payload.address,
       phone: payload.phone,
       email: payload.email,
+      ...(trialGranted
+        ? {
+            plan: 'starter',
+            billingCycle: 'monthly',
+            subscriptionStatus: 'trial',
+            subscriptionStartedAt: serverTrialData?.trial?.trialStartDate || nowIso,
+            subscriptionRenewsAt: serverTrialData?.trial?.trialEndDate || endIso,
+            subscriptionExpiresAt: serverTrialData?.trial?.trialEndDate || endIso,
+            isFreeTrial: true,
+            trialStatus: 'active',
+            trialStartDate: serverTrialData?.trial?.trialStartDate || nowIso,
+            trialEndDate: serverTrialData?.trial?.trialEndDate || endIso,
+            trialDaysRemaining: 30,
+          }
+        : {}),
       invoiceSettings: {
         ...business.invoiceSettings,
         invoicePrefix: payload.invoicePrefix,
         startingNumber: payload.startingInvoiceNo,
       },
     });
+
+    if (trialGranted) {
+      setCartToast({
+        show: true,
+        message: 'Your 1-Month FREE Starter Trial is Active! Enjoy 30 days of Starter access.',
+        itemName: '1-Month FREE Starter Trial',
+      });
+    }
   };
 
   // Navigation state with history tracking
@@ -626,6 +1016,330 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
+  // =========================================================================
+  // CART & SUBSCRIPTIONS STATE & METHODS
+  // =========================================================================
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_cart_${business.id}`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [isAddingToCart, setIsAddingToCart] = useState<boolean>(false);
+  const [cartToast, setCartToast] = useState<{ show: boolean; message: string; itemName?: string } | null>(null);
+
+  // Sync cart from backend on mount or business switch
+  useEffect(() => {
+    let isCancelled = false;
+    const fetchServerCart = async () => {
+      try {
+        const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+        const res = await fetch(`/api/cart?businessId=${encodeURIComponent(business.id)}`, {
+          headers: {
+            'x-business-id': business.id,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (!isCancelled && Array.isArray(data.items)) {
+            setCart(data.items);
+            localStorage.setItem(`${STORAGE_KEY}_cart_${business.id}`, JSON.stringify(data.items));
+          }
+        }
+      } catch (err) {
+        console.warn('Could not fetch cart from server, using local cache:', err);
+      }
+    };
+    fetchServerCart();
+    return () => {
+      isCancelled = true;
+    };
+  }, [business.id]);
+
+  // Persist cart locally as fallback
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_cart_${business.id}`, JSON.stringify(cart));
+  }, [cart, business.id]);
+
+  const dismissCartToast = () => {
+    setCartToast(null);
+  };
+
+  const isInCart = (itemId: string, billingPeriod?: string): boolean => {
+    return cart.some((i) => i.itemId === itemId && (!billingPeriod || i.billingPeriod === billingPeriod));
+  };
+
+  const addToCart = async (item: Omit<CartItem, 'id' | 'addedAt'>): Promise<boolean> => {
+    setIsAddingToCart(true);
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      const res = await fetch('/api/cart/items', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(item),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.items) {
+          setCart(data.items);
+          localStorage.setItem(`${STORAGE_KEY}_cart_${business.id}`, JSON.stringify(data.items));
+        }
+        setCartToast({
+          show: true,
+          message: data.message || `${item.name} added to cart successfully!`,
+          itemName: item.name,
+        });
+        setTimeout(() => {
+          setCartToast((curr) => (curr?.itemName === item.name ? null : curr));
+        }, 4000);
+        return true;
+      } else {
+        const errData = await res.json();
+        setCartToast({
+          show: true,
+          message: errData.error || 'Failed to add item to cart',
+          itemName: item.name,
+        });
+        return false;
+      }
+    } catch (e) {
+      // Offline fallback: add to local state
+      const newItem: CartItem = {
+        ...item,
+        id: `cart_local_${Date.now()}`,
+        addedAt: new Date().toISOString(),
+      };
+      setCart((prev) => [...prev.filter((i) => !(i.itemId === item.itemId && i.billingPeriod === item.billingPeriod)), newItem]);
+      setCartToast({
+        show: true,
+        message: `${item.name} added to cart!`,
+        itemName: item.name,
+      });
+      setTimeout(() => setCartToast(null), 4000);
+      return true;
+    } finally {
+      setIsAddingToCart(false);
+    }
+  };
+
+  const updateCartItemQuantity = async (cartItemId: string, quantity: number): Promise<boolean> => {
+    const validQty = Math.max(1, Math.min(100, Math.floor(Number(quantity) || 1)));
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      const res = await fetch('/api/cart/update-quantity', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ cartItemId, quantity: validQty }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.items)) {
+          setCart(data.items);
+          localStorage.setItem(`${STORAGE_KEY}_cart_${business.id}`, JSON.stringify(data.items));
+        }
+        return true;
+      }
+    } catch (err) {
+      console.warn('Offline fallback for cart quantity update:', err);
+    }
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.id !== cartItemId) return item;
+        const unitPrice = item.unitPrice || Math.round(item.price / Math.max(1, item.quantity || 1));
+        const newPrice = unitPrice * validQty;
+        const entPerUnit = item.metadata?.entitlementPerUnit || 0;
+        return {
+          ...item,
+          quantity: validQty,
+          unitPrice,
+          price: newPrice,
+          originalPrice: newPrice,
+          metadata: {
+            ...item.metadata,
+            totalEntitlement: entPerUnit > 0 ? entPerUnit * validQty : undefined,
+          },
+        };
+      })
+    );
+    return true;
+  };
+
+  const removeFromCart = async (cartItemId: string): Promise<void> => {
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      const res = await fetch(`/api/cart/items/${encodeURIComponent(cartItemId)}`, {
+        method: 'DELETE',
+        headers: {
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.items) {
+          setCart(data.items);
+          localStorage.setItem(`${STORAGE_KEY}_cart_${business.id}`, JSON.stringify(data.items));
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Backend remove error, removing locally:', err);
+    }
+    setCart((prev) => prev.filter((i) => i.id !== cartItemId));
+  };
+
+  const clearCart = async (): Promise<void> => {
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      await fetch('/api/cart/clear', {
+        method: 'DELETE',
+        headers: {
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+    } catch (e) {}
+    setCart([]);
+    localStorage.removeItem(`${STORAGE_KEY}_cart_${business.id}`);
+  };
+
+  const refreshSubscriptionSummary = async (): Promise<void> => {
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      const res = await fetch(`/api/subscription/summary?businessId=${encodeURIComponent(business.id)}`, {
+        headers: {
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          updateBusiness({
+            plan: data.plan || data.planId || business.plan,
+            billingCycle: data.billingCycle || business.billingCycle || 'monthly',
+            subscriptionStatus: data.status || business.subscriptionStatus || 'active',
+            subscriptionStartedAt: data.startedAt || business.subscriptionStartedAt,
+            subscriptionRenewsAt: data.renewsAt || business.subscriptionRenewsAt,
+            subscriptionExpiresAt: data.expiresAt || business.subscriptionExpiresAt,
+            isFreeTrial: data.isFreeTrial ?? business.isFreeTrial,
+            trialStatus: data.trialStatus ?? business.trialStatus,
+            trialStartDate: data.trialStartDate ?? business.trialStartDate,
+            trialEndDate: data.trialEndDate ?? business.trialEndDate,
+            trialDaysRemaining: data.trialDaysRemaining ?? business.trialDaysRemaining,
+            subscriptionAmountPaid: data.amountPaid ?? business.subscriptionAmountPaid,
+            activeAddOns: data.activeAddOns || business.activeAddOns || [],
+            subscriptionPaymentHistory: data.paymentHistory || business.subscriptionPaymentHistory || [],
+            additionalProductUnits:
+              data.addonTotals?.additionalProductUnits ??
+              data.addOnTotals?.additionalProductUnits ??
+              business.additionalProductUnits ??
+              0,
+            additionalProductsLimit:
+              data.addonTotals?.additionalProducts ??
+              data.addOnTotals?.additionalProducts ??
+              business.additionalProductsLimit ??
+              0,
+            additionalAiAddonUnits:
+              data.addonTotals?.addonAiUnits ??
+              data.addOnTotals?.addonAiUnits ??
+              business.additionalAiAddonUnits ??
+              0,
+            additionalAiRequestsLimit:
+              data.addonTotals?.addonAiRequests ??
+              data.addOnTotals?.addonAiRequestsPerMonth ??
+              business.additionalAiRequestsLimit ??
+              0,
+            additionalPaidStaffCount:
+              data.addonTotals?.additionalPaidStaff ??
+              data.addOnTotals?.additionalPaidStaff ??
+              business.additionalPaidStaffCount ??
+              0,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Could not refresh subscription summary from server:', err);
+    }
+  };
+
+  useEffect(() => {
+    refreshSubscriptionSummary();
+  }, [business.id]);
+
+  const updateActiveAddOnQuantity = async (
+    addonId: string,
+    newQuantity: number,
+    confirmed: boolean
+  ): Promise<{ success: boolean; message: string }> => {
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      const res = await fetch('/api/subscription/addons/update-quantity', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          businessId: business.id,
+          addonId,
+          newQuantity,
+          confirmed,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        await refreshSubscriptionSummary();
+        logActivity('Updated Add-on Quantity', data.message);
+        return { success: true, message: data.message };
+      }
+      return { success: false, message: data.error || 'Failed to update add-on quantity' };
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Network error while updating add-on' };
+    }
+  };
+
+  const cancelActiveAddOn = async (addonId: string): Promise<{ success: boolean; message: string }> => {
+    try {
+      const token = localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token');
+      const res = await fetch('/api/subscription/addons/cancel', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-business-id': business.id,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ businessId: business.id, addonId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        await refreshSubscriptionSummary();
+        logActivity('Cancelled Add-on', data.message);
+        return { success: true, message: data.message };
+      }
+      return { success: false, message: data.error || 'Failed to cancel add-on' };
+    } catch (err: any) {
+      return { success: false, message: err.message || 'Network error while cancelling add-on' };
+    }
+  };
+
+  const cartCount = cart.length;
+  const cartTotal = useMemo(() => cart.reduce((sum, item) => sum + item.price, 0), [cart]);
+
   // Sync to local storage AND continuously auto-save everything ("sab ka sab") to Firebase (biliing-app)
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_biz`, JSON.stringify(business));
@@ -634,6 +1348,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(`${STORAGE_KEY}_custs`, JSON.stringify(customers));
     localStorage.setItem(`${STORAGE_KEY}_supps`, JSON.stringify(suppliers));
     localStorage.setItem(`${STORAGE_KEY}_invs`, JSON.stringify(invoices));
+    localStorage.setItem(`${STORAGE_KEY}_qtns`, JSON.stringify(quotations));
     localStorage.setItem(`${STORAGE_KEY}_purch`, JSON.stringify(purchases));
     localStorage.setItem(`${STORAGE_KEY}_khata`, JSON.stringify(khata));
     localStorage.setItem(`${STORAGE_KEY}_exp`, JSON.stringify(expenses));
@@ -683,6 +1398,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     customers,
     suppliers,
     invoices,
+    quotations,
     purchases,
     khata,
     expenses,
@@ -735,6 +1451,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...invData,
       id: newId,
       businessId: business.id,
+      templateId: invData.templateId || business.invoiceSettings.template || 'template_1',
       createdAt: new Date().toISOString(),
       createdByName: currentStaff.name,
       createdByStaffId: currentStaff.id,
@@ -946,6 +1663,175 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     logActivity(`Cancelled Invoice ${inv.invoiceNo}`, `Reason: ${reason}`);
   };
 
+  // 2B. Quotations & Estimates Management
+  const createQuotation = (qtnData: Omit<Quotation, 'id' | 'createdAt' | 'businessId'>): Quotation => {
+    const newId = 'qtn_' + Date.now();
+    const rawQuotation: Quotation = {
+      ...qtnData,
+      id: newId,
+      businessId: business.id,
+      createdAt: new Date().toISOString(),
+      createdByName: currentStaff.name,
+      createdByStaffId: currentStaff.id,
+    };
+    const newQuotation: Quotation = Object.fromEntries(
+      Object.entries(rawQuotation).filter(([_, v]) => v !== undefined)
+    ) as Quotation;
+
+    setQuotations((prev) => [newQuotation, ...prev]);
+
+    logActivity(
+      `Created ${newQuotation.documentType.toUpperCase()} ${newQuotation.quotationNo}`,
+      `Customer: ${newQuotation.customerName} | Estimated Total: ₹${newQuotation.grandTotal}`
+    );
+
+    notify(
+      `Quotation Created: #${newQuotation.quotationNo}`,
+      `${newQuotation.customerName} - ₹${newQuotation.grandTotal} (Valid for ${newQuotation.validityDays} days)`,
+      'system',
+      'quotations'
+    );
+
+    return newQuotation;
+  };
+
+  const updateQuotation = (id: string, updates: Partial<Quotation>) => {
+    setQuotations((prev) =>
+      prev.map((q) =>
+        q.id === id
+          ? {
+              ...q,
+              ...updates,
+              updatedAt: new Date().toISOString(),
+            }
+          : q
+      )
+    );
+    logActivity(`Updated Quotation`, `Quotation ID: ${id}`);
+  };
+
+  const updateQuotationStatus = (id: string, status: QuotationStatus) => {
+    const target = quotations.find((q) => q.id === id);
+    if (!target) return;
+    setQuotations((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, status, updatedAt: new Date().toISOString() } : q))
+    );
+    logActivity(
+      `Quotation ${target.quotationNo} Status Changed`,
+      `Status updated to ${status.toUpperCase()} for ${target.customerName}`
+    );
+  };
+
+  const deleteQuotation = (id: string) => {
+    const target = quotations.find((q) => q.id === id);
+    setQuotations((prev) => prev.filter((q) => q.id !== id));
+    if (target) {
+      logActivity(`Deleted Quotation ${target.quotationNo}`, `Customer: ${target.customerName}`);
+    }
+  };
+
+  const duplicateQuotation = (id: string): Quotation | null => {
+    const target = quotations.find((q) => q.id === id);
+    if (!target) return null;
+    const prefix =
+      target.documentType === 'estimate'
+        ? 'EST-2026-'
+        : target.documentType === 'proforma'
+        ? 'PI-2026-'
+        : 'QTN-2026-';
+    const nextNum = 101 + quotations.length + 1;
+    const nowIso = new Date().toISOString();
+    const validIso = new Date(Date.now() + (target.validityDays || 15) * 86400000).toISOString();
+
+    return createQuotation({
+      ...target,
+      quotationNo: `${prefix}${nextNum}-REV`,
+      quotationDate: nowIso,
+      validUntil: validIso,
+      status: 'draft',
+      convertedInvoiceId: undefined,
+      convertedInvoiceNo: undefined,
+      convertedAt: undefined,
+      notes: `${target.notes ? target.notes + ' ' : ''}(Revised from ${target.quotationNo})`,
+    });
+  };
+
+  const convertQuotationToInvoice = (
+    quotationId: string,
+    paymentMethod: PaymentMethod = 'upi',
+    amountPaid?: number
+  ): Invoice | null => {
+    const qtn = quotations.find((q) => q.id === quotationId);
+    if (!qtn) return null;
+
+    const nextInvNum = (business.invoiceSettings?.startingNumber || 124) + invoices.length + 1;
+    const invNo = `${business.invoiceSettings?.invoicePrefix || 'VY-2026-'}${nextInvNum}`;
+    const paidAmt =
+      amountPaid !== undefined
+        ? Math.min(Math.max(0, amountPaid), qtn.grandTotal)
+        : paymentMethod === 'credit'
+        ? 0
+        : qtn.grandTotal;
+    const balDue = Math.max(0, Number((qtn.grandTotal - paidAmt).toFixed(2)));
+    const payStatus =
+      balDue === 0 ? 'paid' : paidAmt > 0 ? 'partially_paid' : 'pending';
+
+    const createdInvoice = createInvoice({
+      invoiceNo: invNo,
+      invoiceType: 'tax_invoice',
+      invoiceDate: new Date().toISOString(),
+      dueDate: new Date(Date.now() + 7 * 86400000).toISOString(),
+      customerId: qtn.customerId,
+      customerName: qtn.customerName,
+      customerPhone: qtn.customerPhone,
+      customerGstin: qtn.customerGstin,
+      customerAddress: qtn.customerAddress,
+      customerStateCode: qtn.customerStateCode,
+      items: qtn.items,
+      subtotal: qtn.subtotal,
+      itemDiscountTotal: qtn.itemDiscountTotal,
+      billDiscountMode: qtn.billDiscountMode,
+      billDiscountValue: qtn.billDiscountValue,
+      billDiscountAmount: qtn.billDiscountAmount,
+      otherCharges: qtn.otherCharges,
+      discount: qtn.discount,
+      taxableAmount: qtn.taxableAmount,
+      isInterState: qtn.isInterState,
+      cgstAmount: qtn.cgstAmount,
+      sgstAmount: qtn.sgstAmount,
+      igstAmount: qtn.igstAmount,
+      roundOff: qtn.roundOff,
+      grandTotal: qtn.grandTotal,
+      paymentStatus: payStatus,
+      paymentMethod,
+      amountPaid: paidAmt,
+      balanceDue: balDue,
+      notes: `Converted from ${qtn.documentType.toUpperCase()} #${qtn.quotationNo}${qtn.notes ? ' • ' + qtn.notes : ''}`,
+    });
+
+    setQuotations((prev) =>
+      prev.map((q) =>
+        q.id === quotationId
+          ? {
+              ...q,
+              status: 'converted',
+              convertedInvoiceId: createdInvoice.id,
+              convertedInvoiceNo: createdInvoice.invoiceNo,
+              convertedAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            }
+          : q
+      )
+    );
+
+    logActivity(
+      `Converted Quotation ${qtn.quotationNo} → Invoice ${createdInvoice.invoiceNo}`,
+      `Customer: ${qtn.customerName} | Final Invoice: ₹${createdInvoice.grandTotal}`
+    );
+
+    return createdInvoice;
+  };
+
   // 3. Products CRUD & Barcode Operations
   const recordBarcodeHistory = (
     entryData: Omit<BarcodeHistoryEntry, 'id' | 'businessId' | 'createdAt' | 'createdBy'>
@@ -979,7 +1865,33 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: nowIso,
       updatedAt: nowIso,
     };
-    setProducts((prev) => [newProd, ...prev]);
+    setProducts((prev) => {
+      const nextCount = prev.length + 1;
+      const baseProdLimit =
+        business.plan === 'starter' || business.plan === 'free'
+          ? 1200
+          : business.plan === 'pro'
+          ? 2500
+          : 10000;
+      const totalProdLimit = baseProdLimit + (business.additionalProductsLimit || 0);
+      const pct = Math.round((nextCount / totalProdLimit) * 100);
+      if (pct >= 100) {
+        notify(
+          'Product Limit Reached (100%)',
+          `You have used ${nextCount}/${totalProdLimit} products. Purchase the Additional Products Add-on (+2,000 products for ₹50/mo) or upgrade your plan.`,
+          'system',
+          'subscription'
+        );
+      } else if (pct === 90 || pct === 80) {
+        notify(
+          `Product Usage Alert (${pct}%)`,
+          `You have used ${nextCount}/${totalProdLimit} products (${pct}%). Need more capacity? Add +2,000 products for ₹50/mo.`,
+          'system',
+          'subscription'
+        );
+      }
+      return [newProd, ...prev];
+    });
 
     offlineSyncManager.enqueueProduct(business.id, newProd).catch(() => {});
 
@@ -1478,22 +2390,667 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newRet;
   };
 
-  // 10. Staff
+  // 10. Staff, Multiple Roles & Granular Permissions
+  const isCurrentStaffOwner = useMemo(() => {
+    return Boolean(
+      currentStaff?.isOwner ||
+        currentStaff?.role === 'owner' ||
+        (Array.isArray(currentStaff?.roles) && currentStaff.roles.includes('owner'))
+    );
+  }, [currentStaff]);
+
+  const effectivePermissions = useMemo<EffectivePermissionsMatrix>(() => {
+    const normalizedRoles = normalizeStaffRoles(
+      currentStaff?.role,
+      currentStaff?.roles,
+      isCurrentStaffOwner
+    );
+    return calculateEffectivePermissions(
+      normalizedRoles,
+      currentStaff?.permissionOverrides,
+      isCurrentStaffOwner
+    );
+  }, [currentStaff, isCurrentStaffOwner]);
+
+  const hasPermission = (
+    moduleId: PermissionModuleId,
+    action: PermissionActionId = 'view'
+  ): boolean => {
+    if (isCurrentStaffOwner) return true;
+    return checkGranularPermission(effectivePermissions, moduleId, action, isCurrentStaffOwner);
+  };
+
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_staff_audit_logs`, JSON.stringify(staffAuditLogs));
+  }, [staffAuditLogs]);
+
+  // Keep currentStaff synchronized when staff array updates
+  useEffect(() => {
+    const updatedCurrent = staff.find((s) => s.id === currentStaff.id);
+    if (updatedCurrent) {
+      setCurrentStaff(updatedCurrent);
+    } else if (staff.length > 0) {
+      setCurrentStaff(staff[0]);
+    }
+  }, [staff]);
+
+  const recordSensitiveStaffAudit = (
+    category: StaffAuditCategory,
+    action: string,
+    summary: string,
+    targetStaffId?: string,
+    targetStaffName?: string
+  ) => {
+    const newAudit: StaffAuditLogEntry = {
+      id: `saud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      businessId: business.id,
+      actorId: currentStaff.id,
+      actorName: currentStaff.name,
+      actorRole: isCurrentStaffOwner
+        ? 'Owner'
+        : (currentStaff.roles || [currentStaff.role]).join(' + '),
+      targetStaffId,
+      targetStaffName,
+      category,
+      action,
+      summary,
+      timestamp: new Date().toISOString(),
+    };
+    setStaffAuditLogs((prev) => [newAudit, ...prev.slice(0, 199)]);
+
+    safeApiJsonFetch('/api/staff/audit-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorRole: newAudit.actorRole,
+        targetStaffId,
+        targetStaffName,
+        category,
+        action,
+        summary,
+      }),
+    }).catch(() => {});
+  };
+
   const addStaff = (sData: Omit<Staff, 'id' | 'businessId' | 'createdAt'>): Staff => {
+    const roles = normalizeStaffRoles(sData.role, sData.roles, false);
+    const matrix = calculateEffectivePermissions(roles, sData.permissionOverrides, false);
+    const nowIso = new Date().toISOString();
     const newS: Staff = {
       ...sData,
       id: 'staff_' + Date.now(),
       businessId: business.id,
-      createdAt: new Date().toISOString(),
+      role: roles[0],
+      roles,
+      isOwner: false,
+      permissions: matrixToLegacyPermissions(matrix, false),
+      permissionOverrides: sData.permissionOverrides || {},
+      joinedAt: sData.joinedAt || nowIso,
+      sessionVersion: 1,
+      createdAt: nowIso,
     };
     setStaff((prev) => [...prev, newS]);
-    logActivity(`Created Staff Account`, `${newS.name} (${newS.role})`);
+    logActivity(`Created Staff Account`, `${newS.name} (${roles.join(', ')})`);
+    recordSensitiveStaffAudit(
+      'staff_created',
+      'STAFF_MEMBER_CREATED',
+      `Created staff member "${newS.name}" with roles [${roles.join(', ')}].`,
+      newS.id,
+      newS.name
+    );
     return newS;
   };
 
   const updateStaff = (id: string, sData: Partial<Staff>) => {
-    setStaff((prev) => prev.map((s) => (s.id === id ? { ...s, ...sData } : s)));
+    setStaff((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const isOwn = Boolean(s.isOwner || s.role === 'owner');
+        const nextRoles = isOwn
+          ? (['owner'] as StaffRole[])
+          : normalizeStaffRoles(sData.role || s.role, sData.roles || s.roles, false);
+        const nextOverrides = isOwn
+          ? {}
+          : sData.permissionOverrides !== undefined
+          ? sData.permissionOverrides
+          : s.permissionOverrides;
+        const matrix = calculateEffectivePermissions(nextRoles, nextOverrides, isOwn);
+        return {
+          ...s,
+          ...sData,
+          isOwner: isOwn,
+          role: nextRoles[0],
+          roles: nextRoles,
+          permissionOverrides: nextOverrides,
+          permissions: sData.permissions || matrixToLegacyPermissions(matrix, isOwn),
+        };
+      })
+    );
     logActivity(`Updated Staff Permissions`, `Staff ID: ${id}`);
+  };
+
+  const createStaffWithCredentials = async (payload: {
+    name: string;
+    phone: string;
+    countryCode?: string;
+    email?: string;
+    password: string;
+    roles: StaffRole[];
+    designation?: string;
+    notes?: string;
+    avatarUrl?: string;
+    permissionOverrides?: StaffPermissionOverrides;
+    mustChangePassword?: boolean;
+  }): Promise<{ success: boolean; staff?: Staff; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return { success: false, error: 'Only the Business Owner can create staff accounts.' };
+    }
+    if (payload.roles.includes('owner')) {
+      return { success: false, error: 'The Owner role cannot be assigned to an employee.' };
+    }
+    const cleanPhone = (payload.phone || '').replace(/\D/g, '').slice(-10);
+    if (cleanPhone.length < 10) {
+      return { success: false, error: 'Please enter a valid 10-digit mobile number.' };
+    }
+    if (!payload.password || payload.password.length < 6) {
+      return { success: false, error: 'Temporary password must be at least 6 characters.' };
+    }
+    if (staff.some((s) => !s.removedAt && s.phone.replace(/\D/g, '').endsWith(cleanPhone))) {
+      return {
+        success: false,
+        error: `A staff member with phone number ${cleanPhone} already exists in this business.`,
+      };
+    }
+
+    const roles = normalizeStaffRoles(payload.roles[0], payload.roles, false);
+    const matrix = calculateEffectivePermissions(roles, payload.permissionOverrides, false);
+    const nowIso = new Date().toISOString();
+
+    const apiRes = await safeApiJsonFetch('/api/staff/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        businessName: business.name,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorIsOwner: isCurrentStaffOwner,
+        ...payload,
+        phone: cleanPhone,
+        roles,
+      }),
+    });
+
+    if (!apiRes.fallbackToLocal && (!apiRes.ok || !apiRes.data?.success)) {
+      return { success: false, error: apiRes.data?.error || 'Failed to create staff account.' };
+    }
+
+    const createdStaff: Staff = apiRes.data?.staff || {
+      id: `staff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      businessId: business.id,
+      name: payload.name.trim(),
+      email: payload.email?.trim() || `${cleanPhone}@vyaprix.staff`,
+      phone: cleanPhone,
+      countryCode: payload.countryCode || '+91',
+      role: roles[0],
+      roles,
+      isOwner: false,
+      designation: payload.designation?.trim() || '',
+      notes: payload.notes?.trim() || '',
+      avatarUrl: payload.avatarUrl || '',
+      pin: '****',
+      permissions: matrixToLegacyPermissions(matrix, false),
+      permissionOverrides: payload.permissionOverrides || {},
+      active: true,
+      mustChangePassword: payload.mustChangePassword ?? true,
+      sessionVersion: 1,
+      joinedAt: nowIso,
+      createdByStaffId: currentStaff.id,
+      createdByName: currentStaff.name,
+      createdAt: nowIso,
+    };
+
+    // Sync salted credential digest to client fallback engine (never stores plaintext password)
+    syncStaffCredentialToLocalFallback({
+      staffId: createdStaff.id,
+      name: createdStaff.name,
+      email: createdStaff.email,
+      phone: createdStaff.phone,
+      roles: createdStaff.roles || [createdStaff.role],
+      isOwner: false,
+      businessId: business.id,
+      businessName: business.name,
+      password: payload.password,
+      active: true,
+      mustChangePassword: createdStaff.mustChangePassword,
+      permissionOverrides: createdStaff.permissionOverrides,
+    });
+
+    setStaff((prev) => [...prev, createdStaff]);
+    logActivity(
+      `Created Staff Member: ${createdStaff.name}`,
+      `Roles: ${roles.join(' + ')} | Phone: +91 ${cleanPhone}`
+    );
+    recordSensitiveStaffAudit(
+      'staff_created',
+      'STAFF_MEMBER_CREATED',
+      `Created staff member "${createdStaff.name}" (+91 ${cleanPhone}) with roles [${roles.join(', ')}].`,
+      createdStaff.id,
+      createdStaff.name
+    );
+
+    return { success: true, staff: createdStaff };
+  };
+
+  const updateStaffRolesAndPermissions = async (
+    targetStaffId: string,
+    updates: {
+      roles?: StaffRole[];
+      permissionOverrides?: StaffPermissionOverrides;
+      name?: string;
+      phone?: string;
+      email?: string;
+      designation?: string;
+      notes?: string;
+      avatarUrl?: string;
+    }
+  ): Promise<{ success: boolean; staff?: Staff; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return {
+        success: false,
+        error: 'Only the Business Owner can modify staff roles or granular permissions.',
+      };
+    }
+
+    const target = staff.find((s) => s.id === targetStaffId);
+    if (!target) {
+      return { success: false, error: 'Staff member not found.' };
+    }
+
+    if (!target.isOwner && updates.roles?.includes('owner')) {
+      return {
+        success: false,
+        error: 'The Owner role cannot be assigned to an employee without Ownership Transfer.',
+      };
+    }
+
+    await safeApiJsonFetch('/api/staff/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorIsOwner: isCurrentStaffOwner,
+        targetStaffId,
+        ...updates,
+      }),
+    });
+
+    const isOwn = Boolean(target.isOwner || target.role === 'owner');
+    const nextRoles = isOwn
+      ? (['owner'] as StaffRole[])
+      : normalizeStaffRoles(
+          updates.roles?.[0] || target.role,
+          updates.roles || target.roles,
+          false
+        );
+    const nextOverrides = isOwn
+      ? {}
+      : updates.permissionOverrides !== undefined
+      ? updates.permissionOverrides
+      : target.permissionOverrides;
+
+    const matrix = calculateEffectivePermissions(nextRoles, nextOverrides, isOwn);
+    const updatedStaff: Staff = {
+      ...target,
+      name: updates.name !== undefined ? updates.name.trim() : target.name,
+      phone:
+        updates.phone !== undefined
+          ? updates.phone.replace(/\D/g, '').slice(-10)
+          : target.phone,
+      email: updates.email !== undefined ? updates.email.trim() : target.email,
+      designation:
+        updates.designation !== undefined ? updates.designation.trim() : target.designation,
+      notes: updates.notes !== undefined ? updates.notes.trim() : target.notes,
+      avatarUrl: updates.avatarUrl !== undefined ? updates.avatarUrl : target.avatarUrl,
+      isOwner: isOwn,
+      role: nextRoles[0],
+      roles: nextRoles,
+      permissionOverrides: nextOverrides,
+      permissions: matrixToLegacyPermissions(matrix, isOwn),
+    };
+
+    setStaff((prev) => prev.map((s) => (s.id === targetStaffId ? updatedStaff : s)));
+
+    syncStaffCredentialToLocalFallback({
+      staffId: updatedStaff.id,
+      name: updatedStaff.name,
+      email: updatedStaff.email,
+      phone: updatedStaff.phone,
+      roles: nextRoles,
+      isOwner: isOwn,
+      businessId: business.id,
+      businessName: business.name,
+      active: updatedStaff.active,
+      permissionOverrides: nextOverrides,
+    });
+
+    if (updates.roles) {
+      recordSensitiveStaffAudit(
+        'role_changed',
+        'STAFF_ROLES_UPDATED',
+        `Updated roles for ${updatedStaff.name} to [${nextRoles.join(', ')}].`,
+        updatedStaff.id,
+        updatedStaff.name
+      );
+    }
+    if (updates.permissionOverrides !== undefined) {
+      recordSensitiveStaffAudit(
+        'permission_changed',
+        'GRANULAR_PERMISSIONS_SAVED',
+        `Saved custom granular permissions for ${updatedStaff.name}.`,
+        updatedStaff.id,
+        updatedStaff.name
+      );
+    }
+
+    return { success: true, staff: updatedStaff };
+  };
+
+  const toggleStaffActiveStatus = async (
+    targetStaffId: string,
+    active: boolean
+  ): Promise<{ success: boolean; staff?: Staff; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return {
+        success: false,
+        error: 'Only the Business Owner can activate or deactivate staff accounts.',
+      };
+    }
+
+    const target = staff.find((s) => s.id === targetStaffId);
+    if (!target) {
+      return { success: false, error: 'Staff member not found.' };
+    }
+    if ((target.isOwner || target.role === 'owner') && !active) {
+      return { success: false, error: 'The Business Owner account cannot be deactivated.' };
+    }
+
+    await safeApiJsonFetch('/api/staff/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorIsOwner: isCurrentStaffOwner,
+        targetStaffId,
+        active,
+      }),
+    });
+
+    const updatedStaff: Staff = {
+      ...target,
+      active,
+      sessionVersion: !active ? (target.sessionVersion || 1) + 1 : target.sessionVersion || 1,
+    };
+
+    setStaff((prev) => prev.map((s) => (s.id === targetStaffId ? updatedStaff : s)));
+    syncStaffCredentialToLocalFallback({
+      staffId: updatedStaff.id,
+      name: updatedStaff.name,
+      email: updatedStaff.email,
+      phone: updatedStaff.phone,
+      roles: updatedStaff.roles || [updatedStaff.role],
+      isOwner: Boolean(updatedStaff.isOwner),
+      businessId: business.id,
+      businessName: business.name,
+      active,
+    });
+
+    recordSensitiveStaffAudit(
+      'status_changed',
+      active ? 'STAFF_ACTIVATED' : 'STAFF_DEACTIVATED',
+      `${active ? 'Activated' : 'Deactivated'} staff account for ${updatedStaff.name}.`,
+      updatedStaff.id,
+      updatedStaff.name
+    );
+
+    return { success: true, staff: updatedStaff };
+  };
+
+  const resetStaffPasswordByOwner = async (
+    targetStaffId: string,
+    newTemporaryPassword: string,
+    requireChangeOnNextLogin = true
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return { success: false, error: 'Only the Business Owner can reset staff passwords.' };
+    }
+    if (!newTemporaryPassword || newTemporaryPassword.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters long.' };
+    }
+
+    const target = staff.find((s) => s.id === targetStaffId);
+    if (!target) {
+      return { success: false, error: 'Staff member not found.' };
+    }
+
+    await safeApiJsonFetch('/api/staff/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorIsOwner: isCurrentStaffOwner,
+        targetStaffId,
+        newTemporaryPassword,
+        requireChangeOnNextLogin,
+      }),
+    });
+
+    setStaff((prev) =>
+      prev.map((s) =>
+        s.id === targetStaffId
+          ? {
+              ...s,
+              mustChangePassword: requireChangeOnNextLogin,
+              sessionVersion: (s.sessionVersion || 1) + 1,
+            }
+          : s
+      )
+    );
+
+    syncStaffCredentialToLocalFallback({
+      staffId: target.id,
+      name: target.name,
+      email: target.email,
+      phone: target.phone,
+      roles: target.roles || [target.role],
+      isOwner: Boolean(target.isOwner),
+      businessId: business.id,
+      businessName: business.name,
+      password: newTemporaryPassword,
+      active: target.active,
+      mustChangePassword: requireChangeOnNextLogin,
+    });
+
+    recordSensitiveStaffAudit(
+      'password_reset',
+      'OWNER_PASSWORD_RESET',
+      `Reset login password for ${target.name} and revoked old sessions.`,
+      target.id,
+      target.name
+    );
+
+    return { success: true };
+  };
+
+  const revokeStaffActiveSessions = async (
+    targetStaffId: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return { success: false, error: 'Only the Business Owner can revoke staff sessions.' };
+    }
+
+    const target = staff.find((s) => s.id === targetStaffId);
+    if (!target) {
+      return { success: false, error: 'Staff member not found.' };
+    }
+
+    await safeApiJsonFetch('/api/staff/revoke-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorIsOwner: isCurrentStaffOwner,
+        targetStaffId,
+      }),
+    });
+
+    const nextVer = (target.sessionVersion || 1) + 1;
+    setStaff((prev) =>
+      prev.map((s) => (s.id === targetStaffId ? { ...s, sessionVersion: nextVer } : s))
+    );
+
+    recordSensitiveStaffAudit(
+      'session_revoked',
+      'STAFF_SESSIONS_REVOKED',
+      `Revoked all active sessions for ${target.name} (Session v${nextVer}).`,
+      target.id,
+      target.name
+    );
+
+    return { success: true };
+  };
+
+  const removeStaffMemberAccess = async (
+    targetStaffId: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return { success: false, error: 'Only the Business Owner can remove staff access.' };
+    }
+
+    const target = staff.find((s) => s.id === targetStaffId);
+    if (!target) {
+      return { success: false, error: 'Staff member not found.' };
+    }
+    if (target.isOwner || target.role === 'owner') {
+      return { success: false, error: 'The Business Owner cannot be removed from their own business.' };
+    }
+
+    await safeApiJsonFetch('/api/staff/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        actorId: currentStaff.id,
+        actorName: currentStaff.name,
+        actorIsOwner: isCurrentStaffOwner,
+        targetStaffId,
+      }),
+    });
+
+    // Soft-remove staff access from active staff roster while preserving all historical invoices, sales, stock logs, and audit trails
+    setStaff((prev) => prev.filter((s) => s.id !== targetStaffId));
+    syncStaffCredentialToLocalFallback({
+      staffId: target.id,
+      name: target.name,
+      email: target.email,
+      phone: target.phone,
+      roles: target.roles || [target.role],
+      isOwner: false,
+      businessId: business.id,
+      businessName: business.name,
+      active: false,
+    });
+
+    recordSensitiveStaffAudit(
+      'staff_removed',
+      'STAFF_ACCESS_REMOVED',
+      `Removed business access for ${target.name} (+91 ${target.phone}). Historical invoices, sales, stock logs, and audit trails created by this staff member remain intact.`,
+      target.id,
+      target.name
+    );
+
+    return { success: true };
+  };
+
+  const transferBusinessOwnership = async (
+    targetStaffId: string,
+    confirmationPhrase: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!isCurrentStaffOwner) {
+      return { success: false, error: 'Only the current Business Owner can transfer ownership.' };
+    }
+    if (confirmationPhrase !== 'TRANSFER OWNERSHIP') {
+      return {
+        success: false,
+        error: 'Please type "TRANSFER OWNERSHIP" to confirm ownership transfer.',
+      };
+    }
+
+    const target = staff.find((s) => s.id === targetStaffId && s.active);
+    if (!target) {
+      return { success: false, error: 'Target staff member must be an active staff account.' };
+    }
+
+    await safeApiJsonFetch('/api/staff/transfer-ownership', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessId: business.id,
+        currentOwnerStaffId: currentStaff.id,
+        targetStaffId,
+        confirmationPhrase,
+      }),
+    });
+
+    const ownerMatrix = calculateEffectivePermissions(['owner'], {}, true);
+    const mgrMatrix = calculateEffectivePermissions(['manager', 'accountant'], {}, false);
+
+    setStaff((prev) =>
+      prev.map((s) => {
+        if (s.id === targetStaffId) {
+          return {
+            ...s,
+            isOwner: true,
+            role: 'owner',
+            roles: ['owner'],
+            permissionOverrides: {},
+            permissions: matrixToLegacyPermissions(ownerMatrix, true),
+          };
+        }
+        if (s.id === currentStaff.id) {
+          return {
+            ...s,
+            isOwner: false,
+            role: 'manager',
+            roles: ['manager', 'accountant'],
+            permissions: matrixToLegacyPermissions(mgrMatrix, false),
+          };
+        }
+        return s;
+      })
+    );
+
+    updateBusiness({ ownerName: target.name });
+    recordSensitiveStaffAudit(
+      'ownership_transferred',
+      'BUSINESS_OWNERSHIP_TRANSFERRED',
+      `Business ownership transferred from ${currentStaff.name} to ${target.name}.`,
+      target.id,
+      target.name
+    );
+
+    return { success: true };
   };
 
   // 11. Notifications
@@ -1783,6 +3340,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         customers,
         suppliers,
         invoices,
+        quotations,
         purchases,
         khata,
         expenses,
@@ -1815,6 +3373,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateSmtpSettings,
         createInvoice,
         cancelInvoice,
+        createQuotation,
+        updateQuotation,
+        updateQuotationStatus,
+        deleteQuotation,
+        duplicateQuotation,
+        convertQuotationToInvoice,
         addProduct,
         updateProduct,
         deleteProduct,
@@ -1835,6 +3399,18 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addStaff,
         updateStaff,
         setCurrentStaff,
+        isCurrentStaffOwner,
+        effectivePermissions,
+        hasPermission,
+        staffAuditLogs,
+        recordSensitiveStaffAudit,
+        createStaffWithCredentials,
+        updateStaffRolesAndPermissions,
+        toggleStaffActiveStatus,
+        resetStaffPasswordByOwner,
+        revokeStaffActiveSessions,
+        removeStaffMemberAccess,
+        transferBusinessOwnership,
         markNotificationRead,
         markAllNotificationsRead,
         updateBusiness,
@@ -1851,6 +3427,22 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         triggerManualSync,
         restoreFromFirebaseCloud,
         analytics,
+
+        // Premium Cart & Subscriptions
+        cart,
+        cartCount,
+        cartTotal,
+        addToCart,
+        updateCartItemQuantity,
+        removeFromCart,
+        clearCart,
+        isInCart,
+        isAddingToCart,
+        cartToast,
+        dismissCartToast,
+        refreshSubscriptionSummary,
+        updateActiveAddOnQuantity,
+        cancelActiveAddOn,
       }}
     >
       {children}

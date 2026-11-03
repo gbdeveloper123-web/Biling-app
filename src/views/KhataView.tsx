@@ -20,25 +20,33 @@ import {
   AlertCircle,
   Phone,
   FileSpreadsheet,
+  FileCheck,
+  BellRing,
+  Calendar,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Customer, KhataEntry } from '../types';
-import {
-  formatCurrency,
-  formatDate,
-  generateWhatsAppKhataReminderUrl,
-} from '../utils/formatters';
-import { celebrateTaskCompletion } from '../utils/motion';
+import { formatCurrency, formatDate } from '../utils/formatters';
+import { celebrateTaskCompletion, playCoinSound } from '../utils/motion';
 import { VyapariseText } from '../components/VyapariseLogo';
+import {
+  WhatsAppCommunicationModal,
+  WhatsAppModalInitialPayload,
+} from '../components/WhatsAppCommunicationModal';
+import { buildDueReminderCandidates, loadPartyDueDates } from '../utils/whatsappService';
 
 export const KhataView: React.FC = () => {
-  const { customers, khata, business, recordKhataEntry, t } = useShop();
+  const { customers, suppliers, invoices, purchases, khata, business, recordKhataEntry } = useShop();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDueOnly, setFilterDueOnly] = useState(false);
-  
+
   // Page toggle: null = Main Customers List; string = Dedicated Customer Statement Page
   const [selectedCustomerIdForStatement, setSelectedCustomerIdForStatement] = useState<string | null>(null);
+
+  // WhatsApp Communication Modal State
+  const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
+  const [whatsAppPayload, setWhatsAppPayload] = useState<WhatsAppModalInitialPayload | null>(null);
 
   // Modals
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -48,6 +56,30 @@ export const KhataView: React.FC = () => {
   const [actionAmount, setActionAmount] = useState<number | ''>('');
   const [actionNotes, setActionNotes] = useState('');
   const [actionMethod, setActionMethod] = useState<'cash' | 'upi' | 'bank_transfer'>('upi');
+  const [sendReceiptOnWhatsApp, setSendReceiptOnWhatsApp] = useState(true);
+
+  // Compute due dates for customers
+  const dueCandidatesMap = useMemo(() => {
+    const customDueDates = loadPartyDueDates();
+    const candidates = buildDueReminderCandidates({
+      customers,
+      suppliers,
+      invoices,
+      purchases,
+      customDueDates,
+    });
+    const map: Record<string, { dueDate: string; referenceNo: string; isOverdue: boolean }> = {};
+    candidates
+      .filter((c) => c.partyType === 'customer')
+      .forEach((c) => {
+        map[c.id] = {
+          dueDate: c.dueDate,
+          referenceNo: c.referenceInvoiceNo || 'Khata Balance',
+          isOverdue: c.status === 'overdue',
+        };
+      });
+    return map;
+  }, [customers, suppliers, invoices, purchases, isWhatsAppModalOpen]);
 
   // Filtered customer list
   const filteredCustomers = useMemo(() => {
@@ -96,30 +128,87 @@ export const KhataView: React.FC = () => {
     return { totalGiven, totalReceived };
   }, [customerEntries]);
 
+  // Open Customizable WhatsApp Reminder for a customer
+  const handleOpenCustomerReminder = (c: Customer) => {
+    const dueInfo = dueCandidatesMap[c.id];
+    setWhatsAppPayload({
+      tab: 'composer',
+      category: 'customer_reminder',
+      recipientType: 'customer',
+      recipientId: c.id,
+      recipientName: c.name,
+      recipientPhone: c.phone,
+      recipientGstin: c.gstin,
+      outstandingAmount: c.outstandingBalance,
+      dueDate: dueInfo?.dueDate || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
+      referenceNo: dueInfo?.referenceNo || 'KHATA-DUE',
+    });
+    setIsWhatsAppModalOpen(true);
+  };
+
+  // Open WhatsApp Payment Receipt PDF for a ledger entry or newly recorded payment
+  const handleOpenEntryReceiptPdf = (c: Customer, amountPaid: number, balanceAfter: number, dateIso: string, notes?: string) => {
+    const rcptNo = `RCPT-${Date.now().toString().slice(-6)}`;
+    setWhatsAppPayload({
+      tab: 'composer',
+      category: 'payment_receipt_pdf',
+      recipientType: 'customer',
+      recipientId: c.id,
+      recipientName: c.name,
+      recipientPhone: c.phone,
+      recipientGstin: c.gstin,
+      outstandingAmount: amountPaid,
+      referenceNo: rcptNo,
+      receiptData: {
+        receiptNo: rcptNo,
+        receiptDate: dateIso,
+        partyName: c.name,
+        partyPhone: c.phone,
+        partyGstin: c.gstin,
+        partyAddress: c.address,
+        partyType: 'customer',
+        amountPaid,
+        paymentMethod: actionMethod || 'upi',
+        referenceNo: dueCandidatesMap[c.id]?.referenceNo || 'Khata Account',
+        previousBalance: balanceAfter + amountPaid,
+        balanceAfter,
+        notes: notes || `Payment received by ${business.name}`,
+      },
+    });
+    setIsWhatsAppModalOpen(true);
+  };
+
   // Handle Receive Payment (Paisa Aaya)
   const handleReceivePayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCustomer || !actionAmount) return;
     const amt = Number(actionAmount);
     const newBal = Math.max(0, activeCustomer.outstandingBalance - amt);
+    const nowIso = new Date().toISOString();
+    const noteText = actionNotes || `Payment received via ${actionMethod.toUpperCase()}`;
 
     recordKhataEntry({
       partyType: 'customer',
       partyId: activeCustomer.id,
       partyName: activeCustomer.name,
       partyPhone: activeCustomer.phone,
-      date: new Date().toISOString(),
+      date: nowIso,
       type: 'payment_in',
       amount: amt,
       balanceAfter: newBal,
       referenceType: 'manual_payment',
-      notes: actionNotes || `Payment received via ${actionMethod.toUpperCase()}`,
+      notes: noteText,
     });
 
-    celebrateTaskCompletion('Payment received and credited to Khata!');
+    playCoinSound();
+    celebrateTaskCompletion(`Payment of ₹${amt.toLocaleString('en-IN')} received from ${activeCustomer.name}!`);
     setActionAmount('');
     setActionNotes('');
     setIsPaymentModalOpen(false);
+
+    if (sendReceiptOnWhatsApp) {
+      handleOpenEntryReceiptPdf(activeCustomer, amt, newBal, nowIso, noteText);
+    }
   };
 
   // Handle Give Udhaar (Paisa Gaya / Credit)
@@ -148,16 +237,6 @@ export const KhataView: React.FC = () => {
     setIsCreditModalOpen(false);
   };
 
-  const whatsAppReminderUrl = activeCustomer
-    ? generateWhatsAppKhataReminderUrl(
-        activeCustomer.phone,
-        activeCustomer.name,
-        activeCustomer.outstandingBalance,
-        business.name,
-        business.upiId
-      )
-    : '#';
-
   // Format accurate date & time
   const formatDateTime = (isoDate: string) => {
     try {
@@ -185,7 +264,7 @@ export const KhataView: React.FC = () => {
     csv += 'Date & Time,Type,Amount (INR),Balance After,Details / Notes\n';
 
     customerEntries.forEach((entry) => {
-      const typeStr = entry.type === 'payment_in' ? 'Paisa Aaya (Payment In)' : 'Paisa Gaya (Udhaar Given)';
+      const typeStr = entry.type === 'payment_in' ? 'Payment In (Received)' : 'Credit Given (Udhaar)';
       csv += `"${formatDateTime(entry.date)}","${typeStr}",${entry.amount.toFixed(2)},${entry.balanceAfter.toFixed(2)},"${entry.notes || ''}"\n`;
     });
 
@@ -206,9 +285,10 @@ export const KhataView: React.FC = () => {
   };
 
   // ==============================================================
-  // VIEW 2: DEDICATED CUSTOMER STATEMENT PAGE ("DUSRA PAGE")
+  // VIEW 2: DEDICATED CUSTOMER STATEMENT PAGE
   // ==============================================================
   if (selectedCustomerIdForStatement && activeCustomer) {
+    const activeDueInfo = dueCandidatesMap[activeCustomer.id];
     return (
       <div className="p-3 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-6 animate-in fade-in duration-150">
         {/* Top Navigation & Back Header */}
@@ -219,7 +299,7 @@ export const KhataView: React.FC = () => {
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#202B33] dark:hover:bg-[#2A3642] text-slate-800 dark:text-white text-xs font-bold transition shadow-2xs active:scale-95 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />
-              <span>Back to Customers (वापस जाएं)</span>
+              <span>Back to Customers</span>
             </button>
             <div>
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
@@ -236,7 +316,7 @@ export const KhataView: React.FC = () => {
               onClick={handleDownloadCsvStatement}
               className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer active:scale-95"
             >
-              <Download className="w-3.5 h-3.5" /> Download Statement
+              <Download className="w-3.5 h-3.5" /> Download CSV
             </button>
             <button
               onClick={handlePrintStatement}
@@ -255,11 +335,16 @@ export const KhataView: React.FC = () => {
                 {activeCustomer.name.substring(0, 1).toUpperCase()}
               </div>
               <div>
-                <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  {activeCustomer.name}
+                <h3 className="text-lg font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                  <span>{activeCustomer.name}</span>
                   {activeCustomer.outstandingBalance > 0 && (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                       Udhaar Due
+                    </span>
+                  )}
+                  {activeCustomer.outstandingBalance > 0 && activeDueInfo && (
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 flex items-center gap-1">
+                      <Calendar className="w-3 h-3" /> Due: {formatDate(activeDueInfo.dueDate)}
                     </span>
                   )}
                 </h3>
@@ -272,7 +357,7 @@ export const KhataView: React.FC = () => {
             {/* Current Net Balance */}
             <div className="text-left md:text-right bg-slate-50 dark:bg-[#202B33] p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shrink-0">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Net Outstanding Udhaar (कुल बकाया)
+                Net Outstanding Udhaar
               </span>
               <p className={`text-2xl font-black font-mono ${
                 activeCustomer.outstandingBalance > 0 ? 'text-rose-600' : 'text-emerald-600'
@@ -286,7 +371,7 @@ export const KhataView: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-4 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40">
               <span className="text-[11px] font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider block">
-                Total Udhaar Given (पैसा गया / कुल उधार)
+                Total Credit Given (Udhaar)
               </span>
               <p className="text-xl font-black text-rose-700 dark:text-rose-300 mt-1 font-mono">
                 {formatCurrency(statementStats.totalGiven || activeCustomer.totalPurchases)}
@@ -295,7 +380,7 @@ export const KhataView: React.FC = () => {
 
             <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40">
               <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider block">
-                Total Payment Received (पैसा आया / कुल भुगतान)
+                Total Payment Received
               </span>
               <p className="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-1 font-mono">
                 {formatCurrency(statementStats.totalReceived)}
@@ -313,7 +398,7 @@ export const KhataView: React.FC = () => {
               }}
               className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer"
             >
-              <ArrowDownLeft className="w-4 h-4" /> Record Payment (रुपये प्राप्त हुए)
+              <ArrowDownLeft className="w-4 h-4" /> Record Payment
             </button>
 
             <button
@@ -324,19 +409,8 @@ export const KhataView: React.FC = () => {
               }}
               className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer"
             >
-              <ArrowUpRight className="w-4 h-4" /> Give Udhaar (उधार दिया)
+              <ArrowUpRight className="w-4 h-4" /> Give Udhaar
             </button>
-
-            {activeCustomer.outstandingBalance > 0 && (
-              <a
-                href={whatsAppReminderUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2.5 bg-green-500 hover:bg-green-600 text-white rounded-xl text-xs font-bold shadow-xs active:scale-95 transition cursor-pointer"
-              >
-                <MessageSquare className="w-4 h-4" /> Send WhatsApp Reminder
-              </a>
-            )}
           </div>
         </div>
 
@@ -345,7 +419,7 @@ export const KhataView: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#DFE6E9] dark:border-[#2A3642] pb-3">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#0984E3]" />
-              Detailed Transaction History (लेखा-जोखा विवरण)
+              Detailed Transaction History
             </h4>
             <span className="text-xs font-mono text-slate-400">
               {customerEntries.length} Transactions
@@ -367,12 +441,12 @@ export const KhataView: React.FC = () => {
                       {isCredit ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                           <ArrowUpRight className="w-3.5 h-3.5 text-rose-600" />
-                          Udhaar Diya
+                          Credit Given
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                           <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
-                          Paisa Aaya
+                          Payment Received
                         </span>
                       )}
                       <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
@@ -400,11 +474,32 @@ export const KhataView: React.FC = () => {
                       </div>
                     </div>
 
-                    {entry.notes && (
-                      <p className="text-[11px] text-slate-500 italic px-1">
-                        Note: {entry.notes}
-                      </p>
-                    )}
+                    <div className="flex items-center justify-between">
+                      {entry.notes ? (
+                        <p className="text-[11px] text-slate-500 italic px-1">
+                          Note: {entry.notes}
+                        </p>
+                      ) : (
+                        <span />
+                      )}
+
+                      {!isCredit && (
+                        <button
+                          onClick={() =>
+                            handleOpenEntryReceiptPdf(
+                              activeCustomer,
+                              entry.amount,
+                              entry.balanceAfter,
+                              entry.date,
+                              entry.notes
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileCheck className="w-3 h-3" /> Send Receipt PDF
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -413,20 +508,21 @@ export const KhataView: React.FC = () => {
 
           {/* Desktop Table (hidden md:block) */}
           <div className="hidden md:block overflow-x-auto -mx-1 sm:mx-0">
-            <table className="w-full text-xs text-left min-w-[620px]">
+            <table className="w-full text-xs text-left min-w-[680px]">
               <thead>
                 <tr className="border-b border-[#DFE6E9] dark:border-[#2A3642] text-[11px] font-bold text-slate-400 uppercase bg-slate-50 dark:bg-[#202B33]">
-                  <th className="py-2.5 px-3">Date & Time (तारीख व समय)</th>
+                  <th className="py-2.5 px-3">Date & Time</th>
                   <th className="py-2.5 px-3">Transaction Type</th>
-                  <th className="py-2.5 px-3 text-right">Amount (रकम)</th>
-                  <th className="py-2.5 px-3 text-right">Balance (बकाया)</th>
+                  <th className="py-2.5 px-3 text-right">Amount</th>
+                  <th className="py-2.5 px-3 text-right">Balance After</th>
                   <th className="py-2.5 px-3">Details / Notes</th>
+                  <th className="py-2.5 px-3 text-right">Receipt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {customerEntries.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400">
+                    <td colSpan={6} className="py-12 text-center text-slate-400">
                       No khata entries recorded for this customer yet.
                     </td>
                   </tr>
@@ -445,12 +541,12 @@ export const KhataView: React.FC = () => {
                           {isCredit ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                               <ArrowUpRight className="w-3.5 h-3.5 text-rose-600" />
-                              Paisa Gaya / Udhaar Diya
+                              Credit Given (Udhaar)
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                               <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
-                              Paisa Aaya (Payment Received)
+                              Payment Received
                             </span>
                           )}
                         </td>
@@ -468,8 +564,32 @@ export const KhataView: React.FC = () => {
                         </td>
 
                         {/* Notes */}
-                        <td className="py-3 px-3 text-slate-500 max-w-[200px] truncate">
+                        <td className="py-3 px-3 text-slate-500 max-w-[180px] truncate">
                           {entry.notes || '-'}
+                        </td>
+
+                        {/* Receipt PDF Action */}
+                        <td className="py-3 px-3 text-right">
+                          {!isCredit ? (
+                            <button
+                              onClick={() =>
+                                handleOpenEntryReceiptPdf(
+                                  activeCustomer,
+                                  entry.amount,
+                                  entry.balanceAfter,
+                                  entry.date,
+                                  entry.notes
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold transition cursor-pointer"
+                              title="Send Payment Receipt PDF via WhatsApp"
+                            >
+                              <FileCheck className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Receipt PDF</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-300 dark:text-slate-700">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -498,7 +618,7 @@ export const KhataView: React.FC = () => {
             <div className="bg-white dark:bg-[#182026] rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xl p-6 w-full max-w-md animate-modal-pop">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1 flex items-center gap-1.5">
                 <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
-                Record Payment (रुपये प्राप्त हुए)
+                Record Payment
               </h3>
               <p className="text-xs text-slate-400 mb-4">
                 Record payment received from {activeCustomer.name}
@@ -507,7 +627,7 @@ export const KhataView: React.FC = () => {
               <form onSubmit={handleReceivePayment} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Amount Received (रकम ₹) *
+                    Amount Received (₹) *
                   </label>
                   <input
                     type="number"
@@ -530,7 +650,7 @@ export const KhataView: React.FC = () => {
                         key={m}
                         type="button"
                         onClick={() => setActionMethod(m)}
-                        className={`py-1.5 text-xs font-bold rounded-lg border transition uppercase ${
+                        className={`py-1.5 text-xs font-bold rounded-lg border transition uppercase cursor-pointer ${
                           actionMethod === m
                             ? 'bg-emerald-600 text-white border-emerald-600'
                             : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -559,13 +679,13 @@ export const KhataView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsPaymentModalOpen(false)}
-                    className="w-1/2 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
+                    className="w-1/2 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="w-1/2 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl"
+                    className="w-1/2 py-2 text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl cursor-pointer"
                   >
                     Save Payment
                   </button>
@@ -581,7 +701,7 @@ export const KhataView: React.FC = () => {
             <div className="bg-white dark:bg-[#182026] rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xl p-6 w-full max-w-md animate-modal-pop">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1 flex items-center gap-1.5">
                 <ArrowUpRight className="w-4 h-4 text-rose-600" />
-                Give Udhaar (उधार दिया / Paisa Gaya)
+                Give Udhaar (Credit Entry)
               </h3>
               <p className="text-xs text-slate-400 mb-4">
                 Add new credit entry for {activeCustomer.name}
@@ -590,7 +710,7 @@ export const KhataView: React.FC = () => {
               <form onSubmit={handleGiveCredit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Credit Amount (उधार रकम ₹) *
+                    Credit Amount (₹) *
                   </label>
                   <input
                     type="number"
@@ -620,13 +740,13 @@ export const KhataView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsCreditModalOpen(false)}
-                    className="w-1/2 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl"
+                    className="w-1/2 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="w-1/2 py-2 text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 rounded-xl"
+                    className="w-1/2 py-2 text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 rounded-xl cursor-pointer"
                   >
                     Save Udhaar
                   </button>
@@ -635,6 +755,18 @@ export const KhataView: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* WhatsApp Communication & PDF Modal */}
+        <WhatsAppCommunicationModal
+          isOpen={isWhatsAppModalOpen}
+          onClose={() => setIsWhatsAppModalOpen(false)}
+          business={business}
+          customers={customers}
+          suppliers={suppliers}
+          invoices={invoices}
+          purchases={purchases}
+          initialPayload={whatsAppPayload}
+        />
       </div>
     );
   }
@@ -649,26 +781,29 @@ export const KhataView: React.FC = () => {
         <div>
           <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <BookOpen className="w-5 sm:w-6 h-5 sm:h-6 text-amber-600" />
-            Digital Khata / Udhaar Register (ग्राहक खाता बुक)
+            Digital Khata / Udhaar Register
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Click on any customer name to open their complete ledger statement with accurate timestamps.
+            Click on any customer to view their ledger statement, credit entries, and payment history.
           </p>
         </div>
 
-        {/* Global Summary Badge */}
-        <div className="flex items-center gap-3 p-3 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-900/60">
-          <div>
-            <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider block">
-              Total Customer Udhaar
+        <div className="flex flex-wrap items-center gap-2.5">
+
+          {/* Global Summary Badge */}
+          <div className="flex items-center gap-3 p-2.5 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-900/60">
+            <div>
+              <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider block">
+                Total Customer Udhaar
+              </span>
+              <p className="text-sm sm:text-base font-bold text-amber-700 dark:text-amber-300 font-mono">
+                {formatCurrency(totalDuesAll)}
+              </p>
+            </div>
+            <span className="text-xs px-2.5 py-1 bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 rounded-xl font-bold">
+              {customersWithDues.length} Due
             </span>
-            <p className="text-base sm:text-lg font-bold text-amber-700 dark:text-amber-300 font-mono">
-              {formatCurrency(totalDuesAll)}
-            </p>
           </div>
-          <span className="text-xs px-2.5 py-1 bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 rounded-xl font-bold">
-            {customersWithDues.length} Parties Due
-          </span>
         </div>
       </div>
 
@@ -710,6 +845,7 @@ export const KhataView: React.FC = () => {
         ) : (
           filteredCustomers.map((c) => {
             const hasDue = c.outstandingBalance > 0;
+            const dueInfo = dueCandidatesMap[c.id];
             return (
               <div
                 key={c.id}
@@ -733,9 +869,16 @@ export const KhataView: React.FC = () => {
                     </div>
 
                     {hasDue ? (
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
-                        Due
-                      </span>
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                          Due
+                        </span>
+                        {dueInfo && (
+                          <span className="text-[9px] font-mono text-slate-500">
+                            Due: {formatDate(dueInfo.dueDate)}
+                          </span>
+                        )}
+                      </div>
                     ) : (
                       <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                         Clear
@@ -744,7 +887,7 @@ export const KhataView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="pt-3 mt-3 border-t border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between">
+                <div className="pt-3 mt-3 border-t border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between gap-2">
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">
                       Balance Udhaar
@@ -754,9 +897,15 @@ export const KhataView: React.FC = () => {
                     </p>
                   </div>
 
-                  <span className="text-xs font-bold text-[#0984E3] dark:text-[#00CEC9] flex items-center gap-1 group-hover:translate-x-1 transition">
-                    View Statement <ChevronRight className="w-4 h-4" />
-                  </span>
+                  <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      onClick={() => setSelectedCustomerIdForStatement(c.id)}
+                      className="text-xs font-bold text-[#0984E3] dark:text-[#00CEC9] flex items-center gap-0.5 group-hover:translate-x-0.5 transition cursor-pointer"
+                    >
+                      <span>Statement</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -772,6 +921,19 @@ export const KhataView: React.FC = () => {
           <span>and powered by <span className="text-[#E17055] font-black">GOLDEN BAZAAR</span></span>
         </div>
       </div>
+
+      {/* WhatsApp Communication & Automation Modal */}
+      <WhatsAppCommunicationModal
+        isOpen={isWhatsAppModalOpen}
+        onClose={() => setIsWhatsAppModalOpen(false)}
+        business={business}
+        customers={customers}
+        suppliers={suppliers}
+        invoices={invoices}
+        purchases={purchases}
+        initialPayload={whatsAppPayload}
+      />
     </div>
   );
 };
+

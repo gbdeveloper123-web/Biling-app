@@ -499,8 +499,20 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
   // Quick Demo Autofills
   const fillDemoMerchant = () => {
-    setLoginIdentifier('admin@vyaprix.com');
+    setLoginIdentifier('9820123456');
     setLoginPassword('Vyaprix@2026');
+    setErrorMsg(null);
+  };
+
+  const fillDemoStaffManager = () => {
+    setLoginIdentifier('9820556677');
+    setLoginPassword('Staff@123');
+    setErrorMsg(null);
+  };
+
+  const fillDemoStaffCashier = () => {
+    setLoginIdentifier('9820778899');
+    setLoginPassword('Staff@123');
     setErrorMsg(null);
   };
 
@@ -546,7 +558,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <div className="text-left">
               <VyapariseText size="sm" />
               <p className="text-[10px] font-bold text-[#0088FF] dark:text-[#00D4FF] tracking-wide leading-tight">
-                HAR BUSINESS KI UDAAN
+                SMART BUSINESS BILLING &amp; POS
               </p>
             </div>
           </div>
@@ -621,17 +633,31 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </div>
 
                 {/* Quick Demo Pre-fill Helper */}
-                <div className="py-1.5 px-2.5 rounded-xl bg-[#F5F6FA] dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between gap-2 text-[11px]">
+                <div className="py-1.5 px-2.5 rounded-xl bg-[#F5F6FA] dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                   <span className="font-bold text-[#636E72] dark:text-[#B2BEC3]">
-                    Demo Autofill:
+                    Quick Login:
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
                       onClick={fillDemoMerchant}
-                      className="px-2 py-0.5 rounded-lg bg-[#0984E3]/10 hover:bg-[#0984E3]/20 text-[#0984E3] dark:text-[#00CEC9] font-bold transition cursor-pointer text-[11px]"
+                      className="px-2 py-0.5 rounded-lg bg-[#0984E3]/10 hover:bg-[#0984E3]/20 text-[#0984E3] dark:text-[#00CEC9] font-bold transition cursor-pointer text-[10px]"
                     >
-                      Store Merchant
+                      Owner
+                    </button>
+                    <button
+                      type="button"
+                      onClick={fillDemoStaffManager}
+                      className="px-2 py-0.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-600 dark:text-purple-400 font-bold transition cursor-pointer text-[10px]"
+                    >
+                      Staff (Mgr+Acct)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={fillDemoStaffCashier}
+                      className="px-2 py-0.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-bold transition cursor-pointer text-[10px]"
+                    >
+                      Staff (Cashier+Inv)
                     </button>
                   </div>
                 </div>

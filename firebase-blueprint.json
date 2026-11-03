@@ -119,6 +119,58 @@
         }
       },
       "required": ["id", "merchantId", "productId", "barcodeValue", "barcodeFormat"]
+    },
+    "TemplateEntitlement": {
+      "title": "TemplateEntitlement",
+      "description": "Cryptographically signed template unlock authorization per business",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "templateId": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked", "pending"] },
+        "grantedAt": { "type": "string" },
+        "expiresAt": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "grantType": { "type": "string", "enum": ["purchase", "promotional", "admin_override"] },
+        "verificationSignature": { "type": "string" },
+        "grantedBy": { "type": "string" },
+        "grantReason": { "type": "string" }
+      },
+      "required": ["id", "businessId", "templateId", "status", "grantedAt", "expiresAt"]
+    },
+    "TemplateOrder": {
+      "title": "TemplateOrder",
+      "description": "Server-verified payment transaction log for invoice template unlocks",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "templateId": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string" },
+        "gateway": { "type": "string" },
+        "gatewayPaymentId": { "type": "string" },
+        "signature": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "success", "failed", "tampered"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "businessId", "templateId", "amount", "status"]
+    },
+    "SuperAdminAuditLog": {
+      "title": "SuperAdminAuditLog",
+      "description": "Immutable audit trail for template pricing, promotional grants, revocations, and suspicious attempts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "actorEmail", "action", "timestamp"]
     }
   },
   "firestore": {
@@ -137,6 +189,18 @@
     "/merchants/{merchantId}/barcodeHistory/{barcodeId}": {
       "schema": "BarcodeHistory",
       "description": "Merchant product barcode history and audit trail"
+    },
+    "/merchants/{merchantId}/templateEntitlements/{entitlementId}": {
+      "schema": "TemplateEntitlement",
+      "description": "Business template unlock authorizations"
+    },
+    "/merchants/{merchantId}/templateOrders/{orderId}": {
+      "schema": "TemplateOrder",
+      "description": "Merchant template purchase orders"
+    },
+    "/superadmin_audit_logs/{logId}": {
+      "schema": "SuperAdminAuditLog",
+      "description": "Audit trail of super admin template operations and security alerts"
     }
   }
 }

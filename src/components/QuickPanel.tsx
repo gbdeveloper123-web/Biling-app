@@ -11,6 +11,7 @@ import {
   TrendingDown,
   Sparkles,
   Share2,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { formatCurrency, formatDate, generateWhatsAppKhataReminderUrl } from '../utils/formatters';
@@ -58,6 +59,26 @@ export const QuickPanel: React.FC<Props> = ({ onOpenQuickAdd, onOpenAddProduct }
                 New Invoice
               </p>
               <p className="text-[9px] text-[#636E72] dark:text-[#B2BEC3]">Fast POS bill</p>
+            </div>
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveView('quotations');
+              setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('vyaparise_open_create_quotation'));
+              }, 80);
+            }}
+            className="flex items-center gap-2 p-2.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-left transition group active:scale-95"
+          >
+            <div className="p-1.5 rounded-lg bg-indigo-600 text-white shadow-2xs">
+              <FileSpreadsheet className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-[11px] font-bold text-[#2D3436] dark:text-white group-hover:text-indigo-600">
+                New Quotation
+              </p>
+              <p className="text-[9px] text-[#636E72] dark:text-[#B2BEC3]">Estimate / PI</p>
             </div>
           </button>
 

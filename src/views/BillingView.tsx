@@ -31,6 +31,7 @@ import {
   IndianRupee,
   UtensilsCrossed,
   Barcode,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import {
@@ -64,6 +65,7 @@ import {
   playClickSound,
   playBarcodeSuccessSound,
   playBarcodeErrorSound,
+  playSuccessStampSound,
   triggerHaptic,
 } from '../utils/motion';
 
@@ -75,8 +77,11 @@ export const BillingView: React.FC = () => {
     updateBusiness,
     products,
     customers,
+    quotations,
     createInvoice,
+    createQuotation,
     setSelectedInvoiceForPrint,
+    setActiveView,
     addCustomer,
     addProduct,
     barcodeScannerEnabled,
@@ -807,7 +812,8 @@ export const BillingView: React.FC = () => {
 
       setLastCreatedInvoice(created);
       setIsSuccessModal(true);
-      celebrateTaskCompletion('Invoice generated successfully!');
+      playSuccessStampSound();
+      celebrateTaskCompletion(`Invoice #${created.invoiceNo} generated & saved successfully!`);
 
       // Automatically trigger invoice print modal if 'Print after saving' is enabled
       if (printAfterSaving) {
@@ -816,6 +822,72 @@ export const BillingView: React.FC = () => {
     } catch (err: any) {
       alert('Failed to generate invoice: ' + (err.message || 'Unknown error'));
     }
+  };
+
+  // Save current POS Cart directly as a Quotation / Estimate (without deducting stock)
+  const handleSaveCartAsQuotation = () => {
+    if (items.length === 0) return;
+    playClickSound();
+
+    let customerId = '';
+    let customerName = 'Walk-in Customer';
+    let customerPhone = '';
+    let customerGstin = '';
+    let customerAddress = '';
+    let customerStateCode = business.stateCode;
+
+    if (customerMode !== 'walk_in' && activeCustomer) {
+      customerId = activeCustomer.id === 'new_temp' ? '' : activeCustomer.id;
+      customerName = activeCustomer.name || 'Prospective Customer';
+      customerPhone = activeCustomer.phone || '';
+      customerGstin = activeCustomer.gstin || '';
+      customerAddress = (activeCustomer as any).address || '';
+      customerStateCode = (activeCustomer as any).stateCode || business.stateCode;
+    }
+
+    const qNo = `QTN-2026-${101 + quotations.length}`;
+    const nowIso = new Date().toISOString();
+    const validIso = new Date(Date.now() + 15 * 86400000).toISOString();
+
+    const createdQtn = createQuotation({
+      quotationNo: qNo,
+      documentType: 'quotation',
+      quotationDate: nowIso,
+      validUntil: validIso,
+      validityDays: 15,
+      customerId,
+      customerName,
+      customerPhone: customerPhone || undefined,
+      customerGstin: customerGstin || undefined,
+      customerAddress: customerAddress || undefined,
+      customerStateCode,
+      subject: `POS Quotation (${items.length} items)`,
+      items: calculation.computedItems,
+      subtotal: calculation.grossSubtotal,
+      itemDiscountTotal: calculation.itemDiscountsTotal,
+      billDiscountMode,
+      billDiscountValue: Number(billDiscountValue) || 0,
+      billDiscountAmount: calculation.billDiscountAmount,
+      otherCharges: calculation.otherCharges,
+      discount: calculation.totalDiscount,
+      taxableAmount: calculation.taxableAmount,
+      isInterState,
+      cgstAmount: calculation.cgstAmount,
+      sgstAmount: calculation.sgstAmount,
+      igstAmount: calculation.igstAmount,
+      roundOff: calculation.roundOff,
+      grandTotal: calculation.grandTotal,
+      status: 'sent',
+      notes: notes || 'Saved as Quotation from Quick Billing POS.',
+      terms:
+        '1. Prices valid for 15 days from quotation date.\n2. Stock subject to availability at the time of final billing.',
+    });
+
+    celebrateTaskCompletion(
+      `Saved Cart as Quotation #${createdQtn.quotationNo} (${formatCurrency(createdQtn.grandTotal)})!`
+    );
+    handleStartNewBill();
+    setActiveView('quotations');
   };
 
   // Reset for New Bill and return to Quick Billing 1st Page (Step 1)
@@ -893,6 +965,16 @@ export const BillingView: React.FC = () => {
           <span className="hidden md:inline text-[11px] font-bold text-slate-500 dark:text-slate-400">
             {business.name} • GSTIN: <span className="font-mono text-slate-700 dark:text-slate-300">{business.gstin || 'None'}</span>
           </span>
+
+          <button
+            type="button"
+            onClick={() => setActiveView('quotations')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-[#0984E3] dark:text-[#00CEC9] text-xs font-bold hover:bg-blue-100/70 transition cursor-pointer"
+            title="Open Quotations, Estimates & Proforma Invoices"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Quotations ({quotations.length})</span>
+          </button>
 
           {/* Print After Saving Toggle */}
           <button
@@ -1655,6 +1737,17 @@ export const BillingView: React.FC = () => {
                       >
                         <Printer className={`w-3.5 h-3.5 ${printAfterSaving ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
                         <span>Print: {printAfterSaving ? 'ON' : 'OFF'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleSaveCartAsQuotation}
+                        disabled={items.length === 0}
+                        className="px-3.5 py-2.5 rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 text-[#0984E3] dark:text-[#00CEC9] font-bold text-xs flex items-center gap-1.5 transition disabled:opacity-40 cursor-pointer"
+                        title="Save current cart as a Quotation / Price Estimate without deducting stock"
+                      >
+                        <FileSpreadsheet className="w-4 h-4" />
+                        <span>Save as Quote</span>
                       </button>
 
                       <button

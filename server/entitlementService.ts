@@ -5,23 +5,27 @@ import {
   EntitlementCheckResult,
   FEATURE_METADATA,
 } from '../src/types/entitlement';
-import { findUserByIdentifier, validateSession } from './authService';
-import { tenantBusinesses, plansConfig } from './superAdminService';
+import { findUserByIdentifier, validateSession, getStaffListForBusiness } from './authService';
+import {
+  tenantBusinesses,
+  plansConfig,
+  getComputedAddOnTotalsForBusiness,
+} from './superAdminService';
 
 // Plan entitlement map
 export const PLAN_ENTITLEMENTS: Record<SubscriptionPlanId, EntitlementFeature[]> = {
   free: ['barcode_scan'],
-  starter: ['barcode_scan', 'whatsapp_reminders', 'ai_usage'],
-  business: [
+  starter: ['barcode_scan', 'whatsapp_reminders', 'gst_filing'],
+  pro: [
     'barcode_scan',
     'whatsapp_reminders',
     'ai_usage',
     'gst_filing',
-    'multi_branch',
     'advanced_reports',
     'multi_user_rbac',
+    'custom_branding',
   ],
-  pro: [
+  business: [
     'barcode_scan',
     'whatsapp_reminders',
     'ai_usage',
@@ -43,61 +47,87 @@ export const PLAN_ENTITLEMENTS: Record<SubscriptionPlanId, EntitlementFeature[]>
   ],
 };
 
-// Plan limits map
+// Final exact plan limits map (fallback if not found in plansConfig)
 export const PLAN_LIMITS: Record<
   SubscriptionPlanId,
   {
+    ownerCount: number;
+    includedStaff: number;
+    baseProducts: number;
     maxInvoicesPerMonth: number;
-    maxAiRequestsPerMonth: number;
+    maxPurchasesPerMonth: number;
     maxBranches: number;
-    maxStaffUsers: number;
     maxWarehouses: number;
+    planAiRequestsPerMonth: number;
+    aiUnlimited: boolean;
   }
 > = {
   free: {
-    maxInvoicesPerMonth: 30,
-    maxAiRequestsPerMonth: 0,
+    ownerCount: 1,
+    includedStaff: 0,
+    baseProducts: 1200,
+    maxInvoicesPerMonth: 1000,
+    maxPurchasesPerMonth: 1000,
     maxBranches: 1,
-    maxStaffUsers: 1,
     maxWarehouses: 1,
+    planAiRequestsPerMonth: 0,
+    aiUnlimited: false,
   },
   starter: {
-    maxInvoicesPerMonth: 0, // 0 = unlimited
-    maxAiRequestsPerMonth: 50,
+    ownerCount: 1,
+    includedStaff: 0,
+    baseProducts: 1200,
+    maxInvoicesPerMonth: 1000,
+    maxPurchasesPerMonth: 1000,
     maxBranches: 1,
-    maxStaffUsers: 2,
     maxWarehouses: 1,
-  },
-  business: {
-    maxInvoicesPerMonth: 0,
-    maxAiRequestsPerMonth: 250,
-    maxBranches: 2,
-    maxStaffUsers: 5,
-    maxWarehouses: 2,
+    planAiRequestsPerMonth: 0,
+    aiUnlimited: false,
   },
   pro: {
-    maxInvoicesPerMonth: 0,
-    maxAiRequestsPerMonth: 1000,
-    maxBranches: 5,
-    maxStaffUsers: 15,
-    maxWarehouses: 5,
+    ownerCount: 1,
+    includedStaff: 2,
+    baseProducts: 2500,
+    maxInvoicesPerMonth: 5000,
+    maxPurchasesPerMonth: 5000,
+    maxBranches: 1,
+    maxWarehouses: 1,
+    planAiRequestsPerMonth: 100,
+    aiUnlimited: false,
+  },
+  business: {
+    ownerCount: 1,
+    includedStaff: 9,
+    baseProducts: 10000,
+    maxInvoicesPerMonth: 25000,
+    maxPurchasesPerMonth: 10000,
+    maxBranches: 3,
+    maxWarehouses: 3,
+    planAiRequestsPerMonth: 0,
+    aiUnlimited: true,
   },
   enterprise: {
-    maxInvoicesPerMonth: 0,
-    maxAiRequestsPerMonth: 5000,
+    ownerCount: 1,
+    includedStaff: 100,
+    baseProducts: 100000,
+    maxInvoicesPerMonth: 100000,
+    maxPurchasesPerMonth: 100000,
     maxBranches: 25,
-    maxStaffUsers: 100,
     maxWarehouses: 25,
+    planAiRequestsPerMonth: 0,
+    aiUnlimited: true,
   },
 };
 
-// In-memory usage tracker per business ID (invoices, AI requests, etc.)
+// In-memory usage tracker per business ID (invoices, purchases, AI requests, etc.)
 const businessUsageMap: Map<
   string,
   {
     invoicesThisMonth: number;
+    purchasesThisMonth: number;
     aiRequestsThisMonth: number;
     monthKey: string;
+    processedAiRequestIds: Set<string>;
   }
 > = new Map();
 
@@ -106,39 +136,212 @@ function getCurrentMonthKey(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function getNextMonthlyResetDate(): string {
+  const now = new Date();
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0);
+  return nextMonth.toISOString();
+}
+
 export function getBusinessUsage(businessId: string) {
   const currentMonth = getCurrentMonthKey();
   let usage = businessUsageMap.get(businessId);
   if (!usage || usage.monthKey !== currentMonth) {
-    // Reset counter on month rollover
+    const tenant = tenantBusinesses.find((b) => b.id === businessId);
     usage = {
-      invoicesThisMonth: 0,
-      aiRequestsThisMonth: 0,
+      invoicesThisMonth: tenant?.stats?.invoicesCount || 12,
+      purchasesThisMonth: 5,
+      aiRequestsThisMonth: tenant?.stats?.aiRequestsCount || 4,
       monthKey: currentMonth,
+      processedAiRequestIds: new Set<string>(),
     };
     businessUsageMap.set(businessId, usage);
   }
   return usage;
 }
 
-export function recordAiUsage(businessId: string): { allowed: boolean; used: number; limit: number } {
+export function getEffectiveLimitsForBusiness(businessId: string, overridePlan?: SubscriptionPlanId) {
   const tenant = tenantBusinesses.find((b) => b.id === businessId);
-  const plan = tenant?.plan || 'free';
-  const limit = PLAN_LIMITS[plan]?.maxAiRequestsPerMonth ?? 0;
+  const plan: SubscriptionPlanId = overridePlan || (tenant?.plan as SubscriptionPlanId) || 'business';
+  const livePlanCfg = plansConfig.find((p) => p.id === plan);
+  const fallback = PLAN_LIMITS[plan] || PLAN_LIMITS.starter;
+  const addonTotals = getComputedAddOnTotalsForBusiness(businessId);
+
+  const ownerCount = 1;
+  const includedStaff = livePlanCfg?.includedStaff ?? fallback.includedStaff;
+  const additionalPaidStaff = addonTotals.additionalPaidStaff;
+  const maxStaffUsers = includedStaff + additionalPaidStaff;
+
+  const baseProducts = livePlanCfg?.productLimit ?? fallback.baseProducts;
+  const additionalProductUnits = addonTotals.additionalProductUnits;
+  const additionalProducts = addonTotals.additionalProducts;
+  const maxProducts = baseProducts + additionalProducts;
+
+  const maxInvoicesPerMonth = livePlanCfg?.invoiceLimitPerMonth ?? fallback.maxInvoicesPerMonth;
+  const maxPurchasesPerMonth = livePlanCfg?.purchaseLimitPerMonth ?? fallback.maxPurchasesPerMonth;
+  const maxBranches = livePlanCfg?.branchLimit ?? fallback.maxBranches;
+
+  const aiUnlimited = livePlanCfg?.aiUnlimited ?? fallback.aiUnlimited;
+  const planAiRequestsPerMonth = livePlanCfg?.aiRequestsLimitPerMonth ?? fallback.planAiRequestsPerMonth;
+  const addonAiUnits = addonTotals.addonAiUnits;
+  const addonAiRequestsPerMonth = addonTotals.addonAiRequestsPerMonth;
+  const maxAiRequestsPerMonth = aiUnlimited ? 0 : planAiRequestsPerMonth + addonAiRequestsPerMonth;
+
+  return {
+    ownerCount,
+    includedStaff,
+    additionalPaidStaff,
+    maxStaffUsers,
+    baseProducts,
+    additionalProductUnits,
+    additionalProducts,
+    maxProducts,
+    maxInvoicesPerMonth,
+    maxPurchasesPerMonth,
+    customersUnlimited: true as const,
+    suppliersUnlimited: true as const,
+    storageDisplay: 'No fixed customer-facing limit',
+    maxBranches,
+    maxWarehouses: maxBranches,
+    planAiRequestsPerMonth,
+    addonAiUnits,
+    addonAiRequestsPerMonth,
+    maxAiRequestsPerMonth,
+    aiUnlimited,
+  };
+}
+
+export function recordAiUsage(
+  businessId: string,
+  requestId?: string
+): { allowed: boolean; used: number; limit: number; aiUnlimited?: boolean } {
+  const limits = getEffectiveLimitsForBusiness(businessId);
   const usage = getBusinessUsage(businessId);
 
-  // If plan has limit > 0 and already reached
-  if (limit > 0 && usage.aiRequestsThisMonth >= limit) {
-    return { allowed: false, used: usage.aiRequestsThisMonth, limit };
+  // Idempotency protection: do not double-deduct retries
+  if (requestId && usage.processedAiRequestIds.has(requestId)) {
+    return {
+      allowed: true,
+      used: usage.aiRequestsThisMonth,
+      limit: limits.maxAiRequestsPerMonth,
+      aiUnlimited: limits.aiUnlimited,
+    };
   }
 
-  // Increment usage
+  if (limits.aiUnlimited) {
+    usage.aiRequestsThisMonth += 1;
+    if (requestId) usage.processedAiRequestIds.add(requestId);
+    return {
+      allowed: true,
+      used: usage.aiRequestsThisMonth,
+      limit: 0,
+      aiUnlimited: true,
+    };
+  }
+
+  const limit = limits.maxAiRequestsPerMonth;
+  if (limit <= 0 || usage.aiRequestsThisMonth >= limit) {
+    return {
+      allowed: false,
+      used: usage.aiRequestsThisMonth,
+      limit,
+      aiUnlimited: false,
+    };
+  }
+
   usage.aiRequestsThisMonth += 1;
-  return { allowed: true, used: usage.aiRequestsThisMonth, limit };
+  if (requestId) usage.processedAiRequestIds.add(requestId);
+  return {
+    allowed: true,
+    used: usage.aiRequestsThisMonth,
+    limit,
+    aiUnlimited: false,
+  };
+}
+
+export function checkResourceLimit(
+  businessId: string,
+  resourceType: 'products' | 'staff' | 'invoices' | 'purchases' | 'ai',
+  currentCount?: number
+): {
+  allowed: boolean;
+  used: number;
+  limit: number;
+  percentage: number;
+  warningLevel: 'none' | '80' | '90' | '100';
+  message?: string;
+} {
+  const limits = getEffectiveLimitsForBusiness(businessId);
+  const usage = getBusinessUsage(businessId);
+  const staffList = getStaffListForBusiness(businessId);
+  const nonOwnerStaffCount = staffList.filter((s) => !s.isOwner && s.status !== 'removed').length;
+
+  let used = 0;
+  let limit = 0;
+  let label = '';
+
+  switch (resourceType) {
+    case 'products':
+      used = currentCount !== undefined ? currentCount : 12;
+      limit = limits.maxProducts;
+      label = 'Products';
+      break;
+    case 'staff':
+      used = currentCount !== undefined ? currentCount : nonOwnerStaffCount;
+      limit = limits.maxStaffUsers;
+      label = 'Staff accounts';
+      break;
+    case 'invoices':
+      used = currentCount !== undefined ? currentCount : usage.invoicesThisMonth;
+      limit = limits.maxInvoicesPerMonth;
+      label = 'Monthly sales invoices';
+      break;
+    case 'purchases':
+      used = currentCount !== undefined ? currentCount : usage.purchasesThisMonth;
+      limit = limits.maxPurchasesPerMonth;
+      label = 'Monthly purchase entries';
+      break;
+    case 'ai':
+      if (limits.aiUnlimited) {
+        return {
+          allowed: true,
+          used: usage.aiRequestsThisMonth,
+          limit: 0,
+          percentage: 0,
+          warningLevel: 'none',
+        };
+      }
+      used = currentCount !== undefined ? currentCount : usage.aiRequestsThisMonth;
+      limit = limits.maxAiRequestsPerMonth;
+      label = 'Monthly AI Assistant requests';
+      break;
+  }
+
+  const percentage = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 100;
+  const allowed = limit > 0 && used < limit;
+  let warningLevel: 'none' | '80' | '90' | '100' = 'none';
+  if (!allowed || percentage >= 100) warningLevel = '100';
+  else if (percentage >= 90) warningLevel = '90';
+  else if (percentage >= 80) warningLevel = '80';
+
+  let message: string | undefined;
+  if (!allowed) {
+    message = `${label} limit reached (${used}/${limit}). Upgrade your plan or purchase an Add-on to continue.`;
+  } else if (warningLevel === '90' || warningLevel === '80') {
+    message = `You have used ${percentage}% (${used}/${limit}) of your ${label.toLowerCase()} allowance.`;
+  }
+
+  return {
+    allowed,
+    used,
+    limit,
+    percentage,
+    warningLevel,
+    message,
+  };
 }
 
 /**
- * Generates official custom claims for a user based on their identity and subscription plan.
+ * Generates official custom claims for a user based on their identity, subscription plan, and active add-ons.
  */
 export function generateUserCustomClaims(userId: string, explicitBusinessId?: string): UserCustomClaims {
   const user = findUserByIdentifier(userId);
@@ -157,15 +360,25 @@ export function generateUserCustomClaims(userId: string, explicitBusinessId?: st
     subscriptionStatus = 'active';
   }
 
-  const entitlements = PLAN_ENTITLEMENTS[plan] || PLAN_ENTITLEMENTS.free;
-  const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+  const limits = getEffectiveLimitsForBusiness(businessId, plan);
+  const baseEntitlements = [...(PLAN_ENTITLEMENTS[plan] || PLAN_ENTITLEMENTS.starter)];
+  // If business bought an AI Assistant add-on, grant 'ai_usage' entitlement even on Starter plan
+  if ((limits.maxAiRequestsPerMonth > 0 || limits.aiUnlimited) && !baseEntitlements.includes('ai_usage')) {
+    baseEntitlements.push('ai_usage');
+  }
+  if (limits.maxStaffUsers > 0 && !baseEntitlements.includes('multi_user_rbac')) {
+    baseEntitlements.push('multi_user_rbac');
+  }
+
   const usage = getBusinessUsage(businessId);
+  const staffList = getStaffListForBusiness(businessId);
+  const nonOwnerStaffCount = staffList.filter((s) => !s.isOwner && s.status !== 'removed').length;
 
   const planNames: Record<SubscriptionPlanId, string> = {
-    free: 'Free Starter',
-    starter: 'Starter Retail',
-    business: 'Business Pro',
-    pro: 'Enterprise Scale',
+    free: 'Starter',
+    starter: 'Starter',
+    pro: 'Professional',
+    business: 'Business',
     enterprise: 'Custom Enterprise',
   };
 
@@ -175,27 +388,38 @@ export function generateUserCustomClaims(userId: string, explicitBusinessId?: st
     email: user?.email || (isPlatformOwner ? 'gbdeveloper123@gmail.com' : 'merchant@vyaprix.local'),
     role: user?.role || (isPlatformOwner ? 'super_admin' : 'owner'),
     businessId,
-    businessName: tenant?.name || user?.businessName || 'Golden Bazaar Superstore',
+    businessName: tenant?.name || user?.businessName || 'Apex Retail & Electronics',
     plan,
-    planName: planNames[plan],
+    planName: planNames[plan] || 'Business',
     subscriptionStatus,
     trialEndsAt: tenant?.trialStatus === 'active' ? new Date(now + 14 * 86400000).toISOString() : undefined,
     subscriptionEndsAt: tenant?.subscriptionRenewsAt,
-    entitlements: isPlatformOwner ? (Object.keys(FEATURE_METADATA) as EntitlementFeature[]) : entitlements,
+    entitlements: isPlatformOwner ? (Object.keys(FEATURE_METADATA) as EntitlementFeature[]) : baseEntitlements,
     limits: isPlatformOwner
       ? {
-          maxInvoicesPerMonth: 0,
-          maxAiRequestsPerMonth: 0,
-          maxBranches: 999,
+          ...limits,
+          includedStaff: 999,
           maxStaffUsers: 999,
-          maxWarehouses: 999,
+          baseProducts: 999999,
+          maxProducts: 999999,
+          maxInvoicesPerMonth: 999999,
+          maxPurchasesPerMonth: 999999,
+          maxBranches: 99,
+          maxWarehouses: 99,
+          aiUnlimited: true,
         }
       : limits,
     usage: {
+      ownerUsed: 1,
+      activeStaffCount: nonOwnerStaffCount,
+      productsCount: tenant?.stats?.productsCount || 12,
       invoicesThisMonth: usage.invoicesThisMonth,
+      purchasesThisMonth: usage.purchasesThisMonth,
+      customersCount: tenant?.stats?.customersCount || 6,
+      suppliersCount: 4,
+      activeBranches: tenant?.stats?.branchesCount || 1,
       aiRequestsThisMonth: usage.aiRequestsThisMonth,
-      activeBranches: tenant?.stats.branchesCount || 1,
-      activeStaffCount: tenant?.stats.staffCount || 1,
+      monthlyResetDate: getNextMonthlyResetDate(),
     },
     isSuperAdmin: isPlatformOwner,
     issuedAt: now,
@@ -208,24 +432,20 @@ export function generateUserCustomClaims(userId: string, explicitBusinessId?: st
  */
 export function resolveClaimsFromToken(tokenString?: string): UserCustomClaims {
   if (!tokenString) {
-    // Return default claims for standard demo merchant
     return generateUserCustomClaims('user_merchant_01', 'biz_01');
   }
 
   const clean = tokenString.replace(/^Bearer\s+/i, '').trim();
 
-  // If super admin token
   if (clean === 'vyaprix_sa_token' || clean.includes('sa_') || clean === 'demo_token') {
     return generateUserCustomClaims('user_super_admin', 'biz_platform');
   }
 
-  // Validate session
   const session = validateSession(clean);
   if (session) {
     return generateUserCustomClaims(session.user.id, session.user.businessId);
   }
 
-  // Fallback demo resolution
   return generateUserCustomClaims('user_merchant_01', 'biz_01');
 }
 
@@ -254,19 +474,19 @@ export function checkEntitlement(
       currentPlan: claims.planName,
       requiredPlan: meta?.minPlan,
       message: `Your ${claims.planName} subscription has expired. Please renew your plan to continue using ${meta?.title}.`,
-      upgradeUrl: '/settings?tab=subscription',
+      upgradeUrl: '/subscription',
     };
   }
 
   // 3. Entitlement check
   if (!claims.entitlements.includes(feature)) {
     const minPlanName = {
-      starter: 'Starter Retail (₹149/mo)',
-      business: 'Business Pro (₹299/mo)',
-      pro: 'Enterprise Scale (₹449/mo)',
+      starter: 'Starter (₹120/mo)',
+      pro: 'Professional (₹299/mo)',
+      business: 'Business (₹499/mo)',
       enterprise: 'Custom Enterprise',
-      free: 'Free',
-    }[meta?.minPlan || 'starter'];
+      free: 'Starter (₹120/mo)',
+    }[meta?.minPlan || 'pro'];
 
     return {
       allowed: false,
@@ -275,17 +495,23 @@ export function checkEntitlement(
       featureTitle: meta?.title,
       currentPlan: claims.planName,
       requiredPlan: meta?.minPlan,
-      message: `${meta?.title} is an advanced feature included in the ${minPlanName} and above. Your current plan is ${claims.planName}.`,
-      upgradeUrl: '/settings?tab=subscription',
+      message:
+        feature === 'ai_usage'
+          ? `AI Assistant is not included in the Starter plan unless you purchase the AI Assistant Add-on (₹50/month for 200 requests) or upgrade to Professional (₹299/mo) or Business (₹499/mo).`
+          : `${meta?.title} is included in the ${minPlanName} and above. Your current plan is ${claims.planName}.`,
+      upgradeUrl: '/subscription',
     };
   }
 
   // 4. Quota check (if requested)
   if (options?.checkQuota && feature === 'ai_usage') {
+    if (claims.limits.aiUnlimited) {
+      return { allowed: true, code: 'ALLOWED' };
+    }
     const limit = claims.limits.maxAiRequestsPerMonth;
     const used = claims.usage.aiRequestsThisMonth;
 
-    if (limit > 0 && used >= limit) {
+    if (limit <= 0 || used >= limit) {
       return {
         allowed: false,
         code: 'QUOTA_EXCEEDED',
@@ -294,11 +520,12 @@ export function checkEntitlement(
         currentPlan: claims.planName,
         limit,
         used,
-        message: `You have reached your monthly AI query limit (${used}/${limit} queries used). Upgrade to Business Pro for 250 queries/month or Enterprise for unlimited.`,
-        upgradeUrl: '/settings?tab=subscription',
+        message: `You have reached your monthly AI request limit (${used}/${limit} requests used). Purchase the AI Assistant Add-on (+200 requests for ₹50/mo) or upgrade to Business (₹499/mo) for Unlimited* AI.`,
+        upgradeUrl: '/subscription',
       };
     }
   }
 
   return { allowed: true, code: 'ALLOWED' };
 }
+

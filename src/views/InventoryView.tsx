@@ -26,6 +26,7 @@ import { celebrateTaskCompletion } from '../utils/motion';
 
 export const InventoryView: React.FC = () => {
   const {
+    business,
     products,
     addProduct,
     updateProduct,
@@ -33,6 +34,8 @@ export const InventoryView: React.FC = () => {
     adjustStock,
     stockMovements,
     suppliers,
+    addToCart,
+    setActiveView,
   } = useShop();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -43,6 +46,42 @@ export const InventoryView: React.FC = () => {
   const [selectedStockProduct, setSelectedStockProduct] = useState<Product | null>(null);
   const [isBarcodeModalOpen, setIsBarcodeModalOpen] = useState(false);
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
+
+  // Product capacity calculation & Add-on state (₹50 on 2,000 products when limit reached)
+  const baseProductLimit =
+    business.plan === 'business' ? 10000 : business.plan === 'pro' ? 2500 : 1200;
+  const activeAddonProductUnits =
+    business.additionalProductUnits ??
+    (business.activeAddOns || [])
+      .filter((a) => a.status === 'active' && a.addonType === 'products_addon')
+      .reduce((s, a) => s + a.quantity, 0);
+  const addonProductLimit =
+    business.additionalProductsLimit ?? activeAddonProductUnits * 2000;
+  const totalProductLimit = baseProductLimit + addonProductLimit;
+  const isProductLimitReached = !editingProduct && products.length >= totalProductLimit;
+
+  const handleBuyAdditionalProductsAddon = async () => {
+    await addToCart({
+      itemId: 'additional_products_addon',
+      itemType: 'products_addon',
+      name: 'Additional Products Add-on (+2,000 Products)',
+      description: '1 pack (+2,000 additional products capacity @ ₹50 on 2,000 products)',
+      billingPeriod: 'monthly',
+      quantity: 1,
+      unitPrice: 50,
+      price: 50,
+      originalPrice: 50,
+      discountAmount: 0,
+      renewalTerms: '₹50 on 2,000 additional products.',
+      metadata: {
+        entitlementPerUnit: 2000,
+        totalEntitlement: 2000,
+        entitlementUnitLabel: 'products',
+      },
+    });
+    setIsAddModalOpen(false);
+    setActiveView('cart');
+  };
 
   // AI Assistant loading
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -176,6 +215,9 @@ export const InventoryView: React.FC = () => {
   // Save Product (Create / Update)
   const handleSubmitProduct = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingProduct && products.length >= totalProductLimit) {
+      return;
+    }
     if (!formName) return;
 
     const skuGen = formSku || `SKU-${Date.now().toString().slice(-6)}`;
@@ -633,7 +675,9 @@ export const InventoryView: React.FC = () => {
                   {editingProduct ? 'Edit Product' : 'Add New Product'}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Fill in product details or let AI generate HSN code & category automatically.
+                  {isProductLimitReached
+                    ? `Product limit reached (${products.length.toLocaleString('en-IN')} / ${totalProductLimit.toLocaleString('en-IN')} products). Please add on to continue.`
+                    : `Products used: ${products.length.toLocaleString('en-IN')} / ${totalProductLimit.toLocaleString('en-IN')} • Additional Products Add-on: ₹50 on 2,000 products`}
                 </p>
               </div>
               <button onClick={handleResetForm} className="p-1 text-slate-400 hover:text-slate-600">
@@ -641,7 +685,80 @@ export const InventoryView: React.FC = () => {
               </button>
             </div>
 
+            {isProductLimitReached ? (
+              <div className="p-6 space-y-5">
+                <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                        Product Limit Reached ({products.length.toLocaleString('en-IN')} / {totalProductLimit.toLocaleString('en-IN')} Products) — Please Add On!
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                        You have reached your plan&apos;s maximum product limit of{' '}
+                        <strong>{totalProductLimit.toLocaleString('en-IN')} products</strong>. Please add on the{' '}
+                        <strong>Additional Products Add-on (₹50 on 2,000 products)</strong> to unlock{' '}
+                        <strong>+2,000 extra products</strong> immediately.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        Additional Products Add-on
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        +2,000 Products Capacity • New Total Limit: {(totalProductLimit + 2000).toLocaleString('en-IN')} Products
+                      </div>
+                    </div>
+                    <div className="text-left sm:text-right">
+                      <span className="text-base font-black text-[#0984E3] font-mono">₹50</span>
+                      <span className="text-[11px] font-semibold text-slate-500"> on 2,000 products</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={handleResetForm}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBuyAdditionalProductsAddon}
+                    className="px-5 py-2.5 text-xs font-black text-white bg-[#0984E3] hover:bg-[#0770C2] rounded-xl shadow-sm transition cursor-pointer"
+                  >
+                    Please Add On (₹50 on 2,000 Products)
+                  </button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleSubmitProduct} className="p-6 overflow-y-auto space-y-4">
+              {/* Product Limit & Additional Products Add-on Info Strip inside Add Product */}
+              {!editingProduct && (
+                <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="text-slate-700 dark:text-slate-200">
+                    <span className="font-bold">Product Limit:</span>{' '}
+                    <span className="font-mono font-bold text-[#0984E3]">
+                      {products.length.toLocaleString('en-IN')} / {totalProductLimit.toLocaleString('en-IN')}
+                    </span>{' '}
+                    used • Need more after limit? <strong>₹50 on 2,000 products</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleBuyAdditionalProductsAddon}
+                    className="px-2.5 py-1 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] text-white text-[11px] font-bold shrink-0 transition cursor-pointer"
+                  >
+                    Please Add On (+2,000 @ ₹50)
+                  </button>
+                </div>
+              )}
               {/* Product Name with AI Button */}
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -876,6 +993,7 @@ export const InventoryView: React.FC = () => {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

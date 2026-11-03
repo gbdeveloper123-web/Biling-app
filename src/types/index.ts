@@ -37,12 +37,69 @@ export interface BankDetails {
 }
 
 export type InvoiceTemplateId =
-  | 'template_1' // Modern Electric (VYAPARRISE Signature)
-  | 'template_2' // Minimalist Executive (Monochrome & Cyan)
-  | 'template_3' // Corporate Compact (Enterprise GST Grid)
+  | 'template_1' // Modern Business (Free)
+  | 'template_2' // Elegant Corporate (Free)
+  | 'template_3' // Premium Retail (Free)
+  | 'template_4' // Signature Pro (₹8/mo)
+  | 'template_5' // Executive Luxe (₹15/mo)
+  | 'template_6' // Royal Signature (₹30/mo)
+  | 'template_7' // Blue Horizon (₹8/mo)
+  | 'template_8' // Emerald Edge (₹8/mo)
+  | 'template_9' // Terra Modern (₹8/mo)
+  | 'template_10' // Teal Matrix (₹8/mo)
+  | 'template_11' // Slate Pro (₹8/mo)
+  | 'template_12' // Burgundy Elite (₹15/mo)
+  | 'template_13' // Copper Prestige (₹15/mo)
+  | 'template_14' // Royal Blue (₹15/mo)
+  | 'template_15' // Sage Signature (₹15/mo)
+  | 'template_16' // Monochrome Luxe (₹15/mo)
+  | 'template_17' // Imperial Emerald (₹30/mo)
+  | 'template_18' // Platinum Signature (₹30/mo)
+  | 'template_19' // Royal Heritage (₹30/mo)
+  | 'template_20' // Obsidian Royale (₹30/mo)
+  | 'template_21' // Sapphire Signature (₹30/mo)
   | 'standard'
   | 'modern'
   | 'minimal';
+
+export type TemplateCollectionTier = 'free' | 'professional' | 'executive' | 'luxury';
+
+export interface TemplatePricingConfig {
+  id: InvoiceTemplateId;
+  name: string;
+  subtitle: string;
+  isFree: boolean;
+  monthlyPrice: number; // e.g. 0, 8, 15, 30
+  collectionTier: TemplateCollectionTier;
+  accentColor: string;
+  secondaryColor?: string;
+  description: string;
+  features: string[];
+  active: boolean;
+  badge?: string;
+}
+
+export interface TemplateSubscriptionRecord {
+  templateId: InvoiceTemplateId;
+  templateName: string;
+  active: boolean;
+  startedAt: string;
+  renewsAt: string;
+  pricePaid: number;
+  status: 'active' | 'expired' | 'grace_period';
+}
+
+export interface TemplatePaymentEntry {
+  id: string;
+  templateId: InvoiceTemplateId;
+  templateName: string;
+  amount: number;
+  paymentDate: string;
+  renewsAt: string;
+  status: 'success' | 'failed';
+  paymentMethod: string;
+  transactionRef: string;
+}
 
 export interface InvoiceSettings {
   invoicePrefix: string;
@@ -50,14 +107,26 @@ export interface InvoiceSettings {
   terms: string;
   footerNotes: string;
   showLogo: boolean;
+  logoSize?: 'small' | 'medium' | 'large';
+  logoPosition?: 'left' | 'center' | 'right';
+  showWebsite?: boolean;
+  showEmail?: boolean;
+  showPhone?: boolean;
   showBankDetails: boolean;
   showUpiQr: boolean;
+  showSignature?: boolean;
+  signatureTitle?: string;
+  signatureImage?: string;
+  authorizedSignatoryName?: string;
+  showTerms?: boolean;
+  showPaymentStatus?: boolean;
+  showFooterMessage?: boolean;
+  pdfGenerationEnabled?: boolean; // When false, PDF generation is paused
   themeColor: string;
   template: InvoiceTemplateId;
   showPoweredBy?: boolean;
   showAmountInWords?: boolean;
   showHsn?: boolean;
-  signatureTitle?: string;
   tagline?: string;
   taxMode?: 'exclusive' | 'inclusive'; // Tax-exclusive (default) or Tax-inclusive
   roundOffEnabled?: boolean;
@@ -87,6 +156,60 @@ export interface SmtpSettings {
   secure: boolean;
 }
 
+export interface ActiveAddOnRecord {
+  id: string;
+  addonId: 'additional_products_addon' | 'ai_assistant_addon' | 'additional_staff_addon' | string;
+  addonType?: 'products_addon' | 'ai_addon' | 'staff_addon' | 'invoice_template' | string;
+  itemType?: string;
+  name: string;
+  category: 'additional_products' | 'ai_assistant' | 'additional_staff' | 'invoice_template';
+  unitPrice: number; // ₹50 for products, ₹50 for AI, ₹49 for staff
+  quantity: number; // whole integer >= 1
+  entitlementPerUnit: number; // 2000 for products, 200 for AI, 1 for staff
+  entitlementUnitLabel: string; // 'additional products' | 'additional requests' | 'additional staff'
+  totalEntitlement: number; // quantity * entitlementPerUnit
+  totalPrice: number; // quantity * unitPrice
+  totalMonthlyPrice: number; // quantity * unitPrice
+  monthlyAmount?: number;
+  billingPeriod: 'monthly' | 'yearly';
+  paymentStatus: 'paid' | 'pending' | 'failed' | 'refunded';
+  status: 'active' | 'pending' | 'expired' | 'cancelled';
+  purchaseDate: string;
+  startedAt: string; // activation date
+  activationDate: string; // alias for startedAt
+  activatedAt?: string;
+  renewsAt: string; // next renewal date
+  nextRenewalDate: string; // alias for renewsAt
+  expiresAt?: string;
+  allowanceGranted?: number; // alias for totalEntitlement
+  transactionRef?: string;
+}
+
+export interface SubscriptionPaymentEntry {
+  id: string;
+  paymentId?: string;
+  orderNumber?: string;
+  invoiceNumber?: string;
+  invoiceRef?: string;
+  description: string;
+  itemName?: string;
+  type?: string;
+  itemType: 'subscription_plan' | 'products_addon' | 'ai_addon' | 'staff_addon' | 'invoice_template' | 'bundle' | 'plan' | 'addon';
+  billingPeriod: 'monthly' | 'yearly' | 'one_time';
+  quantity?: number;
+  amount: number;
+  taxAmount: number;
+  totalAmount?: number;
+  totalPaid?: number;
+  status: 'successful' | 'success' | 'paid' | 'pending' | 'failed' | 'refunded' | 'cancelled' | 'expired';
+  paymentMethod: string;
+  transactionRef: string;
+  transactionId?: string;
+  paidAt?: string;
+  date?: string;
+  renewsAt?: string;
+}
+
 export interface Business {
   id: string;
   name: string;
@@ -103,12 +226,43 @@ export interface Business {
   gstin?: string;
   pan?: string;
   udyam?: string;
+  website?: string;
+  signatureImage?: string;
+  authorizedSignatoryName?: string;
   businessType: BusinessType;
   bankDetails: BankDetails;
   upiId?: string;
   invoiceSettings: InvoiceSettings;
   smtpSettings?: SmtpSettings;
   plan: SubscriptionTier;
+  billingCycle?: 'monthly' | 'yearly';
+  subscriptionStatus?: 'active' | 'trial' | 'payment_pending' | 'failed' | 'expired' | 'cancelled' | 'renewal_due';
+  subscriptionStartedAt?: string;
+  subscriptionRenewsAt?: string;
+  subscriptionExpiresAt?: string;
+  isFreeTrial?: boolean;
+  trialStatus?: 'active' | 'expired' | 'converted' | 'none';
+  trialStartDate?: string;
+  trialEndDate?: string;
+  trialDaysRemaining?: number;
+  subscriptionAmountPaid?: number;
+  lastAmountPaid?: number;
+  activeAddOns?: ActiveAddOnRecord[];
+  subscriptionPaymentHistory?: SubscriptionPaymentEntry[];
+  additionalProductUnits?: number; // purchased units (each unit = 2,000 products)
+  additionalProductsAllowance?: number; // additionalProductUnits * 2000
+  additionalProductsLimit?: number; // alias for additionalProductsAllowance
+  aiAddonUnits?: number; // purchased units (each unit = 200 requests)
+  additionalAiAddonUnits?: number; // alias for aiAddonUnits
+  aiAddonRequestsAllowance?: number; // aiAddonUnits * 200
+  additionalAiRequestsLimit?: number; // alias for aiAddonRequestsAllowance
+  additionalStaffSeats?: number; // purchased units (each unit = 1 staff member)
+  additionalPaidStaffCount?: number; // alias for additionalStaffSeats
+  branchesCount?: number;
+  aiRequestsUsedThisMonth?: number;
+  aiUsageMonthKey?: string;
+  templateSubscriptions?: Record<string, TemplateSubscriptionRecord>;
+  templatePaymentHistory?: TemplatePaymentEntry[];
   createdAt: string;
   currency: string; // '₹'
 }
@@ -282,6 +436,61 @@ export interface Invoice {
   createdAt: string;
   returnedAmount?: number;
   taxBreakdownByRate?: TaxBreakdownItem[];
+  templateId?: InvoiceTemplateId;
+}
+
+export type QuotationStatus =
+  | 'draft'
+  | 'sent'
+  | 'accepted'
+  | 'converted'
+  | 'rejected'
+  | 'expired';
+
+export type QuotationDocumentType = 'quotation' | 'estimate' | 'proforma';
+
+export interface Quotation {
+  id: string;
+  businessId: string;
+  quotationNo: string;
+  documentType: QuotationDocumentType;
+  quotationDate: string;
+  validUntil: string;
+  validityDays: number;
+  customerId: string;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerGstin?: string;
+  customerAddress?: string;
+  customerStateCode?: string;
+  subject?: string;
+  referenceNo?: string;
+  items: InvoiceItem[];
+  subtotal: number;
+  itemDiscountTotal?: number;
+  billDiscountMode?: DiscountMode;
+  billDiscountValue?: number;
+  billDiscountAmount?: number;
+  otherCharges?: number;
+  discount: number;
+  taxableAmount: number;
+  isInterState: boolean;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  roundOff: number;
+  grandTotal: number;
+  status: QuotationStatus;
+  notes?: string;
+  terms?: string;
+  convertedInvoiceId?: string;
+  convertedInvoiceNo?: string;
+  convertedAt?: string;
+  createdByStaffId?: string;
+  createdByName?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PurchaseItem {
@@ -311,6 +520,7 @@ export interface Purchase {
   supplierName: string;
   supplierGstin?: string;
   date: string;
+  purchaseDate?: string;
   items: PurchaseItem[];
   subtotal: number; // Gross items total
   itemDiscountTotal?: number;
@@ -484,17 +694,100 @@ export interface StaffPermissions {
   requireDiscountApproval?: boolean;
 }
 
+export type GranularActionType =
+  | 'view'
+  | 'create'
+  | 'edit'
+  | 'delete'
+  | 'approve'
+  | 'cancel'
+  | 'refund'
+  | 'export'
+  | 'print'
+  | 'manage';
+
+export type GranularModuleId =
+  | 'dashboard'
+  | 'billing'
+  | 'invoices'
+  | 'purchases'
+  | 'inventory'
+  | 'customers'
+  | 'suppliers'
+  | 'khata'
+  | 'expenses'
+  | 'returns'
+  | 'reports'
+  | 'gst'
+  | 'barcode_manager'
+  | 'ai_assistant'
+  | 'staff'
+  | 'notifications'
+  | 'settings'
+  | 'subscription';
+
+export type GranularOverrideEffect = 'allow' | 'deny' | 'inherit';
+
+export type StaffPermissionOverrides = Partial<
+  Record<GranularModuleId, Partial<Record<GranularActionType, GranularOverrideEffect>>>
+>;
+
 export interface Staff {
   id: string;
   businessId: string;
   name: string;
   email: string;
   phone: string;
-  role: StaffRole;
+  countryCode?: string; // e.g. '+91'
+  role: StaffRole; // Primary role (backward compatible)
+  roles?: StaffRole[]; // Multiple assigned roles (e.g. ['cashier', 'inventory_manager'])
+  isOwner?: boolean; // True for the verified business owner
+  designation?: string;
+  notes?: string;
+  avatarUrl?: string;
   pin: string;
   permissions: StaffPermissions;
+  permissionOverrides?: StaffPermissionOverrides;
   active: boolean;
+  status?: 'active' | 'inactive' | 'suspended' | 'removed' | string;
+  mustChangePassword?: boolean;
+  sessionVersion?: number;
+  failedLoginAttempts?: number;
+  lockedUntil?: string;
+  lastLoginAt?: string;
+  joinedAt?: string;
+  createdByStaffId?: string;
+  createdByName?: string;
+  removedAt?: string;
   createdAt: string;
+}
+
+export type StaffAuditCategory =
+  | 'staff_created'
+  | 'staff_login'
+  | 'staff_login_failed'
+  | 'role_changed'
+  | 'permission_changed'
+  | 'password_reset'
+  | 'status_changed'
+  | 'session_revoked'
+  | 'staff_removed'
+  | 'ownership_transferred'
+  | 'sensitive_operation';
+
+export interface StaffAuditLogEntry {
+  id: string;
+  businessId: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  targetStaffId?: string;
+  targetStaffName?: string;
+  category: StaffAuditCategory;
+  action: string;
+  summary: string;
+  timestamp: string;
+  ipAddress?: string;
 }
 
 export type NotificationType =
@@ -545,3 +838,66 @@ export interface IndianState {
   code: string;
   name: string;
 }
+
+// =========================================================================
+// PREMIUM CART & SUBSCRIPTION PURCHASING TYPES
+// =========================================================================
+
+export type CartItemType =
+  | 'subscription_plan'
+  | 'invoice_template'
+  | 'addon'
+  | 'products_addon'
+  | 'ai_addon'
+  | 'staff_addon';
+
+export interface CartItem {
+  id: string; // unique item id in cart
+  itemId: string; // e.g. 'starter', 'pro', 'business', 'additional_products_addon', 'ai_assistant_addon', 'additional_staff_addon', 'template_4'
+  itemType: CartItemType;
+  name: string;
+  description: string;
+  billingPeriod: 'monthly' | 'yearly' | 'one_time';
+  quantity?: number; // whole number >= 1
+  unitPrice?: number; // unit price per quantity (e.g. ₹50 or ₹49)
+  entitlementPerUnit?: number; // e.g. 2000 products, 200 AI requests, 1 staff member
+  entitlementUnitLabel?: string; // e.g. 'additional products', 'additional AI requests', 'additional staff'
+  totalEntitlement?: number; // quantity * entitlementPerUnit
+  originalPrice: number;
+  discountAmount?: number;
+  price: number; // final recurring subtotal = unitPrice * quantity - discountAmount
+  savingsText?: string;
+  renewalTerms?: string;
+  nextRenewalDate?: string;
+  metadata?: Record<string, any>;
+  addedAt: string;
+}
+
+export interface CartCheckoutPayload {
+  businessId: string;
+  items: CartItem[];
+  paymentMethod: 'upi' | 'card' | 'netbanking' | 'wallet';
+  utrNumber?: string;
+  gatewayTransactionId?: string;
+}
+
+export interface CartOrderReceipt {
+  id: string;
+  orderNumber: string;
+  businessId: string;
+  businessName: string;
+  subtotal?: number;
+  discountTotal?: number;
+  totalAmount: number;
+  taxAmount: number;
+  items: CartItem[];
+  paymentMethod: string;
+  paymentStatus: 'success' | 'pending' | 'failed';
+  transactionRef: string;
+  activatedPlans: string[];
+  activatedTemplates: string[];
+  activatedAddons?: string[];
+  renewalDate: string;
+  createdAt: string;
+}
+

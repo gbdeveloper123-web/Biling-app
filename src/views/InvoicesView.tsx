@@ -11,20 +11,33 @@ import {
   RotateCcw,
   CheckCircle,
   Copy,
+  MessageSquare,
+  FileCheck,
+  BellRing,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
-import { Invoice, PaymentStatus } from '../types';
-import { formatCurrency, formatDate, generateWhatsAppBillUrl } from '../utils/formatters';
+import { Invoice } from '../types';
+import { formatCurrency, formatDate } from '../utils/formatters';
+import { celebrateTaskCompletion } from '../utils/motion';
 import {
   DateRangeFilter,
   INITIAL_DATE_RANGE,
   DateRangeState,
   matchesDateRange,
 } from '../components/DateRangeFilter';
+import {
+  WhatsAppCommunicationModal,
+  WhatsAppModalInitialPayload,
+} from '../components/WhatsAppCommunicationModal';
 
 export const InvoicesView: React.FC = () => {
   const {
     invoices,
+    quotations,
+    customers,
+    suppliers,
+    purchases,
     business,
     setActiveView,
     setSelectedInvoiceForPrint,
@@ -37,6 +50,10 @@ export const InvoicesView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<DateRangeState>(INITIAL_DATE_RANGE);
 
+  // WhatsApp Communication Modal State
+  const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
+  const [whatsAppPayload, setWhatsAppPayload] = useState<WhatsAppModalInitialPayload | null>(null);
+
   // Cancel dialog state
   const [cancelModalInvoice, setCancelModalInvoice] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState('Customer returned items');
@@ -45,6 +62,7 @@ export const InvoicesView: React.FC = () => {
   const [paymentModalInvoice, setPaymentModalInvoice] = useState<Invoice | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'bank_transfer'>('upi');
+  const [sendReceiptAfterPayment, setSendReceiptAfterPayment] = useState(true);
 
   // Filtered invoices
   const filteredInvoices = useMemo(() => {
@@ -100,7 +118,80 @@ export const InvoicesView: React.FC = () => {
   const handleConfirmCancel = () => {
     if (!cancelModalInvoice) return;
     cancelInvoice(cancelModalInvoice.id, cancelReason);
+    celebrateTaskCompletion(`Invoice #${cancelModalInvoice.invoiceNo} cancelled.`);
     setCancelModalInvoice(null);
+  };
+
+  // Open WhatsApp Invoice PDF Composer
+  const handleSendInvoicePdfOnWhatsApp = (inv: Invoice) => {
+    setWhatsAppPayload({
+      tab: 'composer',
+      category: 'invoice_pdf',
+      recipientType: 'customer',
+      recipientId: inv.customerId,
+      recipientName: inv.customerName,
+      recipientPhone: inv.customerPhone || '',
+      recipientGstin: inv.customerGstin,
+      outstandingAmount: inv.grandTotal,
+      dueDate: inv.dueDate ? inv.dueDate.split('T')[0] : inv.invoiceDate.split('T')[0],
+      referenceNo: inv.invoiceNo,
+      invoice: inv,
+    });
+    setIsWhatsAppModalOpen(true);
+  };
+
+  // Open WhatsApp Payment Receipt PDF Composer
+  const handleSendPaymentReceiptOnWhatsApp = (inv: Invoice, customAmount?: number, customMethod?: string) => {
+    const amt = customAmount || inv.amountPaid || inv.grandTotal;
+    const balAfter = customAmount !== undefined ? Math.max(0, inv.balanceDue - customAmount) : inv.balanceDue;
+    const rcptNo = `RCPT-${inv.invoiceNo}-${Date.now().toString().slice(-4)}`;
+    setWhatsAppPayload({
+      tab: 'composer',
+      category: 'payment_receipt_pdf',
+      recipientType: 'customer',
+      recipientId: inv.customerId,
+      recipientName: inv.customerName,
+      recipientPhone: inv.customerPhone || '',
+      recipientGstin: inv.customerGstin,
+      outstandingAmount: amt,
+      dueDate: inv.dueDate ? inv.dueDate.split('T')[0] : inv.invoiceDate.split('T')[0],
+      referenceNo: rcptNo,
+      invoice: inv,
+      receiptData: {
+        receiptNo: rcptNo,
+        receiptDate: new Date().toISOString(),
+        partyName: inv.customerName,
+        partyPhone: inv.customerPhone || '',
+        partyGstin: inv.customerGstin,
+        partyAddress: inv.customerAddress,
+        partyType: 'customer',
+        amountPaid: amt,
+        paymentMethod: customMethod || inv.paymentMethod || 'upi',
+        referenceNo: inv.invoiceNo,
+        previousBalance: inv.balanceDue + amt,
+        balanceAfter: balAfter,
+        notes: `Official payment receipt against Invoice #${inv.invoiceNo}`,
+      },
+    });
+    setIsWhatsAppModalOpen(true);
+  };
+
+  // Open WhatsApp Due Reminder Composer for pending/partially_paid invoice
+  const handleSendDueReminderOnWhatsApp = (inv: Invoice) => {
+    setWhatsAppPayload({
+      tab: 'composer',
+      category: 'customer_reminder',
+      recipientType: 'customer',
+      recipientId: inv.customerId,
+      recipientName: inv.customerName,
+      recipientPhone: inv.customerPhone || '',
+      recipientGstin: inv.customerGstin,
+      outstandingAmount: inv.balanceDue > 0 ? inv.balanceDue : inv.grandTotal,
+      dueDate: inv.dueDate ? inv.dueDate.split('T')[0] : new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
+      referenceNo: inv.invoiceNo,
+      invoice: inv,
+    });
+    setIsWhatsAppModalOpen(true);
   };
 
   // Submit Payment Record
@@ -108,26 +199,32 @@ export const InvoicesView: React.FC = () => {
     e.preventDefault();
     if (!paymentModalInvoice || !paymentAmount) return;
     const pAmt = Number(paymentAmount);
+    const targetInv = paymentModalInvoice;
+    const chosenMode = paymentMethod;
 
-    if (paymentModalInvoice.customerId) {
+    if (targetInv.customerId) {
       recordKhataEntry({
         partyType: 'customer',
-        partyId: paymentModalInvoice.customerId,
-        partyName: paymentModalInvoice.customerName,
-        partyPhone: paymentModalInvoice.customerPhone || '',
+        partyId: targetInv.customerId,
+        partyName: targetInv.customerName,
+        partyPhone: targetInv.customerPhone || '',
         date: new Date().toISOString(),
         type: 'payment_in',
         amount: pAmt,
-        balanceAfter: Math.max(0, paymentModalInvoice.balanceDue - pAmt),
+        balanceAfter: Math.max(0, targetInv.balanceDue - pAmt),
         referenceType: 'invoice',
-        referenceId: paymentModalInvoice.invoiceNo,
-        notes: `Payment of ₹${pAmt} received via ${paymentMethod.toUpperCase()}`,
+        referenceId: targetInv.invoiceNo,
+        notes: `Payment of ₹${pAmt} received via ${chosenMode.toUpperCase()}`,
       });
     }
 
     setPaymentModalInvoice(null);
     setPaymentAmount('');
-    alert(`Payment of ₹${pAmt} recorded successfully!`);
+    celebrateTaskCompletion(`Payment of ₹${pAmt.toLocaleString('en-IN')} recorded against #${targetInv.invoiceNo}!`);
+
+    if (sendReceiptAfterPayment) {
+      handleSendPaymentReceiptOnWhatsApp(targetInv, pAmt, chosenMode);
+    }
   };
 
   return (
@@ -140,16 +237,26 @@ export const InvoicesView: React.FC = () => {
             Invoices & Sales Register
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            View, filter, print, and track all GST sales bills and quotations.
+            View, filter, and print GST Invoices &amp; Sales Records.
           </p>
         </div>
 
-        <button
-          onClick={() => setActiveView('billing')}
-          className="flex items-center gap-1.5 h-10 px-4 bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition active:scale-95 self-start sm:self-auto cursor-pointer"
-        >
-          <Plus className="w-4 h-4" /> Create New Bill
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+
+          <button
+            onClick={() => setActiveView('quotations')}
+            className="flex items-center gap-1.5 h-10 px-3.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition active:scale-95 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" /> Quotations &amp; Estimates ({quotations.length})
+          </button>
+
+          <button
+            onClick={() => setActiveView('billing')}
+            className="flex items-center gap-1.5 h-10 px-4 bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Create New Bill
+          </button>
+        </div>
       </div>
 
       {/* Aggregate Mini-Metrics */}
@@ -158,7 +265,7 @@ export const InvoicesView: React.FC = () => {
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Total Sales
           </span>
-          <p className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-white mt-0.5">
+          <p className="text-lg sm:text-2xl font-bold font-mono text-slate-900 dark:text-white mt-0.5">
             {formatCurrency(totalBilled)}
           </p>
           <p className="text-[11px] text-slate-400">{filteredInvoices.length} invoices</p>
@@ -168,7 +275,7 @@ export const InvoicesView: React.FC = () => {
           <span className="text-[11px] font-bold text-emerald-600 uppercase tracking-wider">
             Collected Amount
           </span>
-          <p className="text-lg sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+          <p className="text-lg sm:text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
             {formatCurrency(totalCollected)}
           </p>
           <p className="text-[11px] text-slate-400">Received payments</p>
@@ -178,7 +285,7 @@ export const InvoicesView: React.FC = () => {
           <span className="text-[11px] font-bold text-rose-600 uppercase tracking-wider">
             Pending Udhaar
           </span>
-          <p className="text-lg sm:text-2xl font-bold text-rose-600 dark:text-rose-400 mt-0.5">
+          <p className="text-lg sm:text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5">
             {formatCurrency(totalOutstanding)}
           </p>
           <p className="text-[11px] text-slate-400">Balance customer dues</p>
@@ -231,7 +338,7 @@ export const InvoicesView: React.FC = () => {
           <>
             {/* Desktop Table View */}
             <div className="overflow-x-auto -mx-1 sm:mx-0 hidden md:block">
-              <table className="w-full text-xs text-left min-w-[720px]">
+              <table className="w-full text-xs text-left min-w-[780px]">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                     <th className="py-3 px-4">Invoice #</th>
@@ -246,15 +353,6 @@ export const InvoicesView: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredInvoices.map((inv) => {
-                    const whatsAppUrl = generateWhatsAppBillUrl(
-                      inv.customerPhone,
-                      inv.customerName,
-                      inv.invoiceNo,
-                      inv.grandTotal,
-                      business.name,
-                      business.upiId
-                    );
-
                     return (
                       <tr
                         key={inv.id}
@@ -273,12 +371,17 @@ export const InvoicesView: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-slate-500">
-                          {formatDate(inv.invoiceDate, true)}
+                          <p>{formatDate(inv.invoiceDate, true)}</p>
+                          {inv.balanceDue > 0 && inv.dueDate && (
+                            <p className="text-[10px] font-mono text-rose-600 dark:text-rose-400">
+                              Due: {formatDate(inv.dueDate, true)}
+                            </p>
+                          )}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-medium text-slate-600 dark:text-slate-300">
+                        <td className="py-3.5 px-4 text-right font-mono font-medium text-slate-600 dark:text-slate-300">
                           {formatCurrency(inv.taxableAmount)}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-black text-slate-900 dark:text-white">
+                        <td className="py-3.5 px-4 text-right font-mono font-black text-slate-900 dark:text-white">
                           {formatCurrency(inv.grandTotal)}
                         </td>
                         <td className="py-3.5 px-4 text-center uppercase font-mono text-[10px] text-slate-500">
@@ -301,26 +404,16 @@ export const InvoicesView: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div
-                            className="flex items-center justify-end gap-1.5"
+                            className="flex items-center justify-end gap-1"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
                               onClick={() => setSelectedInvoiceForPrint(inv)}
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                              title="Print / Save PDF"
+                              className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              title="Print / A4 Preview"
                             >
                               <Printer className="w-4 h-4" />
                             </button>
-
-                            <a
-                              href={whatsAppUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition"
-                              title="Share on WhatsApp"
-                            >
-                              <Share2 className="w-4 h-4" />
-                            </a>
 
                             {inv.balanceDue > 0 && inv.paymentStatus !== 'cancelled' && (
                               <button
@@ -328,8 +421,8 @@ export const InvoicesView: React.FC = () => {
                                   setPaymentModalInvoice(inv);
                                   setPaymentAmount(inv.balanceDue);
                                 }}
-                                className="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950/50 transition"
-                                title="Record Payment"
+                                className="p-1.5 text-slate-400 hover:text-emerald-600 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition cursor-pointer"
+                                title="Record Due Payment"
                               >
                                 <DollarSign className="w-4 h-4" />
                               </button>
@@ -337,7 +430,7 @@ export const InvoicesView: React.FC = () => {
 
                             <button
                               onClick={() => handleDuplicate(inv)}
-                              className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950/50 transition"
+                              className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950/50 transition cursor-pointer"
                               title="Duplicate Bill"
                             >
                               <Copy className="w-4 h-4" />
@@ -346,7 +439,7 @@ export const InvoicesView: React.FC = () => {
                             {inv.paymentStatus !== 'cancelled' && (
                               <button
                                 onClick={() => setCancelModalInvoice(inv)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
                                 title="Cancel / Revert Invoice"
                               >
                                 <RotateCcw className="w-4 h-4" />
@@ -364,15 +457,6 @@ export const InvoicesView: React.FC = () => {
             {/* Mobile Compact Invoice Cards (Zero Horizontal Overflow) */}
             <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
               {filteredInvoices.map((inv) => {
-                const whatsAppUrl = generateWhatsAppBillUrl(
-                  inv.customerPhone,
-                  inv.customerName,
-                  inv.invoiceNo,
-                  inv.grandTotal,
-                  business.name,
-                  business.upiId
-                );
-
                 return (
                   <div
                     key={inv.id}
@@ -424,30 +508,20 @@ export const InvoicesView: React.FC = () => {
 
                     {/* Mobile Card Actions Row */}
                     <div
-                      className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800"
+                      className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         onClick={() => setSelectedInvoiceForPrint(inv)}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold flex items-center gap-1 active:scale-95"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-bold flex items-center gap-1 active:scale-95 cursor-pointer"
                       >
                         <Printer className="w-3.5 h-3.5" />
                         <span>Print</span>
                       </button>
 
-                      <a
-                        href={whatsAppUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold flex items-center gap-1 active:scale-95"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        <span>Share</span>
-                      </a>
-
                       <button
                         onClick={() => handleDuplicate(inv)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 active:scale-95"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 active:scale-95 cursor-pointer"
                         title="Duplicate Bill"
                       >
                         <Copy className="w-4 h-4" />
@@ -456,7 +530,7 @@ export const InvoicesView: React.FC = () => {
                       {inv.paymentStatus !== 'cancelled' && (
                         <button
                           onClick={() => setCancelModalInvoice(inv)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 active:scale-95"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 active:scale-95 cursor-pointer"
                           title="Cancel Invoice"
                         >
                           <RotateCcw className="w-4 h-4" />
@@ -498,13 +572,13 @@ export const InvoicesView: React.FC = () => {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setCancelModalInvoice(null)}
-                className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl"
+                className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
               >
                 Keep Active
               </button>
               <button
                 onClick={handleConfirmCancel}
-                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition"
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition cursor-pointer"
               >
                 Confirm Cancel
               </button>
@@ -522,7 +596,7 @@ export const InvoicesView: React.FC = () => {
             </h3>
             <p className="text-xs text-slate-500">
               Customer: <span className="font-semibold">{paymentModalInvoice.customerName}</span> | Total Due:{' '}
-              <span className="font-bold text-rose-600">{formatCurrency(paymentModalInvoice.balanceDue)}</span>
+              <span className="font-bold font-mono text-rose-600">{formatCurrency(paymentModalInvoice.balanceDue)}</span>
             </p>
 
             <form onSubmit={handleRecordPayment} className="space-y-3.5">
@@ -537,7 +611,7 @@ export const InvoicesView: React.FC = () => {
                   max={paymentModalInvoice.balanceDue}
                   value={paymentAmount}
                   onChange={(e) => setPaymentAmount(e.target.value ? Number(e.target.value) : '')}
-                  className="w-full px-3 py-2 text-xs font-bold text-slate-900 dark:text-white rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  className="w-full px-3 py-2 text-xs font-bold font-mono text-slate-900 dark:text-white rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                 />
               </div>
 
@@ -561,13 +635,13 @@ export const InvoicesView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setPaymentModalInvoice(null)}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl"
+                  className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition"
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition cursor-pointer"
                 >
                   Record Payment
                 </button>
@@ -576,6 +650,19 @@ export const InvoicesView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* WhatsApp Communication & PDF Modal */}
+      <WhatsAppCommunicationModal
+        isOpen={isWhatsAppModalOpen}
+        onClose={() => setIsWhatsAppModalOpen(false)}
+        business={business}
+        customers={customers}
+        suppliers={suppliers}
+        invoices={invoices}
+        purchases={purchases}
+        initialPayload={whatsAppPayload}
+      />
     </div>
   );
 };
+

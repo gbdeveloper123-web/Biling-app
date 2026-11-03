@@ -1,29 +1,48 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Users,
   Plus,
   Search,
-  Phone,
-  Mail,
   MapPin,
-  Share2,
-  FileText,
-  CreditCard,
-  Building,
   Edit2,
-  ChevronRight,
+  MessageSquare,
+  Calendar,
+  Receipt,
+  Sparkles,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Customer } from '../types';
-import { formatCurrency, formatDate, generateWhatsAppKhataReminderUrl } from '../utils/formatters';
+import { formatCurrency, formatDate } from '../utils/formatters';
 import { celebrateTaskCompletion } from '../utils/motion';
+import {
+  WhatsAppCommunicationModal,
+  WhatsAppModalInitialPayload,
+} from '../components/WhatsAppCommunicationModal';
+import {
+  buildDueReminderCandidates,
+  loadPartyDueDates,
+} from '../utils/whatsappService';
 
 export const CustomersView: React.FC = () => {
-  const { customers, business, setActiveView, addCustomer, updateCustomer } = useShop();
+  const {
+    customers,
+    suppliers,
+    invoices,
+    purchases,
+    business,
+    setActiveView,
+    addCustomer,
+    updateCustomer,
+  } = useShop();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+
+  // WhatsApp Modal State
+  const [whatsAppModalPayload, setWhatsAppModalPayload] =
+    useState<WhatsAppModalInitialPayload | null>(null);
+  const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
   // Form State
   const [name, setName] = useState('');
@@ -33,6 +52,17 @@ export const CustomersView: React.FC = () => {
   const [address, setAddress] = useState('');
   const [creditLimit, setCreditLimit] = useState<number | ''>(15000);
   const [notes, setNotes] = useState('');
+
+  const customDueDates = useMemo(() => loadPartyDueDates(), [isWhatsAppModalOpen]);
+  const dueCandidates = useMemo(() => {
+    return buildDueReminderCandidates({
+      customers,
+      suppliers,
+      invoices,
+      purchases,
+      customDueDates,
+    });
+  }, [customers, suppliers, invoices, purchases, customDueDates]);
 
   const filteredCustomers = customers.filter(
     (c) =>
@@ -99,6 +129,58 @@ export const CustomersView: React.FC = () => {
     setIsAddModalOpen(false);
   };
 
+  const handleOpenCustomerReminder = (c: Customer) => {
+    const candidate = dueCandidates.find(
+      (dc) => dc.partyType === 'customer' && dc.id === c.id
+    );
+    setWhatsAppModalPayload({
+      tab: 'composer',
+      category: 'customer_reminder',
+      recipientType: 'customer',
+      recipientId: c.id,
+      recipientName: c.name,
+      recipientPhone: c.phone,
+      recipientGstin: c.gstin,
+      outstandingAmount: c.outstandingBalance,
+      dueDate:
+        candidate?.dueDate ||
+        new Date(Date.now() + 7 * 86400000).toISOString().substring(0, 10),
+      referenceNo: candidate?.referenceInvoiceNo || 'Khata Balance',
+    });
+    setIsWhatsAppModalOpen(true);
+  };
+
+  const handleOpenCustomerReceipt = (c: Customer) => {
+    setWhatsAppModalPayload({
+      tab: 'composer',
+      category: 'payment_receipt_pdf',
+      recipientType: 'customer',
+      recipientId: c.id,
+      recipientName: c.name,
+      recipientPhone: c.phone,
+      recipientGstin: c.gstin,
+      outstandingAmount: c.totalPurchases || c.outstandingBalance || 1000,
+      dueDate: new Date().toISOString().substring(0, 10),
+      referenceNo: `RCPT-${c.id.slice(-4).toUpperCase()}`,
+      receiptData: {
+        receiptNo: `RCPT-${Date.now().toString().slice(-5)}`,
+        receiptDate: new Date().toISOString(),
+        partyType: 'customer',
+        partyName: c.name,
+        partyPhone: c.phone,
+        partyGstin: c.gstin,
+        partyAddress: c.address,
+        amountPaid: c.totalPurchases > 0 ? Math.min(5000, c.totalPurchases) : 1000,
+        paymentMethod: 'upi',
+        referenceNo: 'Customer Account Statement',
+        previousBalance: c.outstandingBalance + 1000,
+        balanceAfter: c.outstandingBalance,
+        notes: 'Thank you for your payment!',
+      },
+    });
+    setIsWhatsAppModalOpen(true);
+  };
+
   return (
     <div className="vy-view-container space-y-4 sm:space-y-6">
       {/* Top Header */}
@@ -109,16 +191,20 @@ export const CustomersView: React.FC = () => {
             Customer Directory
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Manage your customer database, GSTINs, credit limits, and purchase histories.
+            Manage customer GSTINs, credit limits, and outstanding balances.
           </p>
         </div>
 
-        <button
-          onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 h-10 px-4 bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition active:scale-95 self-start sm:self-auto cursor-pointer"
-        >
-          <Plus className="w-4 h-4" /> Add New Customer
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+
+          <button
+            type="button"
+            onClick={handleOpenAdd}
+            className="flex items-center gap-1.5 h-10 px-4 bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs transition active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Add New Customer
+          </button>
+        </div>
       </div>
 
       {/* Search Bar */}
@@ -141,18 +227,14 @@ export const CustomersView: React.FC = () => {
       {/* Customer Grid Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredCustomers.map((c) => {
-          const whatsAppUrl = generateWhatsAppKhataReminderUrl(
-            c.phone,
-            c.name,
-            c.outstandingBalance,
-            business.name,
-            business.upiId
+          const candidate = dueCandidates.find(
+            (dc) => dc.partyType === 'customer' && dc.id === c.id
           );
 
           return (
             <div
               key={c.id}
-              className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3 flex flex-col justify-between hover:border-indigo-300 dark:hover:border-indigo-800 transition"
+              className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3 flex flex-col justify-between hover:border-[#0984E3]/50 transition"
             >
               <div className="space-y-2">
                 <div className="flex items-start justify-between">
@@ -169,8 +251,9 @@ export const CustomersView: React.FC = () => {
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => handleOpenEdit(c)}
-                    className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
@@ -179,7 +262,9 @@ export const CustomersView: React.FC = () => {
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5 pt-1">
                   {c.gstin && (
                     <p className="font-mono">
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">GSTIN:</span>{' '}
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        GSTIN:
+                      </span>{' '}
                       {c.gstin}
                     </p>
                   )}
@@ -188,14 +273,20 @@ export const CustomersView: React.FC = () => {
                       <MapPin className="w-3 h-3 text-slate-400 shrink-0" /> {c.address}
                     </p>
                   )}
+                  {c.outstandingBalance > 0 && candidate && (
+                    <p className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold pt-0.5">
+                      <Calendar className="w-3 h-3 shrink-0" />
+                      <span>Due Date: {formatDate(candidate.dueDate)}</span>
+                    </p>
+                  )}
                 </div>
 
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-xs">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-xs tabular-nums">
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase font-semibold">
                       Total Purchases
                     </span>
-                    <p className="font-bold text-slate-900 dark:text-white">
+                    <p className="font-bold font-mono text-slate-900 dark:text-white">
                       {formatCurrency(c.totalPurchases)}
                     </p>
                   </div>
@@ -215,32 +306,22 @@ export const CustomersView: React.FC = () => {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <button
+                  type="button"
                   onClick={() => setActiveView('billing')}
-                  className="flex-1 py-1.5 px-2 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold rounded-lg transition text-center"
+                  className="flex-1 py-1.5 px-2 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold rounded-lg transition text-center cursor-pointer"
                 >
                   Create Bill
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => setActiveView('khata')}
-                  className="flex-1 py-1.5 px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-[11px] font-bold rounded-lg transition text-center"
+                  className="flex-1 py-1.5 px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-[11px] font-bold rounded-lg transition text-center cursor-pointer"
                 >
                   View Khata
                 </button>
-
-                {c.outstandingBalance > 0 && (
-                  <a
-                    href={whatsAppUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="p-1.5 text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 rounded-lg transition"
-                    title="Send WhatsApp Reminder"
-                  >
-                    <Share2 className="w-4 h-4" />
-                  </a>
-                )}
               </div>
             </div>
           );
@@ -250,7 +331,7 @@ export const CustomersView: React.FC = () => {
       {/* Add / Edit Customer Modal */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 animate-modal-pop">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               {editingCustomer ? 'Edit Customer' : 'Add New Customer'}
             </h3>
@@ -317,7 +398,7 @@ export const CustomersView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition"
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition cursor-pointer"
                 >
                   Save Customer
                 </button>
@@ -326,6 +407,18 @@ export const CustomersView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* WhatsApp Communication & Reminder Modal */}
+      <WhatsAppCommunicationModal
+        isOpen={isWhatsAppModalOpen}
+        onClose={() => setIsWhatsAppModalOpen(false)}
+        business={business}
+        customers={customers}
+        suppliers={suppliers}
+        invoices={invoices}
+        purchases={purchases}
+        initialPayload={whatsAppModalPayload}
+      />
     </div>
   );
 };

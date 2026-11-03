@@ -13,27 +13,50 @@ export type SubscriptionPlanId = 'free' | 'starter' | 'business' | 'pro' | 'ente
 export interface UserCustomClaims {
   uid: string;
   email: string;
-  role: 'owner' | 'manager' | 'cashier' | 'accountant' | 'super_admin';
+  role: 'owner' | 'manager' | 'cashier' | 'accountant' | 'inventory_manager' | 'super_admin';
   businessId: string;
   businessName: string;
   plan: SubscriptionPlanId;
   planName: string;
-  subscriptionStatus: 'active' | 'trial' | 'past_due' | 'suspended' | 'expired' | 'cancelled' | 'archived';
+  subscriptionStatus: 'active' | 'trial' | 'past_due' | 'suspended' | 'expired' | 'cancelled' | 'archived' | 'payment_pending' | 'failed' | 'renewal_due';
+  billingCycle?: 'monthly' | 'yearly';
   trialEndsAt?: string;
+  subscriptionStartedAt?: string;
   subscriptionEndsAt?: string;
   entitlements: EntitlementFeature[];
   limits: {
-    maxInvoicesPerMonth: number; // 0 = unlimited
-    maxAiRequestsPerMonth: number;
-    maxBranches: number;
-    maxStaffUsers: number;
+    ownerCount: number; // always 1
+    includedStaff: number; // Starter: 0, Professional: 2, Business: 9
+    additionalPaidStaff: number; // ₹49/month per extra staff
+    maxStaffUsers: number; // includedStaff + additionalPaidStaff
+    baseProducts: number; // Starter: 1200, Professional: 2500, Business: 10000
+    additionalProductUnits: number; // purchased units
+    additionalProducts: number; // additionalProductUnits * 2000
+    maxProducts: number; // baseProducts + additionalProducts
+    maxInvoicesPerMonth: number; // Starter: 1000, Professional: 5000, Business: 25000
+    maxPurchasesPerMonth: number; // Starter: 1000, Professional: 5000, Business: 10000
+    customersUnlimited: boolean; // always true
+    suppliersUnlimited: boolean; // always true
+    storageDisplay: string; // 'No fixed customer-facing limit'
+    maxBranches: number; // Starter: 1, Professional: 1, Business: 3
     maxWarehouses: number;
+    planAiRequestsPerMonth: number; // Starter: 0, Professional: 100, Business: -1 (Unlimited*)
+    addonAiUnits: number; // purchased units
+    addonAiRequestsPerMonth: number; // addonAiUnits * 200
+    maxAiRequestsPerMonth: number; // -1 = Unlimited*, 0 = Not included, >0 = numeric cap
+    aiUnlimited: boolean;
   };
   usage: {
+    ownerUsed: number;
+    activeStaffCount: number; // excludes Owner
+    productsCount: number;
     invoicesThisMonth: number;
-    aiRequestsThisMonth: number;
+    purchasesThisMonth: number;
+    customersCount: number;
+    suppliersCount: number;
     activeBranches: number;
-    activeStaffCount: number;
+    aiRequestsThisMonth: number;
+    monthlyResetDate: string;
   };
   isSuperAdmin: boolean;
   issuedAt: number;

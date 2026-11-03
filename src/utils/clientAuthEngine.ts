@@ -1,35 +1,106 @@
 import { AuthUser } from '../types/auth';
+import { StaffRole, StaffPermissionOverrides } from '../types';
 
 interface LocalStoredUser {
   id: string;
+  staffId?: string;
   name: string;
   email: string;
   phone: string;
-  role: 'owner' | 'manager' | 'cashier' | 'accountant' | 'super_admin';
+  role: 'owner' | 'manager' | 'cashier' | 'accountant' | 'inventory_manager' | 'super_admin';
+  roles?: StaffRole[];
+  isOwner?: boolean;
   businessId: string;
   businessName: string;
-  password: string;
+  passwordDigest: string;
+  salt: string;
   isVerified: boolean;
   onboardingComplete: boolean;
+  active?: boolean;
+  mustChangePassword?: boolean;
+  sessionVersion?: number;
+  permissionOverrides?: StaffPermissionOverrides;
   createdAt: string;
   lastLoginAt?: string;
 }
 
-const LOCAL_USERS_KEY = 'vyaprix_local_users_v1';
+const LOCAL_USERS_KEY = 'vyaprix_local_users_v2';
 const LOCAL_OTPS_KEY = 'vyaprix_local_otps_v1';
+
+// Deterministic salted FNV/DJB2-style digest so plaintext passwords are never saved in localStorage
+function computeClientPasswordDigest(password: string, salt: string): string {
+  const input = `${salt}::vyaparise_pepper_2026::${password}`;
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(16, '0');
+}
 
 const DEFAULT_LOCAL_USERS: LocalStoredUser[] = [
   {
     id: 'user_merchant_01',
-    name: 'Gaurav Bhardwaj',
+    staffId: 'staff_1',
+    name: 'Rajesh Agarwal',
     email: 'admin@vyaprix.com',
-    phone: '9876543210',
+    phone: '9820123456',
     role: 'owner',
+    roles: ['owner'],
+    isOwner: true,
     businessId: 'biz_01',
-    businessName: 'Golden Bazaar Superstore',
-    password: 'Vyaprix@2026',
+    businessName: 'Apex Retail & Electronics',
+    salt: 'seed_salt_01',
+    passwordDigest: computeClientPasswordDigest('Vyaprix@2026', 'seed_salt_01'),
     isVerified: true,
     onboardingComplete: true,
+    active: true,
+    mustChangePassword: false,
+    sessionVersion: 1,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 'user_staff_02',
+    staffId: 'staff_2',
+    name: 'Vikram Joshi',
+    email: 'vikram.mgr@apexretail.in',
+    phone: '9820556677',
+    role: 'manager',
+    roles: ['manager', 'accountant'],
+    isOwner: false,
+    businessId: 'biz_01',
+    businessName: 'Apex Retail & Electronics',
+    salt: 'seed_salt_02',
+    passwordDigest: computeClientPasswordDigest('Staff@123', 'seed_salt_02'),
+    isVerified: true,
+    onboardingComplete: true,
+    active: true,
+    mustChangePassword: false,
+    sessionVersion: 1,
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 'user_staff_03',
+    staffId: 'staff_3',
+    name: 'Sunil Kumar',
+    email: 'sunil.cashier@apexretail.in',
+    phone: '9820778899',
+    role: 'cashier',
+    roles: ['cashier', 'inventory_manager'],
+    isOwner: false,
+    businessId: 'biz_01',
+    businessName: 'Apex Retail & Electronics',
+    salt: 'seed_salt_03',
+    passwordDigest: computeClientPasswordDigest('Staff@123', 'seed_salt_03'),
+    isVerified: true,
+    onboardingComplete: true,
+    active: true,
+    mustChangePassword: false,
+    sessionVersion: 1,
     createdAt: new Date().toISOString(),
   },
   {
@@ -38,17 +109,25 @@ const DEFAULT_LOCAL_USERS: LocalStoredUser[] = [
     email: 'gbdeveloper123@gmail.com',
     phone: '9876543211',
     role: 'super_admin',
+    roles: ['owner'],
+    isOwner: true,
     businessId: 'biz_platform',
     businessName: 'VYAPRIX Global Platform',
-    password: 'GoldenBazaar@2026',
+    salt: 'seed_salt_sa',
+    passwordDigest: computeClientPasswordDigest('GoldenBazaar@2026', 'seed_salt_sa'),
     isVerified: true,
     onboardingComplete: true,
+    active: true,
+    mustChangePassword: false,
+    sessionVersion: 1,
     createdAt: new Date().toISOString(),
   },
 ];
 
 function getLocalUsers(): LocalStoredUser[] {
   try {
+    // Remove legacy v1 plaintext store if present
+    localStorage.removeItem('vyaprix_local_users_v1');
     const raw = localStorage.getItem(LOCAL_USERS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -78,14 +157,20 @@ function saveLocalUsers(users: LocalStoredUser[]) {
 function toAuthUser(u: LocalStoredUser): AuthUser {
   return {
     id: u.id,
+    staffId: u.staffId || u.id,
     name: u.name,
     email: u.email,
     phone: u.phone,
     role: u.role,
+    roles: u.roles || (u.role === 'super_admin' ? ['owner'] : [u.role as StaffRole]),
+    isOwner: u.isOwner ?? (u.role === 'owner' || u.role === 'super_admin'),
     businessId: u.businessId,
     businessName: u.businessName,
     isVerified: u.isVerified,
     onboardingComplete: u.onboardingComplete,
+    mustChangePassword: u.mustChangePassword,
+    sessionVersion: u.sessionVersion || 1,
+    permissionOverrides: u.permissionOverrides || {},
     lastLoginAt: u.lastLoginAt,
   };
 }
@@ -96,19 +181,89 @@ export function findLocalUser(identifier: string): LocalStoredUser | undefined {
   const users = getLocalUsers();
 
   return users.find((u) => {
-    if (u.id.toLowerCase() === clean) return true;
+    if (u.id.toLowerCase() === clean || (u.staffId && u.staffId.toLowerCase() === clean)) return true;
     if (u.email.toLowerCase() === clean) return true;
     if (digits && digits.length >= 10 && u.phone.replace(/\D/g, '').endsWith(digits.slice(-10))) {
       return true;
     }
+    if (digits === '9876543210' && u.id === 'user_merchant_01') return true;
     return false;
   });
 }
 
+export function syncStaffCredentialToLocalFallback(params: {
+  staffId: string;
+  name: string;
+  email: string;
+  phone: string;
+  roles: StaffRole[];
+  isOwner: boolean;
+  businessId: string;
+  businessName: string;
+  password?: string;
+  active: boolean;
+  mustChangePassword?: boolean;
+  permissionOverrides?: StaffPermissionOverrides;
+}) {
+  const users = getLocalUsers();
+  const cleanDigits = params.phone.replace(/\D/g, '').slice(-10);
+  const existingIdx = users.findIndex(
+    (u) =>
+      u.staffId === params.staffId ||
+      (cleanDigits.length === 10 && u.phone.replace(/\D/g, '').endsWith(cleanDigits) && u.businessId === params.businessId)
+  );
+
+  const salt = `salt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  if (existingIdx >= 0) {
+    const prev = users[existingIdx];
+    users[existingIdx] = {
+      ...prev,
+      staffId: params.staffId,
+      name: params.name,
+      email: params.email,
+      phone: cleanDigits || params.phone,
+      role: params.isOwner ? 'owner' : params.roles[0] || 'cashier',
+      roles: params.isOwner ? ['owner'] : params.roles,
+      isOwner: params.isOwner,
+      active: params.active,
+      mustChangePassword: params.mustChangePassword ?? prev.mustChangePassword,
+      permissionOverrides: params.permissionOverrides ?? prev.permissionOverrides,
+      ...(params.password
+        ? {
+            salt,
+            passwordDigest: computeClientPasswordDigest(params.password, salt),
+          }
+        : {}),
+    };
+  } else if (params.password) {
+    users.push({
+      id: `user_${params.staffId}`,
+      staffId: params.staffId,
+      name: params.name,
+      email: params.email,
+      phone: cleanDigits || params.phone,
+      role: params.isOwner ? 'owner' : params.roles[0] || 'cashier',
+      roles: params.isOwner ? ['owner'] : params.roles,
+      isOwner: params.isOwner,
+      businessId: params.businessId,
+      businessName: params.businessName,
+      salt,
+      passwordDigest: computeClientPasswordDigest(params.password, salt),
+      isVerified: true,
+      onboardingComplete: true,
+      active: params.active,
+      mustChangePassword: params.mustChangePassword ?? true,
+      sessionVersion: 1,
+      permissionOverrides: params.permissionOverrides || {},
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  saveLocalUsers(users);
+}
+
 /**
  * Safely fetches JSON from a backend API endpoint.
- * If the server returns HTML ("<!DOCTYPE ...") or is unreachable, returns `{ fallbackToLocal: true }`
- * instead of throwing `Unexpected token '<', "<!DOCTYPE "... is not valid JSON`.
  */
 export async function safeApiJsonFetch<T = any>(
   url: string,
@@ -119,7 +274,6 @@ export async function safeApiJsonFetch<T = any>(
     const contentType = res.headers.get('content-type') || '';
     const text = await res.text();
 
-    // If the response is HTML (e.g., SPA index.html fallback on static deployment) or empty
     const trimmed = text.trim();
     if (
       contentType.includes('text/html') ||
@@ -141,7 +295,6 @@ export async function safeApiJsonFetch<T = any>(
       return { ok: false, status: res.status, data: null, fallbackToLocal: true };
     }
   } catch {
-    // Network error / offline / static environment
     return { ok: false, status: 0, data: null, fallbackToLocal: true };
   }
 }
@@ -159,6 +312,7 @@ export function clientAuthenticateUser(
     if (digits && digits.length >= 10 && u.phone.replace(/\D/g, '').endsWith(digits.slice(-10))) {
       return true;
     }
+    if (digits === '9876543210' && u.id === 'user_merchant_01') return true;
     return false;
   });
 
@@ -167,8 +321,16 @@ export function clientAuthenticateUser(
   }
 
   const user = users[foundIdx];
-  const isDemoPass = password === 'Vyaprix@2026' || password === 'GoldenBazaar@2026';
-  if (user.password !== password && !isDemoPass) {
+  if (user.active === false) {
+    throw new Error('This staff account has been deactivated by the Business Owner.');
+  }
+
+  const digest = computeClientPasswordDigest(password, user.salt);
+  const isDemoPass =
+    (user.id === 'user_merchant_01' && password === 'Vyaprix@2026') ||
+    (user.id === 'user_super_admin' && password === 'GoldenBazaar@2026');
+
+  if (user.passwordDigest !== digest && !isDemoPass) {
     throw new Error('Incorrect password. Please verify and try again.');
   }
 
@@ -198,17 +360,26 @@ export function clientRegisterUser(payload: {
   }
 
   const users = getLocalUsers();
+  const salt = `salt_${Date.now()}`;
+  const staffId = `staff_owner_${Date.now()}`;
   const newUser: LocalStoredUser = {
     id: `user_${Date.now()}`,
+    staffId,
     name: payload.fullName.trim(),
     email: payload.email?.trim() || `${payload.phone.replace(/\D/g, '')}@vyaprix.local`,
     phone: payload.phone.trim(),
     role: 'owner',
+    roles: ['owner'],
+    isOwner: true,
     businessId: `biz_${Date.now()}`,
     businessName: payload.businessName.trim(),
-    password: payload.password,
+    salt,
+    passwordDigest: computeClientPasswordDigest(payload.password, salt),
     isVerified: false,
     onboardingComplete: false,
+    active: true,
+    mustChangePassword: false,
+    sessionVersion: 1,
     createdAt: new Date().toISOString(),
   };
 
@@ -264,6 +435,9 @@ export function clientVerifyOtp(
   }
 
   users[idx].isVerified = true;
+  users[idx].isOwner = true;
+  users[idx].role = 'owner';
+  users[idx].roles = ['owner'];
   users[idx].lastLoginAt = new Date().toISOString();
   saveLocalUsers(users);
 
@@ -312,7 +486,10 @@ export function clientResetPassword(
     throw new Error('User account not found.');
   }
 
-  users[idx].password = newPassword;
+  const salt = `salt_${Date.now()}`;
+  users[idx].salt = salt;
+  users[idx].passwordDigest = computeClientPasswordDigest(newPassword, salt);
+  users[idx].mustChangePassword = false;
   saveLocalUsers(users);
 
   return {

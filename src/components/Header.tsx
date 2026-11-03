@@ -18,6 +18,7 @@ import {
   Cloud,
   CloudOff,
   RefreshCw,
+  ShoppingCart,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
 import { SUPPORTED_LANGUAGES, SupportedLanguage } from '../utils/translations';
@@ -58,6 +59,7 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
     isSyncing,
     pendingSyncCount,
     triggerManualSync,
+    cartCount,
   } = useShop();
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -94,7 +96,7 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
               onClick={goBack}
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F5F6FA] hover:bg-[#E9ECEF] dark:bg-[#202B33] dark:hover:bg-[#2A3642] text-[#2D3436] dark:text-[#F5F6FA] text-xs font-bold border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs active:scale-95 transition shrink-0 cursor-pointer"
               title={t('back')}
-              aria-label="Go Back / Wapas"
+              aria-label="Go Back"
             >
               <ArrowLeft className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />
               <span className="hidden md:inline font-semibold">{t('back')}</span>
@@ -230,16 +232,26 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
             </span>
           </button>
 
-          {/* Quick Add Button (Desktop/Tablet) */}
+          {/* Cart & Subscription Orders Button */}
           <button
             onClick={() => {
               playClickSound();
-              setIsQuickAddOpen(true);
+              setActiveView('cart');
             }}
-            className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0984E3] hover:bg-[#0770C2] active:scale-95 rounded-xl shadow-xs transition"
+            className={`relative p-1.5 sm:p-2 rounded-xl transition active:scale-95 cursor-pointer ${
+              activeView === 'cart'
+                ? 'bg-[#0984E3] text-white shadow-xs'
+                : 'text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white hover:bg-[#F5F6FA] dark:hover:bg-[#26343D]'
+            }`}
+            title="Cart & Subscriptions"
+            aria-label="View Shopping Cart"
           >
-            <Plus className="w-4 h-4" />
-            <span>Quick Add</span>
+            <ShoppingCart className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
+            {cartCount > 0 && (
+              <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 min-w-[16px] h-4 px-1 text-[9px] sm:text-[10px] font-black text-white bg-gradient-to-r from-[#0984E3] to-[#00CEC9] rounded-full flex items-center justify-center shadow-xs animate-bounce">
+                {cartCount}
+              </span>
+            )}
           </button>
 
           {/* Notifications Bell */}
@@ -264,7 +276,7 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
             <button
               onClick={() => setIsLangMenuOpen(!isLangMenuOpen)}
               className="p-1.5 sm:p-2 text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] transition flex items-center gap-1"
-              title="Change Language (भाषा बदलें)"
+              title="Change Language"
               aria-label="Language Selector"
             >
               <Globe className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-[#0984E3] dark:text-[#00CEC9]" />
@@ -272,9 +284,9 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
             </button>
 
             {isLangMenuOpen && (
-              <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#1E272E] border border-[#DFE6E9] dark:border-[#2A3642] rounded-2xl shadow-xl z-50 p-2 animate-in fade-in duration-100 max-h-80 overflow-y-auto">
+              <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#1E272E] border border-[#DFE6E9] dark:border-[#2A3642] rounded-2xl shadow-xl z-50 p-2 animate-in fade-in duration-100 max-h-80 overflow-y-auto no-scrollbar">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 py-1">
-                  Select Language (भाषा चुनें)
+                  Select Language
                 </p>
                 <div className="space-y-1">
                   {SUPPORTED_LANGUAGES.map((lang) => {
@@ -293,8 +305,8 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
                         }`}
                       >
                         <div>
-                          <p className="font-semibold">{lang.nativeName}</p>
-                          <p className="text-[10px] text-slate-400">{lang.name} • {lang.region}</p>
+                          <p className="font-semibold">{lang.code === 'en' ? lang.name : `${lang.name} (${lang.nativeName})`}</p>
+                          <p className="text-[10px] text-slate-400">{lang.region}</p>
                         </div>
                         {isSelected && <Check className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />}
                       </button>
@@ -338,7 +350,11 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
                   {currentStaff.name}
                 </p>
                 <p className="text-[9px] text-[#636E72] dark:text-[#B2BEC3] uppercase font-semibold">
-                  {currentStaff.role}
+                  {currentStaff.isOwner
+                    ? 'Owner'
+                    : (currentStaff.roles || [currentStaff.role])
+                        .map((r) => r.replace('_', ' '))
+                        .join(' + ')}
                 </p>
               </div>
               <ChevronDown className="w-3 h-3 text-[#636E72]" />
@@ -346,7 +362,7 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
 
             {isStaffMenuOpen && (
               <div
-                className="absolute right-0 mt-2 w-52 bg-white dark:bg-[#2F3E46] rounded-xl shadow-xl border border-[#DFE6E9] dark:border-[#485460] p-2 z-50"
+                className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#2F3E46] rounded-xl shadow-xl border border-[#DFE6E9] dark:border-[#485460] p-2 z-50"
                 onClick={() => setIsStaffMenuOpen(false)}
               >
                 {authUser && (
@@ -354,14 +370,14 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
                     <p className="text-xs font-bold text-[#2D3436] dark:text-white truncate">{authUser.name}</p>
                     <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] truncate">{authUser.email}</p>
                     <span className="inline-block mt-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9]">
-                      {authUser.role}
+                      {authUser.isOwner ? 'Owner' : (authUser.roles || [authUser.role]).join(' + ')}
                     </span>
                   </div>
                 )}
                 <p className="text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase tracking-wider px-2 py-1">
-                  Active Staff (Role Demo)
+                  Active Staff Profile
                 </p>
-                {staff.map((s) => (
+                {staff.filter((s) => s.active).map((s) => (
                   <button
                     key={s.id}
                     onClick={() => setCurrentStaff(s)}
@@ -369,7 +385,11 @@ export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotificat
                   >
                     <div>
                       <p className="font-semibold text-[#2D3436] dark:text-[#F5F6FA]">{s.name}</p>
-                      <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] capitalize">{s.role}</p>
+                      <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] capitalize">
+                        {s.isOwner
+                          ? 'Owner (Full Access)'
+                          : (s.roles || [s.role]).map((r) => r.replace('_', ' ')).join(' + ')}
+                      </p>
                     </div>
                     {s.id === currentStaff.id && <Check className="w-3.5 h-3.5 text-[#0984E3]" />}
                   </button>

@@ -1,16 +1,34 @@
 import { UserCustomClaims } from './entitlement';
+import { StaffRole, StaffPermissionOverrides } from './index';
+
+export interface StaffBusinessMembership {
+  businessId: string;
+  businessName: string;
+  staffId: string;
+  roles: StaffRole[];
+  isOwner: boolean;
+  active: boolean;
+}
 
 export interface AuthUser {
   id: string;
+  staffId?: string;
   name: string;
   email: string;
   phone: string;
-  role: 'owner' | 'manager' | 'cashier' | 'accountant' | 'super_admin';
+  role: 'owner' | 'manager' | 'cashier' | 'accountant' | 'inventory_manager' | 'super_admin';
+  roles?: StaffRole[];
+  isOwner?: boolean;
   businessId: string;
   businessName: string;
   isVerified: boolean;
   onboardingComplete: boolean;
+  mustChangePassword?: boolean;
+  sessionVersion?: number;
+  permissionOverrides?: StaffPermissionOverrides;
+  memberships?: StaffBusinessMembership[];
   avatarUrl?: string;
+  designation?: string;
   lastLoginAt?: string;
   claims?: UserCustomClaims;
 }
@@ -19,6 +37,7 @@ export interface AuthSession {
   token: string;
   user: AuthUser;
   expiresAt: string;
+  sessionVersion?: number;
   claims?: UserCustomClaims;
 }
 
