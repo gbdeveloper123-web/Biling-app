@@ -877,212 +877,164 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
       {/* ===================================================================== */}
       <div className="flex-1 overflow-y-auto p-3 sm:p-5">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
-          {/* LEFT PANEL (5 cols): MOBILE-ONLY CAMERA + DESKTOP/MOBILE MANUAL & USB INPUT */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="bg-white dark:bg-[#1E272E] rounded-2xl border border-slate-200 dark:border-[#2A3642] overflow-hidden shadow-xs">
-              {/* =============================================================== */}
-              {/* CAMERA & OPTICAL SCANNER — STRICTLY MOBILE/PHONE ONLY (lg:hidden)*/}
-              {/* =============================================================== */}
-              {isMobileDevice && (
-                <div className="lg:hidden">
-                  <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 font-bold text-slate-800 dark:text-slate-200">
-                      <Camera className="w-4 h-4 text-[#0984E3]" />
-                      <span>Phone Camera Scanner</span>
-                    </div>
+          {/* LEFT PANEL (5 cols): MOBILE-ONLY CAMERA + BARCODE / SKU INPUT */}
+          <div className="lg:col-span-5 space-y-2.5">
+            {/* =============================================================== */}
+            {/* CAMERA & OPTICAL SCANNER — FULL-WIDTH EDGE-TO-EDGE ON MOBILE (NO BOX WRAPPER) */}
+            {/* =============================================================== */}
+            {isMobileDevice && (
+              <div className="lg:hidden -mx-3 -mt-3 mb-1 w-[calc(100%+1.5rem)] relative overflow-hidden bg-black">
+                <div className="relative w-full h-[45vh] min-h-[250px] overflow-hidden bg-black">
+                  {cameraActive && !cameraError ? (
+                    <>
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
 
-                    <div className="flex items-center gap-1.5">
-                      {torchSupported && (
-                        <button
-                          type="button"
-                          onClick={handleToggleTorch}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
-                            torchOn
-                              ? 'bg-amber-400 text-slate-950 border-amber-500'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                          }`}
-                          title="Toggle Flashlight / Torch"
-                        >
-                          <Flashlight className="w-3.5 h-3.5" />
-                          <span>{torchOn ? 'Torch ON' : 'Torch'}</span>
-                        </button>
-                      )}
+                      {/* Top floating glass controls */}
+                      <div className="absolute top-2.5 inset-x-3 flex items-center justify-between z-10 pointer-events-auto">
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md text-white text-[10px] font-bold">
+                          <Camera className="w-3 h-3 text-[#00CEC9]" />
+                          <span>Live Scanner</span>
+                        </div>
 
-                      {hasMultipleCameras && (
-                        <button
-                          type="button"
-                          onClick={handleSwitchCamera}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
-                          title="Switch Front/Rear Camera"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Switch</span>
-                        </button>
-                      )}
+                        <div className="flex items-center gap-1.5">
+                          {torchSupported && (
+                            <button
+                              type="button"
+                              onClick={handleToggleTorch}
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 backdrop-blur-md transition cursor-pointer ${
+                                torchOn
+                                  ? 'bg-amber-400 text-slate-950 shadow-md'
+                                  : 'bg-black/50 text-white hover:bg-black/75'
+                              }`}
+                              title="Toggle Flashlight / Torch"
+                            >
+                              <Flashlight className="w-3 h-3" />
+                              <span>{torchOn ? 'Torch ON' : 'Torch'}</span>
+                            </button>
+                          )}
 
+                          {hasMultipleCameras && (
+                            <button
+                              type="button"
+                              onClick={handleSwitchCamera}
+                              className="w-7 h-7 rounded-full bg-black/50 hover:bg-black/75 text-white flex items-center justify-center transition cursor-pointer backdrop-blur-md"
+                              title="Switch Front/Rear Camera"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setCameraActive((prev) => !prev)}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition backdrop-blur-md ${
+                              cameraActive
+                                ? 'bg-emerald-500/90 text-white'
+                                : 'bg-black/50 text-white/80'
+                            }`}
+                          >
+                            {cameraActive ? 'Active' : 'Paused'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Modern Borderless Laser Viewfinder */}
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="w-60 h-32 relative">
+                          <div className="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-[#00CEC9] rounded-tl-lg" />
+                          <div className="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-[#00CEC9] rounded-tr-lg" />
+                          <div className="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-[#00CEC9] rounded-bl-lg" />
+                          <div className="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-[#00CEC9] rounded-br-lg" />
+                          <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-[#00CEC9] to-transparent absolute top-1/2 -translate-y-1/2 shadow-[0_0_10px_#00CEC9] animate-pulse" />
+                        </div>
+                      </div>
+
+                      {/* Floating Status Pill */}
+                      <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-[10px] text-white font-medium bg-black/50 backdrop-blur-md px-3 py-1 rounded-full">
+                        <span>Point camera at barcode</span>
+                        <span className="font-mono text-[#00CEC9] font-bold">
+                          {nativeDetectorSupported ? 'Auto-Scan' : 'Ready'}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center space-y-2 text-white">
+                      <Camera className="w-8 h-8 text-white/40 mx-auto" />
+                      <p className="text-xs font-semibold text-white/80">
+                        {cameraError || 'Camera is paused'}
+                      </p>
                       <button
                         type="button"
-                        onClick={() => setCameraActive((prev) => !prev)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
-                          cameraActive
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                        }`}
+                        onClick={() => setCameraActive(true)}
+                        className="px-3 py-1 rounded-full bg-[#0984E3] text-white text-xs font-bold cursor-pointer"
                       >
-                        {cameraActive ? 'Camera Active' : 'Paused'}
+                        Resume Camera
                       </button>
                     </div>
-                  </div>
-
-                  {/* Mobile Video Area */}
-                  <div className="relative h-48 sm:h-56 bg-slate-950 flex items-center justify-center overflow-hidden">
-                    {cameraActive && !cameraError ? (
-                      <>
-                        <video
-                          ref={videoRef}
-                          autoPlay
-                          playsInline
-                          muted
-                          className="w-full h-full object-cover opacity-90"
-                        />
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <div className="w-60 h-32 border-2 border-[#00CEC9]/80 rounded-2xl relative shadow-[0_0_30px_rgba(0,206,201,0.25)]">
-                            <div className="absolute -top-0.5 -left-0.5 w-5 h-5 border-t-4 border-l-4 border-[#00CEC9] rounded-tl-lg" />
-                            <div className="absolute -top-0.5 -right-0.5 w-5 h-5 border-t-4 border-r-4 border-[#00CEC9] rounded-tr-lg" />
-                            <div className="absolute -bottom-0.5 -left-0.5 w-5 h-5 border-b-4 border-l-4 border-[#00CEC9] rounded-bl-lg" />
-                            <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 border-b-4 border-r-4 border-[#00CEC9] rounded-br-lg" />
-                            <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-rose-500 to-transparent absolute top-1/2 -translate-y-1/2 shadow-[0_0_10px_#f43f5e] animate-pulse" />
-                          </div>
-                        </div>
-
-                        <div className="absolute bottom-2 inset-x-3 flex items-center justify-between text-[10px] text-white/90 bg-black/60 backdrop-blur-xs px-3 py-1 rounded-lg">
-                          <span>Point phone camera at barcode</span>
-                          <span className="font-mono text-[#00CEC9]">
-                            {nativeDetectorSupported ? 'Auto-Scan ON' : 'Ready'}
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="p-5 text-center space-y-1.5 max-w-xs">
-                        <Camera className="w-7 h-7 text-slate-500 mx-auto" />
-                        <p className="text-xs font-semibold text-slate-300">
-                          {cameraError || 'Camera preview is paused'}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* =============================================================== */}
-              {/* MANUAL BARCODE & USB SCANNER INPUT (PRIMARY ON DESKTOP & MOBILE)*/}
-              {/* =============================================================== */}
-              <div className="p-4 sm:p-5 space-y-4 bg-white dark:bg-[#1E272E]">
-                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-[#0984E3] flex items-center justify-center">
-                      <Keyboard className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h2 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                        Manual Barcode & USB Scanner Input
-                      </h2>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Scan with USB gun or type barcode — auto-detects & implements into bill
-                      </p>
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold">
-                    <Zap className="w-3 h-3" />
-                    <span>USB Ready</span>
-                  </span>
-                </div>
-
+            {/* =============================================================== */}
+            {/* ONLY BARCODE & SKU NUMBER INPUT (NO CARD BORDERS OR EXTRA OPTIONS) */}
+            {/* =============================================================== */}
+            <div className="bg-transparent border-0 shadow-none">
+              <div className="p-0 space-y-2 bg-transparent">
                 {/* Live Visual Flash Banner */}
                 {scanFlash && (
                   <div
-                    className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 shadow-sm animate-in fade-in duration-150 ${
+                    className={`px-3 py-2 rounded-lg text-[11px] font-bold flex items-center gap-2 animate-in fade-in duration-150 ${
                       scanFlash.type === 'success'
-                        ? 'bg-emerald-600 border-emerald-500 text-white'
-                        : 'bg-amber-500 border-amber-400 text-slate-950'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-amber-500 text-slate-950'
                     }`}
                   >
-                    <Volume2 className="w-4 h-4 shrink-0" />
+                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{scanFlash.message}</span>
                   </div>
                 )}
 
-                <form onSubmit={handleManualSubmit} className="space-y-2">
-                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                    <span>Barcode / SKU Number</span>
-                    <span className="text-[10px] text-[#0984E3] dark:text-[#00CEC9] font-semibold">
-                      Auto-scans on match or USB trigger
-                    </span>
+                <form onSubmit={handleManualSubmit} className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+                    Barcode / SKU Number
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5">
                     <input
                       ref={manualInputRef}
                       type="text"
                       value={manualBarcodeInput}
                       onChange={(e) => handleManualInputChange(e.target.value)}
-                      placeholder="Scan with USB scanner or enter barcode..."
+                      placeholder="Enter Barcode or SKU number..."
                       autoFocus
-                      className="flex-1 px-3.5 py-2.5 bg-slate-50 dark:bg-[#12181F] border-2 border-[#0984E3]/50 focus:border-[#0984E3] rounded-xl text-xs sm:text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0984E3]/20"
+                      className="flex-1 px-3 py-2 bg-white dark:bg-[#1E272E] border border-[#0984E3]/60 focus:border-[#0984E3] rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none"
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0"
+                      className="px-3.5 py-2 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-xs flex items-center gap-1 transition cursor-pointer shrink-0"
                     >
-                      <Plus className="w-4 h-4" />
-                      <span>Add Scan</span>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add</span>
                     </button>
                   </div>
                 </form>
-
-                {/* Instant Multi-Scan Simulation Bar for Testing */}
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span className="font-bold">Quick Counter Scan Test (Click to Auto-Scan):</span>
-                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Auto-Implements</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {products.slice(0, 5).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => processScannedBarcode(p.barcode || p.sku, 'quick_test')}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 hover:text-[#0984E3] border border-slate-200 dark:border-slate-700 text-[11px] font-semibold transition cursor-pointer flex items-center gap-1"
-                      >
-                        <ScanLine className="w-3 h-3 text-[#0984E3]" />
-                        <span className="truncate max-w-[120px]">{p.name}</span>
-                        <span className="font-mono text-[10px] opacity-70">({p.barcode})</span>
-                      </button>
-                    ))}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const randomUnk = '890999' + Math.floor(1000000 + Math.random() * 8999999);
-                        processScannedBarcode(randomUnk, 'quick_test');
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold transition cursor-pointer flex items-center gap-1"
-                    >
-                      <PackagePlus className="w-3.5 h-3.5" />
-                      <span>+ Test Unknown Barcode</span>
-                    </button>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
 
           {/* RIGHT PANEL (7 cols): SCANNED PRODUCT LIST & INLINE UNKNOWN PRODUCT SETUP */}
-          <div className="lg:col-span-7 flex flex-col space-y-4">
+          <div className="lg:col-span-7 flex flex-col space-y-2.5">
             {/* Global Validation Alert */}
             {globalError && (
-              <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-[11px] font-semibold flex items-start justify-between gap-2">
+                <div className="flex items-start gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
                   <span>{globalError}</span>
                 </div>
                 <button
@@ -1090,38 +1042,35 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                   onClick={() => setGlobalError(null)}
                   className="text-rose-500 hover:text-rose-700"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
-            <div className="bg-white dark:bg-[#1E272E] rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex-1 flex flex-col overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Box className="w-4 h-4 text-[#0984E3]" />
-                  <h2 className="text-sm font-black text-slate-900 dark:text-white">
-                    Scanned & Auto-Implemented Products ({scannedList.length})
+            <div className="bg-white dark:bg-[#1E272E] rounded-xl border border-slate-200 dark:border-[#2A3642] shadow-2xs flex-1 flex flex-col overflow-hidden">
+              <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Box className="w-3.5 h-3.5 text-[#0984E3]" />
+                  <h2 className="text-xs font-black text-slate-900 dark:text-white">
+                    Scanned Products ({scannedList.length})
                   </h2>
                 </div>
                 {incompleteCount > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
-                    {incompleteCount} Unknown {incompleteCount === 1 ? 'Product Needs' : 'Products Need'} Details
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                    {incompleteCount} Unknown
                   </span>
                 )}
               </div>
 
               {scannedList.length === 0 ? (
-                <div className="p-12 text-center space-y-2 text-slate-400">
-                  <ScanLine className="w-10 h-10 mx-auto opacity-30 text-[#0984E3]" />
-                  <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
-                    Ready for USB Scanner or Manual Barcode
-                  </p>
-                  <p className="text-xs max-w-md mx-auto">
-                    Scan any barcode with your USB barcode scanner or type it on the left. Matched items are automatically added to your bill immediately!
+                <div className="p-6 text-center space-y-1 text-slate-400">
+                  <ScanLine className="w-7 h-7 mx-auto opacity-30 text-[#0984E3]" />
+                  <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    Scan Barcode or Enter SKU
                   </p>
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[380px] sm:max-h-[540px] overflow-y-auto">
                   {scannedList.map((entry) => {
                     const isMatched = entry.status === 'matched' && entry.matchedProduct;
                     const prod = entry.matchedProduct;
@@ -1129,12 +1078,12 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                     const isEditing = editingEntryId === entry.id;
 
                     return (
-                      <div key={entry.id} className="p-4 space-y-3 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition">
-                        {/* Top Row: Product Identity, Status Badge, Quantity Stepper */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="flex items-start gap-3 min-w-0">
-                            {/* Product Image or Placeholder */}
-                            <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
+                      <div key={entry.id} className="px-2.5 py-2 space-y-1.5 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition">
+                        {/* Compact Horizontal Rectangular Row */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            {/* Compact Product Image */}
+                            <div className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
                               {prod?.images?.[0] || draft?.imageUrl ? (
                                 <img
                                   src={prod?.images?.[0] || draft?.imageUrl}
@@ -1145,55 +1094,55 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                   }}
                                 />
                               ) : (
-                                <ImageIcon className="w-5 h-5 text-slate-400" />
+                                <ImageIcon className="w-4 h-4 text-slate-400" />
                               )}
                             </div>
 
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-xs text-slate-900 dark:text-white truncate">
                                   {isMatched && prod
                                     ? prod.name
                                     : draft?.name?.trim()
                                     ? draft.name
-                                    : 'Product Not Found — Add Product Details'}
+                                    : 'Product Not Found'}
                                 </span>
 
                                 {entry.status === 'matched' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
-                                    <CheckCircle2 className="w-3 h-3" />
-                                    Added to Bill ✓
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[9.5px] font-bold">
+                                    <CheckCircle2 className="w-2.5 h-2.5" />
+                                    Bill ✓
                                   </span>
                                 )}
 
                                 {entry.status === 'unknown_incomplete' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
-                                    <AlertTriangle className="w-3 h-3" />
-                                    Product Not Found — Add Product Details
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9.5px] font-bold">
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    Add Details
                                   </span>
                                 )}
 
                                 {entry.status === 'unknown_ready' && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/15 text-[#0984E3] dark:text-[#00CEC9] text-[10px] font-bold">
-                                    <Sparkles className="w-3 h-3" />
-                                    New Product — Ready to Save
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-blue-500/15 text-[#0984E3] dark:text-[#00CEC9] text-[9.5px] font-bold">
+                                    <Sparkles className="w-2.5 h-2.5" />
+                                    Ready
                                   </span>
                                 )}
                               </div>
 
-                              {/* Barcode & Pricing Metadata */}
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                                <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-                                  Barcode: {entry.barcode} ({entry.format})
+                              {/* Compact Barcode & Pricing Metadata with small font */}
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                <span className="font-mono text-slate-700 dark:text-slate-300 font-medium">
+                                  BC: {entry.barcode}
                                 </span>
                                 {isMatched && prod && (
                                   <>
-                                    <span>MRP: {formatCurrency(prod.mrp)}</span>
+                                    <span className="font-mono text-[9.5px]">SKU: {prod.sku}</span>
                                     <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                                      Selling Price: {formatCurrency(prod.sellingPrice)}
+                                      ₹{prod.sellingPrice}
                                     </span>
                                     <span>
-                                      Stock: {prod.stock} {prod.unit}
+                                      Stk: {prod.stock} {prod.unit}
                                     </span>
                                     <span>GST: {prod.gstRate}%</span>
                                   </>
@@ -1202,28 +1151,28 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                             </div>
                           </div>
 
-                          {/* Quantity Controls & Actions */}
-                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                          {/* Compact Quantity Controls & Actions */}
+                          <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                             {entry.status !== 'matched' && (
                               <button
                                 type="button"
                                 onClick={() =>
                                   setEditingEntryId(isEditing ? null : entry.id)
                                 }
-                                className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold cursor-pointer"
+                                className="px-2 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold cursor-pointer"
                               >
-                                {isEditing ? 'Hide Form' : 'Edit Details'}
+                                {isEditing ? 'Hide' : 'Details'}
                               </button>
                             )}
 
-                            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 border border-slate-200 dark:border-slate-700">
+                            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5 border border-slate-200 dark:border-slate-700">
                               <button
                                 type="button"
                                 onClick={() => handleUpdateQty(entry.id, -1)}
-                                className="w-7 h-7 rounded-lg bg-white dark:bg-slate-700 hover:bg-slate-50 flex items-center justify-center text-slate-700 dark:text-white font-bold shadow-2xs cursor-pointer"
-                                title="Decrease Quantity"
+                                className="w-6 h-6 rounded bg-white dark:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-white font-bold cursor-pointer"
+                                title="Decrease"
                               >
-                                <Minus className="w-3.5 h-3.5" />
+                                <Minus className="w-3 h-3" />
                               </button>
                               <input
                                 type="number"
@@ -1232,52 +1181,52 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                 onChange={(e) =>
                                   handleSetDirectQty(entry.id, Number(e.target.value))
                                 }
-                                className="w-11 text-center font-mono font-black text-xs bg-transparent text-slate-900 dark:text-white focus:outline-none"
+                                className="w-9 text-center font-mono font-bold text-xs bg-transparent text-slate-900 dark:text-white focus:outline-none"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleUpdateQty(entry.id, 1)}
-                                className="w-7 h-7 rounded-lg bg-white dark:bg-slate-700 hover:bg-slate-50 flex items-center justify-center text-slate-700 dark:text-white font-bold shadow-2xs cursor-pointer"
-                                title="Increase Quantity"
+                                className="w-6 h-6 rounded bg-white dark:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-white font-bold cursor-pointer"
+                                title="Increase"
                               >
-                                <Plus className="w-3.5 h-3.5" />
+                                <Plus className="w-3 h-3" />
                               </button>
                             </div>
 
                             <button
                               type="button"
                               onClick={() => handleRemoveEntry(entry.id)}
-                              className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                              title="Remove Scanned Item"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                              title="Remove"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
 
-                        {/* INLINE UNKNOWN PRODUCT FORM (STEP 4) */}
+                        {/* COMPACT RECTANGLE BOX FOR UNKNOWN PRODUCT SETUP */}
                         {entry.status !== 'matched' && draft && (isEditing || entry.status === 'unknown_incomplete') && (
-                          <div className="mt-3 p-4 rounded-2xl bg-amber-50/60 dark:bg-slate-900/90 border border-amber-200 dark:border-amber-800/60 space-y-3 text-xs">
-                            <div className="flex items-center justify-between border-b border-amber-200/60 dark:border-slate-800 pb-2">
-                              <span className="font-black text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
-                                <PackagePlus className="w-4 h-4" />
-                                <span>Product Not Found — Add Product Details (Required)</span>
+                          <div className="mt-2 p-3 rounded-xl bg-amber-50/50 dark:bg-slate-900/90 border border-amber-200/80 dark:border-amber-800/60 space-y-2 text-[11px]">
+                            <div className="flex items-center justify-between border-b border-amber-200/60 dark:border-slate-800 pb-1.5">
+                              <span className="font-bold text-amber-900 dark:text-amber-300 flex items-center gap-1">
+                                <PackagePlus className="w-3.5 h-3.5" />
+                                <span>Add Product Details</span>
                               </span>
-                              <span className="text-[11px] text-slate-500">
-                                All fields marked * are required
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                Barcode: {draft.barcode}
                               </span>
                             </div>
 
                             {draft.validationError && (
-                              <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-[11px] font-bold">
+                              <div className="p-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-[10px] font-bold">
                                 {draft.validationError}
                               </div>
                             )}
 
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                              <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  Product Name *
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                              <div className="col-span-2">
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                                  Name *
                                 </label>
                                 <input
                                   type="text"
@@ -1285,27 +1234,13 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                   onChange={(e) =>
                                     handleUpdateDraftField(entry.id, 'name', e.target.value)
                                   }
-                                  placeholder="e.g. Basmati Rice 5 KG"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                                  placeholder="Product Name"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  Barcode *
-                                </label>
-                                <input
-                                  type="text"
-                                  value={draft.barcode}
-                                  onChange={(e) =>
-                                    handleUpdateDraftField(entry.id, 'barcode', e.target.value)
-                                  }
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
-                                />
-                              </div>
-
-                              <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
                                   SKU *
                                 </label>
                                 <input
@@ -1314,13 +1249,13 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                   onChange={(e) =>
                                     handleUpdateDraftField(entry.id, 'sku', e.target.value)
                                   }
-                                  placeholder="e.g. RICE-5KG"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                                  placeholder="SKU"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-[10px] text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
                                   Category *
                                 </label>
                                 <input
@@ -1329,30 +1264,13 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                   onChange={(e) =>
                                     handleUpdateDraftField(entry.id, 'category', e.target.value)
                                   }
-                                  placeholder="e.g. Groceries / Restaurant"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                                  placeholder="Category"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  MRP (₹) *
-                                </label>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step="0.01"
-                                  value={draft.mrp}
-                                  onChange={(e) =>
-                                    handleUpdateDraftField(entry.id, 'mrp', e.target.value)
-                                  }
-                                  placeholder="Enter MRP"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
-                                />
-                              </div>
-
-                              <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
                                   Selling Price (₹) *
                                 </label>
                                 <input
@@ -1367,35 +1285,31 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                       e.target.value
                                     )
                                   }
-                                  placeholder="Enter Selling Price"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                                  placeholder="0.00"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-xs font-bold text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  Purchase Price (₹)
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                                  MRP (₹) *
                                 </label>
                                 <input
                                   type="number"
                                   min={0}
                                   step="0.01"
-                                  value={draft.purchasePrice}
+                                  value={draft.mrp}
                                   onChange={(e) =>
-                                    handleUpdateDraftField(
-                                      entry.id,
-                                      'purchasePrice',
-                                      e.target.value
-                                    )
+                                    handleUpdateDraftField(entry.id, 'mrp', e.target.value)
                                   }
-                                  placeholder="Optional cost price"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                                  placeholder="MRP"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  HSN Code *
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                                  HSN *
                                 </label>
                                 <input
                                   type="text"
@@ -1403,34 +1317,34 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                   onChange={(e) =>
                                     handleUpdateDraftField(entry.id, 'hsnCode', e.target.value)
                                   }
-                                  placeholder="e.g. 1006"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                                  placeholder="HSN"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  GST Rate (%) *
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                                  GST % *
                                 </label>
                                 <select
                                   value={draft.gstRate}
                                   onChange={(e) =>
                                     handleUpdateDraftField(entry.id, 'gstRate', e.target.value)
                                   }
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
                                 >
-                                  <option value="">Select GST %</option>
+                                  <option value="">GST %</option>
                                   {GST_RATES.map((r) => (
                                     <option key={r} value={String(r)}>
-                                      {r}% GST
+                                      {r}%
                                     </option>
                                   ))}
                                 </select>
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  Opening Stock *
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                                  Stock *
                                 </label>
                                 <input
                                   type="number"
@@ -1443,21 +1357,21 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                       e.target.value
                                     )
                                   }
-                                  placeholder="e.g. 25"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-slate-900 dark:text-white"
+                                  placeholder="Qty"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 font-mono text-xs text-slate-900 dark:text-white"
                                 />
                               </div>
 
                               <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  Unit of Measurement *
+                                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">
+                                  Unit *
                                 </label>
                                 <select
                                   value={draft.unit}
                                   onChange={(e) =>
                                     handleUpdateDraftField(entry.id, 'unit', e.target.value)
                                   }
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
+                                  className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
                                 >
                                   {SUPPORTED_UNITS.map((u) => (
                                     <option key={u} value={u}>
@@ -1466,31 +1380,16 @@ export const MultiBarcodeScannerPage: React.FC<MultiBarcodeScannerPageProps> = (
                                   ))}
                                 </select>
                               </div>
-
-                              <div>
-                                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  Product Image URL
-                                </label>
-                                <input
-                                  type="url"
-                                  value={draft.imageUrl}
-                                  onChange={(e) =>
-                                    handleUpdateDraftField(entry.id, 'imageUrl', e.target.value)
-                                  }
-                                  placeholder="https://... (Optional)"
-                                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1E272E] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white"
-                                />
-                              </div>
                             </div>
 
-                            <div className="flex justify-end pt-2">
+                            <div className="flex justify-end pt-1">
                               <button
                                 type="button"
                                 onClick={() => handleValidateAndMarkReady(entry.id)}
-                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1 shadow-xs transition cursor-pointer"
                               >
-                                <Check className="w-4 h-4" />
-                                <span>Save & Auto-Add to Bill</span>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Save Product &amp; Add to Bill</span>
                               </button>
                             </div>
                           </div>

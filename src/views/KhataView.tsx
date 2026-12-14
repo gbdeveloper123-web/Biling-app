@@ -23,6 +23,8 @@ import {
   FileCheck,
   BellRing,
   Calendar,
+  FileText,
+  RotateCcw,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Customer, KhataEntry } from '../types';
@@ -33,16 +35,23 @@ import {
   WhatsAppCommunicationModal,
   WhatsAppModalInitialPayload,
 } from '../components/WhatsAppCommunicationModal';
+import { InvoiceDetailDrawer } from '../components/InvoiceDetailDrawer';
+import { buildInvoiceReturnSummary } from '../shared/salesReturnEngine';
 import { buildDueReminderCandidates, loadPartyDueDates } from '../utils/whatsappService';
+import { validatePaymentInput } from '../shared/validation';
 
 export const KhataView: React.FC = () => {
-  const { customers, suppliers, invoices, purchases, khata, business, recordKhataEntry } = useShop();
+  const { customers, suppliers, invoices, salesReturns, purchases, khata, business, recordKhataEntry } = useShop();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDueOnly, setFilterDueOnly] = useState(false);
 
   // Page toggle: null = Main Customers List; string = Dedicated Customer Statement Page
   const [selectedCustomerIdForStatement, setSelectedCustomerIdForStatement] = useState<string | null>(null);
+
+  // Right-Side Invoice Detail Drawer state (preserves Ledger filters & scroll position)
+  const [drawerInvoiceId, setDrawerInvoiceId] = useState<string | null>(null);
+  const [ledgerMainTab, setLedgerMainTab] = useState<'customers' | 'invoices'>('customers');
 
   // WhatsApp Communication Modal State
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
@@ -57,6 +66,7 @@ export const KhataView: React.FC = () => {
   const [actionNotes, setActionNotes] = useState('');
   const [actionMethod, setActionMethod] = useState<'cash' | 'upi' | 'bank_transfer'>('upi');
   const [sendReceiptOnWhatsApp, setSendReceiptOnWhatsApp] = useState(true);
+  const [khataFormError, setKhataFormError] = useState<string | null>(null);
 
   // Compute due dates for customers
   const dueCandidatesMap = useMemo(() => {
@@ -104,6 +114,55 @@ export const KhataView: React.FC = () => {
       .filter((k) => k.partyType === 'customer' && k.partyId === activeCustomer.id)
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [khata, activeCustomer]);
+
+  // Active customer's sales invoices (clickable to open Right-Side Invoice Detail Drawer)
+  const customerInvoices = useMemo(() => {
+    if (!activeCustomer) return [];
+    return invoices
+      .filter(
+        (inv) =>
+          inv.customerId === activeCustomer.id ||
+          (activeCustomer.phone && inv.customerPhone === activeCustomer.phone)
+      )
+      .sort((a, b) => new Date(b.invoiceDate).getTime() - new Date(a.invoiceDate).getTime());
+  }, [invoices, activeCustomer]);
+
+  // All sales invoices filtered by Ledger search term (for top-level Sales Invoices tab)
+  const ledgerFilteredInvoices = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return [...invoices]
+      .filter((inv) => {
+        const matchQuery =
+          !q ||
+          inv.invoiceNo.toLowerCase().includes(q) ||
+          inv.customerName.toLowerCase().includes(q) ||
+          (inv.customerPhone && inv.customerPhone.includes(q));
+        const matchDue = !filterDueOnly || inv.balanceDue > 0;
+        return matchQuery && matchDue;
+      })
+      .sort((a, b) => new Date(b.invoiceDate).getTime() - new Date(a.invoiceDate).getTime());
+  }, [invoices, searchTerm, filterDueOnly]);
+
+  // Helper to resolve a KhataEntry to an Invoice ID (supports invoice entries & return entries)
+  const resolveInvoiceIdForKhataEntry = (entry: KhataEntry): string | null => {
+    if (entry.referenceType === 'invoice' && entry.referenceId) {
+      const matched = invoices.find(
+        (inv) => inv.id === entry.referenceId || inv.invoiceNo === entry.referenceId
+      );
+      if (matched) return matched.id;
+    }
+    if (entry.referenceType === 'return' && entry.referenceId) {
+      const matchedRet = salesReturns.find(
+        (r) => r.returnNumber === entry.referenceId || r.id === entry.referenceId
+      );
+      if (matchedRet) return matchedRet.invoiceId;
+    }
+    if (entry.notes) {
+      const matchedByNote = invoices.find((inv) => entry.notes?.includes(inv.invoiceNo));
+      if (matchedByNote) return matchedByNote.id;
+    }
+    return null;
+  };
 
   // Summary numbers
   const totalDuesAll = customers.reduce((s, c) => s + (c.outstandingBalance || 0), 0);
@@ -181,8 +240,22 @@ export const KhataView: React.FC = () => {
   // Handle Receive Payment (Paisa Aaya)
   const handleReceivePayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCustomer || !actionAmount) return;
+    setKhataFormError(null);
+    if (!activeCustomer) return;
+
     const amt = Number(actionAmount);
+    const check = validatePaymentInput({
+      partyId: activeCustomer.id,
+      partyType: 'customer',
+      amount: amt,
+      type: 'payment_in',
+      notes: actionNotes,
+    });
+    if (!check.valid) {
+      setKhataFormError(Object.values(check.errors)[0] || 'Please enter a valid payment amount.');
+      return;
+    }
+
     const newBal = Math.max(0, activeCustomer.outstandingBalance - amt);
     const nowIso = new Date().toISOString();
     const noteText = actionNotes || `Payment received via ${actionMethod.toUpperCase()}`;
@@ -214,8 +287,22 @@ export const KhataView: React.FC = () => {
   // Handle Give Udhaar (Paisa Gaya / Credit)
   const handleGiveCredit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCustomer || !actionAmount) return;
+    setKhataFormError(null);
+    if (!activeCustomer) return;
+
     const amt = Number(actionAmount);
+    const check = validatePaymentInput({
+      partyId: activeCustomer.id,
+      partyType: 'customer',
+      amount: amt,
+      type: 'credit',
+      notes: actionNotes,
+    });
+    if (!check.valid) {
+      setKhataFormError(Object.values(check.errors)[0] || 'Please enter a valid credit amount.');
+      return;
+    }
+
     const newBal = activeCustomer.outstandingBalance + amt;
 
     recordKhataEntry({
@@ -414,6 +501,95 @@ export const KhataView: React.FC = () => {
           </div>
         </div>
 
+        {/* Customer Sales Invoices Section — Click any invoice to open Right-Side Detail Drawer */}
+        <div className="bg-white dark:bg-[#182026] rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-sm p-4 sm:p-6 space-y-3 print:hidden">
+          <div className="flex items-center justify-between border-b border-[#DFE6E9] dark:border-[#2A3642] pb-3">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[#0984E3]" />
+                Sales Invoices ({customerInvoices.length})
+              </h4>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Click any invoice to view full items, GST breakdown, PDF download, or process a product-wise Sales Return.
+              </p>
+            </div>
+          </div>
+
+          {customerInvoices.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400">
+              No sales invoices linked to this customer yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto -mx-1 sm:mx-0">
+              <table className="w-full text-xs text-left min-w-[600px]">
+                <thead>
+                  <tr className="border-b border-[#DFE6E9] dark:border-[#2A3642] text-[10.5px] font-bold text-slate-400 uppercase bg-slate-50 dark:bg-[#202B33]">
+                    <th className="py-2.5 px-3">Invoice #</th>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3 text-center">Items</th>
+                    <th className="py-2.5 px-3 text-right">Grand Total</th>
+                    <th className="py-2.5 px-3 text-right">Returned</th>
+                    <th className="py-2.5 px-3 text-right">Balance Due</th>
+                    <th className="py-2.5 px-3 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                  {customerInvoices.map((inv) => {
+                    const summary = buildInvoiceReturnSummary(inv, salesReturns);
+                    return (
+                      <tr
+                        key={inv.id}
+                        onClick={() => setDrawerInvoiceId(inv.id)}
+                        className="hover:bg-[#0984E3]/[0.05] dark:hover:bg-[#0984E3]/10 cursor-pointer transition group"
+                      >
+                        <td className="py-2.5 px-3 font-mono font-bold text-[#0984E3] group-hover:underline">
+                          {inv.invoiceNo}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300 font-mono">
+                          {formatDate(inv.invoiceDate)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-slate-500">
+                          {inv.items.length} ({summary.totalSoldQty} qty)
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
+                          {formatCurrency(inv.grandTotal)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-amber-600 font-semibold">
+                          {summary.totalReturnedAmount > 0
+                            ? `-${formatCurrency(summary.totalReturnedAmount)}`
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
+                          {summary.currentOutstandingBalance > 0.01
+                            ? formatCurrency(summary.currentOutstandingBalance)
+                            : formatCurrency(0)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                              summary.computedInvoiceStatus === 'Paid'
+                                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : summary.computedInvoiceStatus === 'Partially Returned'
+                                ? 'bg-[#0984E3]/12 text-[#0984E3]'
+                                : summary.computedInvoiceStatus === 'Fully Returned'
+                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                                : summary.computedInvoiceStatus === 'Partially Paid'
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {summary.computedInvoiceStatus}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
         {/* Ledger Statement Timeline Table */}
         <div className="bg-white dark:bg-[#182026] rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-sm p-4 sm:p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-[#DFE6E9] dark:border-[#2A3642] pb-3">
@@ -435,13 +611,28 @@ export const KhataView: React.FC = () => {
             ) : (
               customerEntries.map((entry) => {
                 const isCredit = entry.type === 'credit';
+                const isReturnEntry = entry.referenceType === 'return';
+                const linkedInvoiceId = resolveInvoiceIdForKhataEntry(entry);
                 return (
-                  <div key={entry.id} className="py-3 px-1 space-y-2">
+                  <div
+                    key={entry.id}
+                    onClick={() => {
+                      if (linkedInvoiceId) setDrawerInvoiceId(linkedInvoiceId);
+                    }}
+                    className={`py-3 px-1 space-y-2 ${
+                      linkedInvoiceId ? 'cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/40' : ''
+                    }`}
+                  >
                     <div className="flex items-center justify-between">
-                      {isCredit ? (
+                      {isReturnEntry ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#0984E3]/12 text-[#0984E3]">
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Sales Return / Credit Note
+                        </span>
+                      ) : isCredit ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                           <ArrowUpRight className="w-3.5 h-3.5 text-rose-600" />
-                          Credit Given
+                          {entry.referenceType === 'invoice' ? 'Sales Invoice Due' : 'Credit Given'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -459,7 +650,11 @@ export const KhataView: React.FC = () => {
                         <span className="text-[10px] text-slate-400 uppercase font-semibold block">Amount</span>
                         <span
                           className={`font-black font-mono text-base ${
-                            isCredit ? 'text-rose-600' : 'text-emerald-600'
+                            isReturnEntry
+                              ? 'text-[#0984E3]'
+                              : isCredit
+                              ? 'text-rose-600'
+                              : 'text-emerald-600'
                           }`}
                         >
                           {isCredit ? '+' : '-'}{formatCurrency(entry.amount)}
@@ -474,31 +669,42 @@ export const KhataView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       {entry.notes ? (
-                        <p className="text-[11px] text-slate-500 italic px-1">
+                        <p className="text-[11px] text-slate-500 italic px-1 truncate">
                           Note: {entry.notes}
                         </p>
                       ) : (
                         <span />
                       )}
 
-                      {!isCredit && (
-                        <button
-                          onClick={() =>
-                            handleOpenEntryReceiptPdf(
-                              activeCustomer,
-                              entry.amount,
-                              entry.balanceAfter,
-                              entry.date,
-                              entry.notes
-                            )
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                        >
-                          <FileCheck className="w-3 h-3" /> Send Receipt PDF
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {linkedInvoiceId && (
+                          <button
+                            type="button"
+                            onClick={() => setDrawerInvoiceId(linkedInvoiceId)}
+                            className="px-2.5 py-1 rounded-lg bg-[#0984E3]/10 text-[#0984E3] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <FileText className="w-3 h-3" /> View Invoice
+                          </button>
+                        )}
+                        {!isCredit && !isReturnEntry && (
+                          <button
+                            onClick={() =>
+                              handleOpenEntryReceiptPdf(
+                                activeCustomer,
+                                entry.amount,
+                                entry.balanceAfter,
+                                entry.date,
+                                entry.notes
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <FileCheck className="w-3 h-3" /> Receipt PDF
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -511,12 +717,12 @@ export const KhataView: React.FC = () => {
             <table className="w-full text-xs text-left min-w-[680px]">
               <thead>
                 <tr className="border-b border-[#DFE6E9] dark:border-[#2A3642] text-[11px] font-bold text-slate-400 uppercase bg-slate-50 dark:bg-[#202B33]">
-                  <th className="py-2.5 px-3">Date & Time</th>
+                  <th className="py-2.5 px-3">Date &amp; Time</th>
                   <th className="py-2.5 px-3">Transaction Type</th>
                   <th className="py-2.5 px-3 text-right">Amount</th>
                   <th className="py-2.5 px-3 text-right">Balance After</th>
                   <th className="py-2.5 px-3">Details / Notes</th>
-                  <th className="py-2.5 px-3 text-right">Receipt</th>
+                  <th className="py-2.5 px-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -529,22 +735,39 @@ export const KhataView: React.FC = () => {
                 ) : (
                   customerEntries.map((entry) => {
                     const isCredit = entry.type === 'credit';
+                    const isReturnEntry = entry.referenceType === 'return';
+                    const linkedInvoiceId = resolveInvoiceIdForKhataEntry(entry);
                     return (
-                      <tr key={entry.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                      <tr
+                        key={entry.id}
+                        onClick={() => {
+                          if (linkedInvoiceId) setDrawerInvoiceId(linkedInvoiceId);
+                        }}
+                        className={`hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition ${
+                          linkedInvoiceId ? 'cursor-pointer' : ''
+                        }`}
+                      >
                         {/* Accurate Date & Time */}
-                        <td className="py-3 px-3 font-mono font-medium text-slate-700 dark:text-slate-300">
+                        <td className="py-2 px-3 font-mono font-medium text-slate-700 dark:text-slate-300">
                           {formatDateTime(entry.date)}
                         </td>
 
                         {/* Transaction Type Badge */}
-                        <td className="py-3 px-3">
-                          {isCredit ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                        <td className="py-2 px-3">
+                          {isReturnEntry ? (
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-[#0984E3]/12 text-[#0984E3]">
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Sales Return ({entry.referenceId || 'CN'})
+                            </span>
+                          ) : isCredit ? (
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                               <ArrowUpRight className="w-3.5 h-3.5 text-rose-600" />
-                              Credit Given (Udhaar)
+                              {entry.referenceType === 'invoice'
+                                ? `Invoice Due (${entry.referenceId || 'Bill'})`
+                                : 'Credit Given (Udhaar)'}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                               <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
                               Payment Received
                             </span>
@@ -552,9 +775,15 @@ export const KhataView: React.FC = () => {
                         </td>
 
                         {/* Amount */}
-                        <td className={`py-3 px-3 text-right font-black font-mono text-sm ${
-                          isCredit ? 'text-rose-600' : 'text-emerald-600'
-                        }`}>
+                        <td
+                          className={`py-2 px-3 text-right font-black font-mono text-xs sm:text-sm ${
+                            isReturnEntry
+                              ? 'text-[#0984E3]'
+                              : isCredit
+                              ? 'text-rose-600'
+                              : 'text-emerald-600'
+                          }`}
+                        >
                           {isCredit ? '+' : '-'}{formatCurrency(entry.amount)}
                         </td>
 
@@ -564,32 +793,46 @@ export const KhataView: React.FC = () => {
                         </td>
 
                         {/* Notes */}
-                        <td className="py-3 px-3 text-slate-500 max-w-[180px] truncate">
+                        <td className="py-3 px-3 text-slate-500 max-w-[220px] truncate" title={entry.notes || ''}>
                           {entry.notes || '-'}
                         </td>
 
-                        {/* Receipt PDF Action */}
-                        <td className="py-3 px-3 text-right">
-                          {!isCredit ? (
-                            <button
-                              onClick={() =>
-                                handleOpenEntryReceiptPdf(
-                                  activeCustomer,
-                                  entry.amount,
-                                  entry.balanceAfter,
-                                  entry.date,
-                                  entry.notes
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold transition cursor-pointer"
-                              title="Send Payment Receipt PDF via WhatsApp"
-                            >
-                              <FileCheck className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Receipt PDF</span>
-                            </button>
-                          ) : (
-                            <span className="text-[10px] text-slate-300 dark:text-slate-700">—</span>
-                          )}
+                        {/* Action */}
+                        <td className="py-3 px-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            {linkedInvoiceId && (
+                              <button
+                                type="button"
+                                onClick={() => setDrawerInvoiceId(linkedInvoiceId)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0984E3]/10 hover:bg-[#0984E3]/20 text-[#0984E3] text-[10px] font-bold transition cursor-pointer"
+                                title="Open Invoice Detail & Sales Return Drawer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Invoice Details</span>
+                              </button>
+                            )}
+                            {!isCredit && !isReturnEntry && (
+                              <button
+                                onClick={() =>
+                                  handleOpenEntryReceiptPdf(
+                                    activeCustomer,
+                                    entry.amount,
+                                    entry.balanceAfter,
+                                    entry.date,
+                                    entry.notes
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold transition cursor-pointer"
+                                title="Send Payment Receipt PDF via WhatsApp"
+                              >
+                                <FileCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Receipt PDF</span>
+                              </button>
+                            )}
+                            {!linkedInvoiceId && isCredit && (
+                              <span className="text-[10px] text-slate-300 dark:text-slate-700">—</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -626,6 +869,11 @@ export const KhataView: React.FC = () => {
 
               <form onSubmit={handleReceivePayment} className="space-y-4">
                 <div>
+                  {khataFormError && (
+                    <div className="mb-3 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                      {khataFormError}
+                    </div>
+                  )}
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Amount Received (₹) *
                   </label>
@@ -708,6 +956,11 @@ export const KhataView: React.FC = () => {
               </p>
 
               <form onSubmit={handleGiveCredit} className="space-y-4">
+                {khataFormError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    {khataFormError}
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Credit Amount (₹) *
@@ -767,6 +1020,12 @@ export const KhataView: React.FC = () => {
           purchases={purchases}
           initialPayload={whatsAppPayload}
         />
+
+        {/* Right-Side Invoice Detail & Product-Wise Sales Return Drawer */}
+        <InvoiceDetailDrawer
+          invoiceId={drawerInvoiceId}
+          onClose={() => setDrawerInvoiceId(null)}
+        />
       </div>
     );
   }
@@ -775,13 +1034,13 @@ export const KhataView: React.FC = () => {
   // VIEW 1: MAIN CUSTOMER DIRECTORY (CUSTOMER LIST ONLY)
   // ==============================================================
   return (
-    <div className="vy-view-container space-y-4 sm:space-y-6">
+    <div className="vy-view-container space-y-3.5 sm:space-y-4.5">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 vy-card-surface p-3.5 sm:p-4 rounded-2xl">
         <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <BookOpen className="w-5 sm:w-6 h-5 sm:h-6 text-amber-600" />
-            Digital Khata / Udhaar Register
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <BookOpen className="w-5 h-5 text-amber-600" />
+            <span>Digital Khata / Udhaar Register</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Click on any customer to view their ledger statement, credit entries, and payment history.
@@ -789,18 +1048,17 @@ export const KhataView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-
           {/* Global Summary Badge */}
-          <div className="flex items-center gap-3 p-2.5 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-900/60">
+          <div className="flex items-center gap-3 p-2 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-900/60">
             <div>
-              <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider block">
+              <span className="text-[9.5px] font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wider block">
                 Total Customer Udhaar
               </span>
               <p className="text-sm sm:text-base font-bold text-amber-700 dark:text-amber-300 font-mono">
                 {formatCurrency(totalDuesAll)}
               </p>
             </div>
-            <span className="text-xs px-2.5 py-1 bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 rounded-xl font-bold">
+            <span className="text-xs px-2 py-0.5 bg-amber-200/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 rounded-lg font-bold">
               {customersWithDues.length} Due
             </span>
           </div>
@@ -808,7 +1066,7 @@ export const KhataView: React.FC = () => {
       </div>
 
       {/* Search & Filter Toolbar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-[#182026] p-3 rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 vy-card-surface p-3 rounded-2xl">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -816,14 +1074,14 @@ export const KhataView: React.FC = () => {
             placeholder="Search customer by name or mobile number..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-hidden focus:ring-1 focus:ring-[#0984E3]"
+            className="w-full pl-9 pr-3.5 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-hidden focus:ring-1 focus:ring-[#0984E3]"
           />
         </div>
 
         <div className="flex items-center gap-2">
           <button
             onClick={() => setFilterDueOnly(!filterDueOnly)}
-            className={`px-3.5 py-2 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3 py-1.5 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer ${
               filterDueOnly
                 ? 'bg-rose-600 text-white shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
@@ -850,49 +1108,49 @@ export const KhataView: React.FC = () => {
               <div
                 key={c.id}
                 onClick={() => setSelectedCustomerIdForStatement(c.id)}
-                className="p-4 rounded-2xl bg-white dark:bg-[#182026] border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs hover:shadow-md hover:border-[#0984E3] dark:hover:border-[#00CEC9] transition cursor-pointer flex flex-col justify-between group active:scale-[0.99]"
+                className="p-3 sm:p-4 rounded-xl sm:rounded-2xl vy-card-surface hover:shadow-md hover:border-[#0984E3] dark:hover:border-[#00CEC9] transition cursor-pointer flex flex-col justify-between group active:scale-[0.99]"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-3 mb-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-xl bg-[#0984E3]/10 text-[#0984E3] dark:bg-[#00CEC9]/15 dark:text-[#00CEC9] font-bold text-sm flex items-center justify-center shrink-0">
+                  <div className="flex items-start justify-between gap-2.5 mb-1.5 sm:mb-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8.5 h-8.5 sm:w-10 sm:h-10 rounded-xl bg-[#0984E3]/10 text-[#0984E3] dark:bg-[#00CEC9]/15 dark:text-[#00CEC9] font-bold text-xs sm:text-sm flex items-center justify-center shrink-0">
                         {c.name.substring(0, 1).toUpperCase()}
                       </div>
                       <div>
-                        <h4 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-[#0984E3] dark:group-hover:text-[#00CEC9] transition">
+                        <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white group-hover:text-[#0984E3] dark:group-hover:text-[#00CEC9] transition line-clamp-1">
                           {c.name}
                         </h4>
-                        <p className="text-[11px] text-slate-500 font-mono flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-slate-400" /> {c.phone}
+                        <p className="text-[10px] sm:text-[11px] text-slate-500 font-mono flex items-center gap-1">
+                          <Phone className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-slate-400" /> {c.phone}
                         </p>
                       </div>
                     </div>
 
                     {hasDue ? (
-                      <div className="flex flex-col items-end gap-1">
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                      <div className="flex flex-col items-end gap-0.5">
+                        <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                           Due
                         </span>
                         {dueInfo && (
-                          <span className="text-[9px] font-mono text-slate-500">
+                          <span className="text-[8.5px] font-mono text-slate-500">
                             Due: {formatDate(dueInfo.dueDate)}
                           </span>
                         )}
                       </div>
                     ) : (
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                         Clear
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="pt-3 mt-3 border-t border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between gap-2">
+                <div className="pt-2 sm:pt-3 mt-2 sm:mt-3 border-t border-[#DFE6E9] dark:border-[#2A3642] flex items-center justify-between gap-2">
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                    <span className="text-[9px] uppercase font-bold text-slate-400 block">
                       Balance Udhaar
                     </span>
-                    <p className={`text-base font-black font-mono ${hasDue ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    <p className={`text-sm sm:text-base font-black font-mono ${hasDue ? 'text-rose-600' : 'text-emerald-600'}`}>
                       {formatCurrency(c.outstandingBalance)}
                     </p>
                   </div>
@@ -910,6 +1168,107 @@ export const KhataView: React.FC = () => {
               </div>
             );
           })
+        )}
+      </div>
+
+      {/* Main Ledger Sales Invoices Switchable Section (Quick Access right from Ledger home) */}
+      <div className="bg-white dark:bg-[#182026] rounded-2xl border border-[#DFE6E9] dark:border-[#2A3642] shadow-sm p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DFE6E9] dark:border-[#2A3642] pb-3">
+          <div>
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#0984E3]" />
+              Sales Invoices Ledger ({ledgerFilteredInvoices.length})
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Click any Sales Invoice row to inspect complete invoice details, PDF download, or process a product-wise Sales Return.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setLedgerMainTab(ledgerMainTab === 'invoices' ? 'customers' : 'invoices')}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[#0984E3]/10 text-[#0984E3] hover:bg-[#0984E3]/20 transition cursor-pointer"
+            >
+              {ledgerMainTab === 'invoices' ? 'Show Compact (Top 8)' : `Show All (${ledgerFilteredInvoices.length})`}
+            </button>
+          </div>
+        </div>
+
+        {ledgerFilteredInvoices.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-400">
+            No sales invoices match the current filter.
+          </div>
+        ) : (
+          <div className="overflow-x-auto -mx-1 sm:mx-0">
+            <table className="w-full text-xs text-left min-w-[640px]">
+              <thead>
+                <tr className="border-b border-[#DFE6E9] dark:border-[#2A3642] text-[10.5px] font-bold text-slate-400 uppercase bg-slate-50 dark:bg-[#202B33]">
+                  <th className="py-2.5 px-3">Invoice #</th>
+                  <th className="py-2.5 px-3">Customer</th>
+                  <th className="py-2.5 px-3">Date</th>
+                  <th className="py-2.5 px-3 text-right">Grand Total</th>
+                  <th className="py-2.5 px-3 text-right">Returned</th>
+                  <th className="py-2.5 px-3 text-right">Due Balance</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                {(ledgerMainTab === 'invoices'
+                  ? ledgerFilteredInvoices
+                  : ledgerFilteredInvoices.slice(0, 8)
+                ).map((inv) => {
+                  const summary = buildInvoiceReturnSummary(inv, salesReturns);
+                  return (
+                    <tr
+                      key={inv.id}
+                      onClick={() => setDrawerInvoiceId(inv.id)}
+                      className="hover:bg-[#0984E3]/[0.05] dark:hover:bg-[#0984E3]/10 cursor-pointer transition group"
+                    >
+                      <td className="py-2.5 px-3 font-mono font-bold text-[#0984E3] group-hover:underline">
+                        {inv.invoiceNo}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
+                        {inv.customerName}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-500 font-mono">
+                        {formatDate(inv.invoiceDate)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
+                        {formatCurrency(inv.grandTotal)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-amber-600 font-semibold">
+                        {summary.totalReturnedAmount > 0
+                          ? `-${formatCurrency(summary.totalReturnedAmount)}`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
+                        {summary.currentOutstandingBalance > 0.01
+                          ? formatCurrency(summary.currentOutstandingBalance)
+                          : formatCurrency(0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                            summary.computedInvoiceStatus === 'Paid'
+                              ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                              : summary.computedInvoiceStatus === 'Partially Returned'
+                              ? 'bg-[#0984E3]/12 text-[#0984E3]'
+                              : summary.computedInvoiceStatus === 'Fully Returned'
+                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                              : summary.computedInvoiceStatus === 'Partially Paid'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {summary.computedInvoiceStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
@@ -932,6 +1291,12 @@ export const KhataView: React.FC = () => {
         invoices={invoices}
         purchases={purchases}
         initialPayload={whatsAppPayload}
+      />
+
+      {/* Right-Side Invoice Detail & Product-Wise Sales Return Drawer */}
+      <InvoiceDetailDrawer
+        invoiceId={drawerInvoiceId}
+        onClose={() => setDrawerInvoiceId(null)}
       />
     </div>
   );

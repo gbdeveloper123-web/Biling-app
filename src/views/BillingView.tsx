@@ -32,6 +32,8 @@ import {
   UtensilsCrossed,
   Barcode,
   FileSpreadsheet,
+  UserPlus,
+  ArrowLeft,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import {
@@ -48,6 +50,7 @@ import {
   formatCurrency,
   INDIAN_STATES,
 } from '../utils/formatters';
+import { validateInvoiceInput } from '../shared/validation';
 import {
   calculateBill,
   computeLineItem,
@@ -60,6 +63,12 @@ import {
   MultiBarcodeScannerPage,
   ScannedCartTransferItem,
 } from '../components/MultiBarcodeScannerPage';
+import {
+  evaluateGstTransactionEligibility,
+  getStateNameFromCode,
+  GstRegistrationType,
+} from '../shared/gstComplianceEngine';
+import { InterstateSupplyRestrictionModal } from '../components/InterstateSupplyRestrictionModal';
 import {
   celebrateTaskCompletion,
   playClickSound,
@@ -105,6 +114,8 @@ export const BillingView: React.FC = () => {
   // Step 1: Customer Selection State
   // mode: 'walk_in' | 'existing' | 'new'
   const [customerMode, setCustomerMode] = useState<'walk_in' | 'existing' | 'new'>('walk_in');
+  const [customerFlowPage, setCustomerFlowPage] = useState<'select_type' | 'details'>('select_type');
+  const [customerFormError, setCustomerFormError] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   
@@ -146,6 +157,7 @@ export const BillingView: React.FC = () => {
   const [roundOffEnabled, setRoundOffEnabled] = useState<boolean>(() => business.invoiceSettings?.roundOffEnabled ?? false);
   const [discountValidationMsg, setDiscountValidationMsg] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
+  const [deliveryThrough, setDeliveryThrough] = useState('');
 
   // Print After Saving Toggle State (persisted in localStorage and defaults to true)
   const [printAfterSaving, setPrintAfterSaving] = useState<boolean>(() => {
@@ -201,9 +213,58 @@ export const BillingView: React.FC = () => {
     };
   }, [customerMode, selectedCustomerId, customers, newCustName, newCustPhone, newCustEmail, newCustGstin, newCustStateCode, business.stateCode]);
 
+  // Active GST Registration Profile
+  const activeRegType: GstRegistrationType = useMemo(() => {
+    if (business.gstRegistrationType) return business.gstRegistrationType;
+    return business.gstin && business.gstin.trim().length === 15 ? 'regular' : 'unregistered';
+  }, [business.gstRegistrationType, business.gstin]);
+
+  // Delivery / Place of Supply State override for Walk-in or Interstate Delivery check
+  const [deliveryStateOverride, setDeliveryStateOverride] = useState<string>('');
+  const [isRestrictionModalOpen, setIsRestrictionModalOpen] = useState<boolean>(false);
+
   // Tax Inter-State check
-  const effectiveStateCode = activeCustomer?.stateCode || business.stateCode;
-  const isInterState = effectiveStateCode !== business.stateCode;
+  const effectiveStateCode =
+    deliveryStateOverride || activeCustomer?.stateCode || business.stateCode || '27';
+  const isInterState = effectiveStateCode !== (business.stateCode || '27');
+
+  // Live Rule-Based GST & Interstate Eligibility Evaluation
+  const gstEligibility = useMemo(() => {
+    const evalItems =
+      items.length > 0
+        ? items.map((i) => ({
+            productId: i.productId,
+            productName: i.productName,
+            hsn: i.hsn,
+            gstRate: i.gstRate,
+            supplyNature: i.supplyNature,
+            taxCategory: i.taxCategory,
+            taxableValue: i.taxableAmount,
+          }))
+        : [
+            {
+              productName: 'Standard Taxable Item',
+              gstRate: 18,
+              supplyNature: 'goods' as const,
+              taxCategory: 'taxable' as const,
+            },
+          ];
+
+    return evaluateGstTransactionEligibility({
+      transactionDirection: 'outward_sale',
+      sellerRegistrationType: activeRegType,
+      sellerStateCode: business.stateCode || '27',
+      sellerGstin: business.gstin,
+      buyerStateCode: effectiveStateCode,
+      buyerGstin: activeCustomer?.gstin,
+      items: evalItems,
+    });
+  }, [activeRegType, business.stateCode, business.gstin, effectiveStateCode, activeCustomer?.gstin, items]);
+
+  // Automatically sync InvoiceType with business's GST registration & transaction eligibility
+  useEffect(() => {
+    setInvoiceType(gstEligibility.recommendedInvoiceType);
+  }, [gstEligibility.recommendedInvoiceType]);
 
   // Categories list
   const categories = useMemo(() => {
@@ -234,8 +295,11 @@ export const BillingView: React.FC = () => {
         discountMode: 'percentage',
         discountValue: 0,
         gstRate: product.gstRate,
+        supplyNature: product.supplyNature,
+        taxCategory: product.taxCategory,
         isInterState,
         taxMode: business.invoiceSettings?.taxMode || 'exclusive',
+        gstRegistrationType: activeRegType,
       });
       const newItem: InvoiceItem = {
         id: 'item_' + Date.now() + Math.random().toString().slice(2, 6),
@@ -243,6 +307,8 @@ export const BillingView: React.FC = () => {
         productName: product.name,
         sku: product.sku,
         hsn: product.hsnCode,
+        supplyNature: product.supplyNature,
+        taxCategory: product.taxCategory,
         quantity: 1,
         unit: product.unit,
         price: product.sellingPrice,
@@ -253,7 +319,7 @@ export const BillingView: React.FC = () => {
         discountValue: 0,
         discountAmount: calc.discountAmount,
         taxableAmount: calc.taxableAmount,
-        gstRate: product.gstRate,
+        gstRate: calc.gstRate,
         cgstAmount: calc.cgstAmount,
         sgstAmount: calc.sgstAmount,
         igstAmount: calc.igstAmount,
@@ -617,9 +683,12 @@ export const BillingView: React.FC = () => {
     return calculateBill({
       items: items.map((i) => ({
         id: i.id,
+        productId: i.productId,
         productName: i.productName,
         sku: i.sku,
         hsn: i.hsn,
+        supplyNature: i.supplyNature,
+        taxCategory: i.taxCategory,
         unitPrice: i.price,
         quantity: i.quantity,
         discountMode: i.discountMode || 'percentage',
@@ -633,6 +702,7 @@ export const BillingView: React.FC = () => {
       otherCharges: Number(otherCharges) || 0,
       isInterState,
       taxMode: business.invoiceSettings?.taxMode || 'exclusive',
+      gstRegistrationType: activeRegType,
       roundOffEnabled: roundOffEnabled,
       amountPaid: amountPaidCustom,
       paymentMethod,
@@ -646,6 +716,7 @@ export const BillingView: React.FC = () => {
     otherCharges,
     isInterState,
     business.invoiceSettings?.taxMode,
+    activeRegType,
     roundOffEnabled,
     amountPaidCustom,
     paymentMethod,
@@ -706,15 +777,16 @@ export const BillingView: React.FC = () => {
 
   // Step Validation & Navigation
   const handleProceedToProducts = () => {
+    setCustomerFormError(null);
     if (customerMode === 'new') {
       if (!newCustName.trim() || !newCustPhone.trim()) {
-        alert('Please enter at least customer name and phone number, or select Walk-in customer.');
+        setCustomerFormError('Please enter Customer Name and 10-digit Mobile Number to continue.');
         return;
       }
       handleCreateCustomerInline();
     } else if (customerMode === 'existing') {
       if (!selectedCustomerId) {
-        alert('Please select an existing customer from the list or choose Walk-in customer.');
+        setCustomerFormError('Please tap a Registered Customer from the list below to continue.');
         return;
       }
     }
@@ -735,10 +807,18 @@ export const BillingView: React.FC = () => {
       alert('Please add at least one product to the bill.');
       return;
     }
+    if (!gstEligibility.allowed) {
+      setIsRestrictionModalOpen(true);
+      return;
+    }
     setCurrentStep(3);
   };
 
   const handleProceedToReview = () => {
+    if (!gstEligibility.allowed) {
+      setIsRestrictionModalOpen(true);
+      return;
+    }
     setCurrentStep(4);
   };
 
@@ -749,12 +829,17 @@ export const BillingView: React.FC = () => {
       return;
     }
 
+    if (!gstEligibility.allowed) {
+      setIsRestrictionModalOpen(true);
+      return;
+    }
+
     let customerId = '';
     let customerName = 'Walk-in Customer';
     let customerPhone = '';
     let customerGstin = '';
     let customerAddress = '';
-    let customerStateCode = business.stateCode;
+    let customerStateCode = effectiveStateCode;
 
     if (customerMode === 'walk_in') {
       customerId = '';
@@ -765,7 +850,7 @@ export const BillingView: React.FC = () => {
       customerPhone = activeCustomer.phone || '';
       customerGstin = activeCustomer.gstin || '';
       customerAddress = (activeCustomer as any).address || '';
-      customerStateCode = (activeCustomer as any).stateCode || business.stateCode;
+      customerStateCode = deliveryStateOverride || (activeCustomer as any).stateCode || business.stateCode;
     }
 
     // Generate safe sequential invoice number
@@ -773,7 +858,36 @@ export const BillingView: React.FC = () => {
     const nextNum = (business.invoiceSettings?.startingNumber || 100) + 1;
     const invoiceNo = `${prefix}${String(nextNum).padStart(6, '0')}`;
 
+    const invoiceValidation = validateInvoiceInput({
+      customerName,
+      customerPhone,
+      customerGstin,
+      items: calculation.computedItems,
+      grandTotal: calculation.grandTotal,
+      amountPaid: calculation.amountPaid,
+    });
+    if (!invoiceValidation.valid) {
+      setDiscountValidationMsg(invoiceValidation.firstError || 'Invalid invoice fields.');
+      return;
+    }
+
     try {
+      const stockDeductions = calculation.computedItems
+        .filter((item) => item.supplyNature !== 'services')
+        .map((item) => {
+          const prod = products.find((p) => p.id === item.productId);
+          const stockBefore = Number(prod?.stock) || 0;
+          const quantityDeducted = Number(item.quantity) || 0;
+          return {
+            productId: item.productId,
+            productName: item.productName,
+            unit: item.unit || prod?.unit || 'PCS',
+            stockBefore,
+            quantityDeducted,
+            stockAfter: Math.max(0, stockBefore - quantityDeducted),
+          };
+        });
+
       const created = createInvoice({
         invoiceNo,
         invoiceType,
@@ -807,18 +921,17 @@ export const BillingView: React.FC = () => {
         amountPaid: calculation.amountPaid,
         balanceDue: calculation.balanceDue,
         notes,
+        ...(deliveryThrough.trim() ? { deliveryThrough: deliveryThrough.trim() } : {}),
         taxBreakdownByRate: calculation.taxBreakdownByRate,
       });
 
-      setLastCreatedInvoice(created);
+      setLastCreatedInvoice({ ...(created as any), stockDeductions });
       setIsSuccessModal(true);
       playSuccessStampSound();
-      celebrateTaskCompletion(`Invoice #${created.invoiceNo} generated & saved successfully!`);
+      celebrateTaskCompletion(`Invoice #${created.invoiceNo} generated & stock automatically updated!`);
 
-      // Automatically trigger invoice print modal if 'Print after saving' is enabled
-      if (printAfterSaving) {
-        setSelectedInvoiceForPrint(created);
-      }
+      // Immediately display the generated invoice in full-size 4-corner single-screen view on both Desktop & Mobile
+      setSelectedInvoiceForPrint(created);
     } catch (err: any) {
       alert('Failed to generate invoice: ' + (err.message || 'Unknown error'));
     }
@@ -894,6 +1007,8 @@ export const BillingView: React.FC = () => {
   const handleStartNewBill = () => {
     setItems([]);
     setCustomerMode('walk_in');
+    setCustomerFlowPage('select_type');
+    setCustomerFormError(null);
     setSelectedCustomerId('');
     setNewCustName('');
     setNewCustPhone('');
@@ -948,55 +1063,59 @@ export const BillingView: React.FC = () => {
   ];
 
   return (
-    <div className="vy-view-container space-y-4 sm:space-y-6">
-      {/* Top Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#1E272E] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <Store className="w-5 sm:w-6 h-5 sm:h-6 text-blue-600 dark:text-blue-400" />
-            <span>Quick Billing / POS</span>
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+    <div className="vy-view-container space-y-1.5 sm:space-y-6">
+      {/* Top Header Banner - Ultra-Compact & Boxless on Mobile */}
+      <div className="flex flex-row sm:flex-row items-center justify-between gap-1.5 sm:gap-3 py-0.5 px-1 sm:p-5 sm:vy-card-surface border-0 sm:border rounded-none sm:rounded-3xl bg-transparent sm:bg-white sm:dark:bg-[#1A2634] shadow-none sm:shadow-xs">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="w-5.5 h-5.5 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-gradient-to-tr from-[#0984E3] to-[#00CEC9] text-white flex items-center justify-center shadow-xs shrink-0">
+              <Store className="w-3 h-3 sm:w-4 sm:h-4" />
+            </div>
+            <h1 className="text-xs sm:text-xl font-black text-[#1E272E] dark:text-white truncate">
+              Quick Billing / POS
+            </h1>
+          </div>
+          <p className="hidden sm:block text-xs text-[#636E72] dark:text-[#B2BEC3] mt-1">
             Step-by-step professional GST POS billing designed for Indian shopkeepers.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <span className="hidden md:inline text-[11px] font-bold text-slate-500 dark:text-slate-400">
-            {business.name} • GSTIN: <span className="font-mono text-slate-700 dark:text-slate-300">{business.gstin || 'None'}</span>
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <span className="hidden md:inline text-[11px] font-bold text-[#636E72] dark:text-[#B2BEC3]">
+            {business.name} • GSTIN: <span className="font-mono text-[#1E272E] dark:text-white">{business.gstin || 'None'}</span>
           </span>
 
           <button
             type="button"
             onClick={() => setActiveView('quotations')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-[#0984E3] dark:text-[#00CEC9] text-xs font-bold hover:bg-blue-100/70 transition cursor-pointer"
+            className="flex items-center gap-1 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-[#0984E3] dark:text-[#00CEC9] text-[10px] sm:text-xs font-bold hover:bg-blue-100/70 transition cursor-pointer"
             title="Open Quotations, Estimates & Proforma Invoices"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Quotations ({quotations.length})</span>
+            <FileSpreadsheet className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            <span>Quotes ({quotations.length})</span>
           </button>
 
           {/* Print After Saving Toggle */}
           <button
             type="button"
             onClick={togglePrintAfterSaving}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold transition shadow-xs cursor-pointer ${
+            className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border text-[10px] sm:text-xs font-bold transition shadow-xs cursor-pointer ${
               printAfterSaving
                 ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
                 : 'bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
             }`}
             title="Automatically open print modal when saving a sale"
           >
-            <Printer className={`w-3.5 h-3.5 ${printAfterSaving ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
-            <span>Print after saving</span>
+            <Printer className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${printAfterSaving ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'}`} />
+            <span className="hidden xs:inline sm:inline">Print</span>
             <div
-              className={`relative inline-flex h-4 w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+              className={`relative inline-flex h-3 w-5 sm:h-4 sm:w-7 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
                 printAfterSaving ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
               }`}
             >
               <span
-                className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                  printAfterSaving ? 'translate-x-3' : 'translate-x-0'
+                className={`pointer-events-none inline-block h-2 w-2 sm:h-3 sm:w-3 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                  printAfterSaving ? 'translate-x-2 sm:translate-x-3' : 'translate-x-0'
                 }`}
               />
             </div>
@@ -1004,15 +1123,76 @@ export const BillingView: React.FC = () => {
         </div>
       </div>
 
-      {/* HORIZONTAL ANIMATED PROGRESS STEPPER (Steps 1 to 4) */}
-      <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs">
+      {/* GST Registration Profile & Place of Supply Live Bar */}
+      <div className="px-3 py-2.5 rounded-2xl bg-slate-50 dark:bg-[#182026] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
+          <span className="font-bold text-slate-900 dark:text-white">
+            Tax Profile:{' '}
+            <span className="text-[#0984E3] dark:text-[#00CEC9]">
+              {activeRegType === 'regular'
+                ? 'Regular GST'
+                : activeRegType === 'composition'
+                ? 'Composition Scheme'
+                : 'Unregistered / Non-GST'}
+            </span>
+          </span>
+          <span>·</span>
+          <span>
+            Document: <strong className="font-mono">{gstEligibility.invoiceTitle}</strong>
+          </span>
+          <span>·</span>
+          <span>
+            Seller State: <strong>{getStateNameFromCode(business.stateCode)} ({business.stateCode})</strong>
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            Delivery State (Place of Supply):
+          </label>
+          <select
+            value={effectiveStateCode}
+            onChange={(e) => {
+              const nextCode = e.target.value;
+              setDeliveryStateOverride(nextCode);
+              if (customerMode === 'new') {
+                setNewCustStateCode(nextCode);
+              }
+            }}
+            className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white"
+          >
+            {INDIAN_STATES.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.name} ({s.code})
+              </option>
+            ))}
+          </select>
+
+          {!gstEligibility.allowed ? (
+            <button
+              type="button"
+              onClick={() => setIsRestrictionModalOpen(true)}
+              className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 font-bold text-[11px] cursor-pointer"
+            >
+              Interstate Restricted — View Details
+            </button>
+          ) : (
+            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+              {isInterState ? 'Inter-State Eligible' : 'Intra-State Supply'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* HORIZONTAL ANIMATED PROGRESS STEPPER (Steps 1 to 4) - Ultra-Small & Boxless on Mobile */}
+      <div className="py-0.5 px-1 sm:p-4 bg-transparent sm:vy-card-surface border-0 sm:border rounded-none sm:rounded-3xl shadow-none sm:shadow-xs">
         <div className="grid grid-cols-4 items-center relative">
           {/* Background Connecting Line */}
-          <div className="absolute left-[12.5%] right-[12.5%] top-1/2 -translate-y-1/2 h-1 bg-slate-200 dark:bg-slate-800 -z-0" />
+          <div className="absolute left-[12.5%] right-[12.5%] top-2.5 sm:top-1/2 sm:-translate-y-1/2 h-0.5 sm:h-1 bg-slate-200 dark:bg-slate-800 -z-0" />
           
           {/* Active Animated Connecting Progress Line */}
           <div
-            className="absolute left-[12.5%] top-1/2 -translate-y-1/2 h-1 bg-blue-600 dark:bg-blue-500 transition-all duration-300 ease-in-out -z-0"
+            className="absolute left-[12.5%] top-2.5 sm:top-1/2 sm:-translate-y-1/2 h-0.5 sm:h-1 bg-blue-600 dark:bg-blue-500 transition-all duration-300 ease-in-out -z-0"
             style={{
               width:
                 currentStep === 1
@@ -1041,19 +1221,19 @@ export const BillingView: React.FC = () => {
                 }`}
               >
                 <div
-                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center font-bold text-xs sm:text-sm transition-all duration-300 ${
+                  className={`w-5 h-5 sm:w-10 sm:h-10 rounded-full flex items-center justify-center font-bold text-[10px] sm:text-sm transition-all duration-300 ${
                     isCompleted
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
+                      ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-500/20'
                       : isCurrent
-                      ? 'bg-blue-600 text-white ring-4 ring-blue-100 dark:ring-blue-900/40 shadow-md shadow-blue-500/20 scale-105'
+                      ? 'bg-blue-600 text-white ring-1 sm:ring-4 ring-blue-100 dark:ring-blue-900/40 shadow-xs shadow-blue-500/20'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700'
                   }`}
                 >
-                  {isCompleted ? <Check className="w-5 h-5 stroke-[2.5]" /> : <Icon className="w-4 h-4" />}
+                  {isCompleted ? <Check className="w-2.5 h-2.5 sm:w-5 sm:h-5 stroke-[2.5]" /> : <Icon className="w-2.5 h-2.5 sm:w-4 sm:h-4" />}
                 </div>
 
                 <span
-                  className={`text-[11px] sm:text-xs font-bold mt-1.5 transition-colors text-center ${
+                  className={`text-[8px] sm:text-xs font-bold mt-0.5 sm:mt-1.5 leading-tight transition-colors text-center ${
                     isCurrent
                       ? 'text-blue-600 dark:text-blue-400 font-extrabold'
                       : isCompleted
@@ -1072,269 +1252,553 @@ export const BillingView: React.FC = () => {
       {/* STEP CONTENT CONTAINER (Fast smooth transition) */}
       <div className="transition-all duration-250 ease-out">
         {/* ========================================================================= */}
-        {/* STEP 1: SELECT CUSTOMER                                                   */}
+        {/* STEP 1: FULL-PAGE OPEN & EASY 2-STAGE CUSTOMER SELECTION                  */}
         {/* ========================================================================= */}
         {currentStep === 1 && (
-          <div className="bg-white dark:bg-[#1E272E] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-5">
-            <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <User className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                  <span>Step 1: Select Customer</span>
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Select Walk-in customer for quick counter sales, or link an existing customer Khata.
-                </p>
-              </div>
+          <div className="w-full min-h-[calc(100vh-150px)] flex flex-col justify-between bg-transparent space-y-4 pb-6">
+            {customerFlowPage === 'select_type' ? (
+              /* ===================================================================== */
+              /* STAGE 1: SELECT CUSTOMER TYPE FIRST (FULL PAGE, OPEN & SIMPLE)        */
+              /* ===================================================================== */
+              <div className="w-full space-y-4 sm:space-y-6">
+                {/* Clean Open Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 pb-2 border-b border-slate-200/80 dark:border-slate-800">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                      <User className="w-3.5 h-3.5" />
+                      Step 1 of 4 • Customer Selection
+                    </span>
+                    <h2 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white mt-0.5">
+                      Select Customer Type
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      First choose how you want to bill this customer to open the next screen.
+                    </p>
+                  </div>
 
-              {activeCustomer && (
-                <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs">
-                  <span className="text-slate-500">Active Selection:</span>
-                  <span className="font-bold text-blue-600 dark:text-blue-400">{activeCustomer.name}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Customer Type Selector Pills - Compact on Mobile to prevent tall vertical scrolling */}
-            <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => setCustomerMode('walk_in')}
-                className={`p-2.5 sm:p-4 rounded-xl border text-center sm:text-left transition flex flex-col justify-between cursor-pointer ${
-                  customerMode === 'walk_in'
-                    ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-600'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-0.5 sm:mb-2">
-                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">Walk-in</span>
-                  {customerMode === 'walk_in' && <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0 hidden sm:block" />}
-                </div>
-                <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-1 sm:line-clamp-none">
-                  Cash Counter
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCustomerMode('existing')}
-                className={`p-2.5 sm:p-4 rounded-xl border text-center sm:text-left transition flex flex-col justify-between cursor-pointer ${
-                  customerMode === 'existing'
-                    ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-600'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-0.5 sm:mb-2">
-                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">Existing</span>
-                  {customerMode === 'existing' && <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0 hidden sm:block" />}
-                </div>
-                <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-1 sm:line-clamp-none">
-                  Search Khata
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCustomerMode('new')}
-                className={`p-2.5 sm:p-4 rounded-xl border text-center sm:text-left transition flex flex-col justify-between cursor-pointer ${
-                  customerMode === 'new'
-                    ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/30 ring-1 ring-blue-600'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-0.5 sm:mb-2">
-                  <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">+ New Party</span>
-                  {customerMode === 'new' && <CheckCircle className="w-3.5 h-3.5 text-blue-600 shrink-0 hidden sm:block" />}
-                </div>
-                <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 line-clamp-1 sm:line-clamp-none">
-                  Add Details
-                </p>
-              </button>
-            </div>
-
-            {/* Existing Customer Search Panel */}
-            {customerMode === 'existing' && (
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={customerSearchQuery}
-                    onChange={(e) => setCustomerSearchQuery(e.target.value)}
-                    placeholder="Search customer by name, phone number, or ID..."
-                    className="w-full pl-9 pr-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                  />
+                  {activeCustomer && (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-[#1A2634] border border-slate-200 dark:border-slate-700 text-xs self-start sm:self-auto">
+                      <span className="text-slate-400 font-semibold">Current:</span>
+                      <span className="font-bold text-slate-900 dark:text-white truncate max-w-[180px]">
+                        {activeCustomer.name}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                  {customers
-                    .filter((c) => {
-                      const q = customerSearchQuery.toLowerCase();
-                      return !q || c.name.toLowerCase().includes(q) || c.phone.includes(q) || c.id.toLowerCase().includes(q);
-                    })
-                    .map((cust) => {
-                      const isSelected = selectedCustomerId === cust.id;
-                      return (
-                        <div
-                          key={cust.id}
-                          onClick={() => setSelectedCustomerId(cust.id)}
-                          className={`p-3 rounded-xl border text-xs cursor-pointer transition flex flex-col justify-between ${
-                            isSelected
-                              ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-white font-medium ring-1 ring-blue-600'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1E272E] hover:border-slate-300'
-                          }`}
-                        >
-                          <div>
-                            <div className="flex items-center justify-between font-bold text-sm">
-                              <span className="truncate">{cust.name}</span>
-                              {cust.outstandingBalance > 0 && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                                  Due: ₹{cust.outstandingBalance}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-slate-500 text-[11px] font-mono mt-0.5">
-                              {cust.phone} • {cust.city || 'Local'}
-                            </div>
-                          </div>
+                {/* 3 Large, Open, Easy-to-Tap Customer Type Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-5">
+                  {/* Option 1: Select Registered Customer */}
+                  <div
+                    onClick={() => {
+                      playClickSound();
+                      setCustomerFormError(null);
+                      setCustomerMode('existing');
+                      setCustomerFlowPage('details');
+                    }}
+                    className={`group relative p-5 sm:p-6 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[160px] sm:min-h-[210px] ${
+                      customerMode === 'existing'
+                        ? 'border-blue-600 bg-white dark:bg-[#16202C] shadow-md shadow-blue-500/10'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#16202C] hover:border-blue-500'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                          <User className="w-6 h-6" />
                         </div>
-                      );
-                    })}
+                        <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold text-xs">
+                          {customers.length} Saved
+                        </span>
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white group-hover:text-blue-600 transition-colors">
+                          1. Select Registered Customer
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                          Choose from your existing customer list or Khata ledger by name or phone number.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-extrabold text-blue-600 dark:text-blue-400">
+                      <span>Open Customer List</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                    </div>
+                  </div>
+
+                  {/* Option 2: Add New Customer */}
+                  <div
+                    onClick={() => {
+                      playClickSound();
+                      setCustomerFormError(null);
+                      setCustomerMode('new');
+                      setCustomerFlowPage('details');
+                    }}
+                    className={`group relative p-5 sm:p-6 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[160px] sm:min-h-[210px] ${
+                      customerMode === 'new'
+                        ? 'border-emerald-600 bg-white dark:bg-[#16202C] shadow-md shadow-emerald-500/10'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#16202C] hover:border-emerald-500'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                          <UserPlus className="w-6 h-6" />
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold text-xs">
+                          New Party
+                        </span>
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white group-hover:text-emerald-600 transition-colors">
+                          2. Add New Customer
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                          Register a new customer with Name, Mobile Number, GSTIN &amp; Address on the next page.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs sm:text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+                      <span>Open New Customer Form</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                    </div>
+                  </div>
+
+                  {/* Option 3: Walk-in Customer */}
+                  <div
+                    onClick={() => {
+                      playClickSound();
+                      setCustomerFormError(null);
+                      setCustomerMode('walk_in');
+                      setCustomerFlowPage('details');
+                    }}
+                    className={`group relative p-5 sm:p-6 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between min-h-[160px] sm:min-h-[210px] ${
+                      customerMode === 'walk_in'
+                        ? 'border-indigo-600 bg-white dark:bg-[#16202C] shadow-md shadow-indigo-500/10'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#16202C] hover:border-indigo-500'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                          <Store className="w-6 h-6" />
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-xs">
+                          Fast Counter Bill
+                        </span>
+                      </div>
+                      <div>
+                        <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white group-hover:text-indigo-600 transition-colors">
+                          3. Walk-in Customer
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                          Instant retail counter cash/UPI sale without saving customer details.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-extrabold text-indigo-600 dark:text-indigo-400">
+                        Select Walk-in
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playClickSound();
+                          setCustomerMode('walk_in');
+                          setCurrentStep(2);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1 shadow-xs cursor-pointer"
+                      >
+                        <span>Direct Bill</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-            )}
-
-            {/* Add New Customer Inline Form */}
-            {customerMode === 'new' && (
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                      Customer Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newCustName}
-                      onChange={(e) => setNewCustName(e.target.value)}
-                      placeholder="e.g. Ramesh Kumar"
-                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                      Phone Number *
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={newCustPhone}
-                      onChange={(e) => setNewCustPhone(e.target.value)}
-                      placeholder="10-digit mobile number"
-                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                      GSTIN (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={newCustGstin}
-                      onChange={(e) => setNewCustGstin(e.target.value.toUpperCase())}
-                      placeholder="15-digit GSTIN"
-                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono focus:outline-none focus:border-blue-500 uppercase"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                      State / POS Location
-                    </label>
-                    <select
-                      value={newCustStateCode}
-                      onChange={(e) => setNewCustStateCode(e.target.value)}
-                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+            ) : (
+              /* ===================================================================== */
+              /* STAGE 2: DEDICATED FULL-PAGE VIEW FOR SELECTED CUSTOMER TYPE          */
+              /* ===================================================================== */
+              <div className="w-full space-y-4 sm:space-y-5">
+                {/* Top Navigation Bar to Switch/Go Back to Customer Type Selection */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setCustomerFormError(null);
+                        setCustomerFlowPage('select_type');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-[#1A2634] border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shadow-2xs"
                     >
-                      {INDIAN_STATES.map((s) => (
-                        <option key={s.code} value={s.code}>
-                          {s.name} ({s.code})
-                        </option>
-                      ))}
-                    </select>
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Change Customer Type</span>
+                    </button>
+
+                    <div>
+                      <h2 className="text-base sm:text-xl font-black text-slate-900 dark:text-white">
+                        {customerMode === 'existing'
+                          ? 'Select Registered Customer'
+                          : customerMode === 'new'
+                          ? 'Add New Customer'
+                          : 'Walk-in Customer Selected'}
+                      </h2>
+                      <p className="text-[11px] sm:text-xs text-slate-500">
+                        {customerMode === 'existing'
+                          ? 'Tap any customer below to select and proceed to billing'
+                          : customerMode === 'new'
+                          ? 'Enter new customer details below to save and proceed'
+                          : 'Quick counter cash/UPI sale without customer registration'}
+                      </p>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                      Address (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={newCustAddress}
-                      onChange={(e) => setNewCustAddress(e.target.value)}
-                      placeholder="Shop/House no, Street, Area"
-                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                    />
+                  {/* Quick Switch Pills on Desktop/Mobile */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomerFormError(null);
+                        setCustomerMode('existing');
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        customerMode === 'existing'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-[#1A2634] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Registered
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomerFormError(null);
+                        setCustomerMode('new');
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        customerMode === 'new'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white dark:bg-[#1A2634] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      + New Customer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomerFormError(null);
+                        setCustomerMode('walk_in');
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        customerMode === 'walk_in'
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-[#1A2634] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Walk-in
+                    </button>
+                  </div>
+                </div>
+
+                {customerFormError && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-bold flex items-center justify-between">
+                    <span>{customerFormError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCustomerFormError(null)}
+                      className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* 1. REGISTERED CUSTOMER FULL-PAGE DIRECTORY */}
+                {customerMode === 'existing' && (
+                  <div className="space-y-4">
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div className="relative flex-1">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={customerSearchQuery}
+                          onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                          placeholder="Search registered customer by Name, Mobile Number, or GSTIN..."
+                          className="w-full pl-10 pr-4 h-11 sm:h-12 bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 shadow-2xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomerFormError(null);
+                          setCustomerMode('new');
+                        }}
+                        className="h-11 sm:h-12 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-xs"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>+ Add New Customer</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {customers
+                        .filter((c) => {
+                          const q = customerSearchQuery.toLowerCase();
+                          return (
+                            !q ||
+                            c.name.toLowerCase().includes(q) ||
+                            c.phone.includes(q) ||
+                            (c.gstin && c.gstin.toLowerCase().includes(q)) ||
+                            c.id.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((cust) => {
+                          const isSelected = selectedCustomerId === cust.id;
+                          return (
+                            <div
+                              key={cust.id}
+                              onClick={() => {
+                                playClickSound();
+                                setSelectedCustomerId(cust.id);
+                                setCustomerFormError(null);
+                              }}
+                              className={`p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between gap-3 ${
+                                isSelected
+                                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 shadow-sm'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#16202C] hover:border-blue-400'
+                              }`}
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div
+                                      className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
+                                        isSelected
+                                          ? 'bg-blue-600 text-white'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {cust.name.charAt(0).toUpperCase()}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                                        {cust.name}
+                                      </p>
+                                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                                        {cust.phone}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {cust.outstandingBalance > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold text-[11px] shrink-0">
+                                      Due: ₹{cust.outstandingBalance}
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold text-[11px] shrink-0">
+                                      Clear
+                                    </span>
+                                  )}
+                                </div>
+
+                                {(cust.gstin || cust.address) && (
+                                  <div className="pt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                    {cust.gstin ? `GSTIN: ${cust.gstin}` : cust.address}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                                <span
+                                  className={`text-xs font-bold ${
+                                    isSelected
+                                      ? 'text-blue-600 dark:text-blue-400'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {isSelected ? '✓ Selected' : 'Tap to select'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playClickSound();
+                                    setSelectedCustomerId(cust.id);
+                                    setCustomerFormError(null);
+                                    setCurrentStep(2);
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
+                                >
+                                  <span>Select &amp; Bill</span>
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 2. ADD NEW CUSTOMER FULL-PAGE SIMPLE FORM */}
+                {customerMode === 'new' && (
+                  <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm">
+                      <div>
+                        <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                          Customer / Party Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newCustName}
+                          onChange={(e) => setNewCustName(e.target.value)}
+                          placeholder="Enter full name (e.g. Ramesh Kumar)"
+                          className="w-full px-3.5 h-11 bg-slate-50 dark:bg-[#12181F] border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                          Mobile Number (10 Digits) *
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          value={newCustPhone}
+                          onChange={(e) => setNewCustPhone(e.target.value)}
+                          placeholder="e.g. 9876543210"
+                          className="w-full px-3.5 h-11 bg-slate-50 dark:bg-[#12181F] border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                          GSTIN (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={newCustGstin}
+                          onChange={(e) => setNewCustGstin(e.target.value.toUpperCase())}
+                          placeholder="15-digit GSTIN (Optional)"
+                          className="w-full px-3.5 h-11 bg-slate-50 dark:bg-[#12181F] border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono uppercase focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                          State / Supply Location
+                        </label>
+                        <select
+                          value={newCustStateCode}
+                          onChange={(e) => setNewCustStateCode(e.target.value)}
+                          className="w-full px-3.5 h-11 bg-slate-50 dark:bg-[#12181F] border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                        >
+                          {INDIAN_STATES.map((s) => (
+                            <option key={s.code} value={s.code}>
+                              {s.name} ({s.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                          Billing Address (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={newCustAddress}
+                          onChange={(e) => setNewCustAddress(e.target.value)}
+                          placeholder="Shop/House No, Street, City"
+                          className="w-full px-3.5 h-11 bg-slate-50 dark:bg-[#12181F] border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                          Khata Credit Limit (₹)
+                        </label>
+                        <input
+                          type="number"
+                          value={newCustCreditLimit}
+                          onChange={(e) => setNewCustCreditLimit(Number(e.target.value))}
+                          placeholder="5000"
+                          className="w-full px-3.5 h-11 bg-slate-50 dark:bg-[#12181F] border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. WALK-IN CUSTOMER FULL-PAGE SIMPLE VIEW */}
+                {customerMode === 'walk_in' && (
+                  <div className="p-6 sm:p-8 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-indigo-500/20">
+                        <Store className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-bold text-xs">
+                          Instant Counter Mode
+                        </span>
+                        <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white mt-1">
+                          Walk-in Customer (Cash / Counter Sale)
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                          Ready for immediate product selection and fast billing.
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleProceedToProducts}
+                      className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-indigo-600/20 cursor-pointer shrink-0"
+                    >
+                      <span>Proceed to Select Products</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Bottom Selected Bar & Continue CTA */}
+                <div className="p-4 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">
+                      <User className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Selected Customer for Bill:
+                      </p>
+                      <p className="font-black text-sm sm:text-base text-slate-900 dark:text-white truncate">
+                        {activeCustomer?.name || 'Please select a customer above'}
+                      </p>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-slate-700 dark:text-slate-300 font-semibold mb-1">
-                      Credit Limit (₹)
-                    </label>
-                    <input
-                      type="number"
-                      value={newCustCreditLimit}
-                      onChange={(e) => setNewCustCreditLimit(Number(e.target.value))}
-                      placeholder="5000"
-                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleProceedToProducts}
+                    className="px-6 py-3 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-blue-600/20 transition cursor-pointer"
+                  >
+                    <span>
+                      {customerMode === 'new'
+                        ? 'Save Customer & Select Products'
+                        : 'Continue to Select Products'}
+                    </span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             )}
-
-            {/* Selected Customer Summary Card */}
-            <div className="p-4 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
-                  <User className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="font-extrabold text-sm text-slate-900 dark:text-white">
-                    {activeCustomer?.name}
-                  </p>
-                  <p className="text-slate-500 dark:text-slate-400">
-                    {activeCustomer?.phone ? `Phone: ${activeCustomer.phone}` : 'Counter Walk-in Sale'}
-                    {activeCustomer?.gstin ? ` • GSTIN: ${activeCustomer.gstin}` : ''}
-                  </p>
-                </div>
-              </div>
-
-              {activeCustomer && activeCustomer.outstandingBalance > 0 && (
-                <div className="text-right">
-                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold block">
-                    Existing Khata Balance (Udhaar):
-                  </span>
-                  <span className="text-base font-black text-amber-600 dark:text-amber-400">
-                    ₹{activeCustomer.outstandingBalance.toLocaleString('en-IN')}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Navigation Buttons */}
-            <div className="flex justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={handleProceedToProducts}
-                className="w-full sm:w-auto justify-center px-6 py-3 sm:py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-sm flex items-center gap-2 shadow-md shadow-blue-600/20 transition active:scale-98 cursor-pointer"
-              >
-                <span>Continue</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
           </div>
         )}
 
@@ -1477,46 +1941,56 @@ export const BillingView: React.FC = () => {
             {/* 2-Column Split: Catalog on Left, Live Cart Table on Right */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               {/* Product Catalog Cards (Left 6 or 7 cols) */}
-              <div className={`lg:col-span-7 bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-3 ${
+              <div className={`lg:col-span-7 vy-card-surface p-2.5 sm:p-4 rounded-xl sm:rounded-2xl space-y-2 sm:space-y-3 ${
                 mobileBillingTab === 'catalog' ? 'block' : 'hidden lg:block'
               }`}>
-                <div className="flex items-center justify-between text-xs text-slate-500">
+                <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-500">
                   <span className="font-bold">Catalog Items ({filteredProducts.length})</span>
-                  <span>Click to add item to bill</span>
+                  <span>Tap to add</span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
+                <div className="flex flex-col sm:grid sm:grid-cols-3 gap-1.5 sm:gap-2 max-h-[360px] sm:max-h-[460px] overflow-y-auto pr-0.5 sm:pr-1">
                   {filteredProducts.map((p) => {
                     const inCartItem = items.find((i) => i.productId === p.id);
                     return (
                       <div
                         key={p.id}
                         onClick={() => addItemToCart(p)}
-                        className={`p-3 rounded-xl border transition text-left cursor-pointer flex flex-col justify-between relative group ${
+                        className={`px-2.5 py-1.5 sm:p-2.5 rounded-lg sm:rounded-xl border transition text-left cursor-pointer flex flex-row sm:flex-col items-center sm:items-stretch justify-between gap-2 sm:gap-0 relative group shadow-2xs ${
                           inCartItem
                             ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/20'
-                            : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-[#12181F] hover:border-blue-400'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#12181F] hover:border-blue-400'
                         }`}
                       >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-bold text-[11px] sm:text-[11.5px] text-slate-900 dark:text-white truncate sm:line-clamp-2 leading-tight">
+                              {p.name}
+                            </p>
+                            {inCartItem && (
+                              <span className="sm:hidden shrink-0 px-1.5 py-0.2 rounded-full bg-blue-600 text-white font-bold text-[9px]">
+                                ×{inCartItem.quantity}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[8.5px] sm:text-[9px] text-slate-400 font-mono mt-0.5">
+                            <span className="truncate">SKU: {p.sku}</span>
+                            {p.barcode && <span className="opacity-75 truncate">| {p.barcode}</span>}
+                          </div>
+                        </div>
+
                         {inCartItem && (
-                          <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-[10px] flex items-center justify-center shadow-xs">
+                          <span className="hidden sm:flex absolute top-1.5 right-1.5 w-4.5 h-4.5 rounded-full bg-blue-600 text-white font-bold text-[9px] items-center justify-center shadow-xs">
                             {inCartItem.quantity}
                           </span>
                         )}
 
-                        <div>
-                          <p className="font-bold text-xs text-slate-900 dark:text-white line-clamp-2 leading-tight">
-                            {p.name}
-                          </p>
-                          <p className="text-[10px] text-slate-500 font-mono mt-0.5">{p.sku}</p>
-                        </div>
-
-                        <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-800 flex items-center justify-between">
-                          <span className="font-black text-sm text-slate-900 dark:text-white">
+                        <div className="shrink-0 sm:mt-1.5 sm:pt-1.5 sm:border-t border-slate-100 dark:border-slate-800 flex items-center gap-1.5 sm:justify-between">
+                          <span className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white font-mono">
                             ₹{p.sellingPrice}
                           </span>
                           <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                            className={`text-[8.5px] sm:text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                               p.stock > 0
                                 ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                                 : 'bg-rose-500/10 text-rose-500'
@@ -1532,7 +2006,7 @@ export const BillingView: React.FC = () => {
               </div>
 
               {/* Cart Line Items Table (Right 5 cols) */}
-              <div id="billing-cart-section" className={`lg:col-span-5 bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex flex-col justify-between space-y-4 ${
+              <div id="billing-cart-section" className={`lg:col-span-5 vy-card-surface p-3.5 sm:p-4 rounded-2xl flex flex-col justify-between space-y-3 ${
                 mobileBillingTab === 'cart' ? 'block' : 'hidden lg:flex'
               }`}>
                 {/* Mobile back to catalog button */}
@@ -1822,7 +2296,7 @@ export const BillingView: React.FC = () => {
         {/* STEP 3: BILL SUMMARY & TAXES */}
         {/* ========================================================================= */}
         {currentStep === 3 && (
-          <div className="bg-white dark:bg-[#1E272E] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-6">
+          <div className="vy-card-surface p-3.5 sm:p-4.5 rounded-2xl space-y-4">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center justify-between">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -2157,6 +2631,50 @@ export const BillingView: React.FC = () => {
                     )}
                   </div>
 
+                  {/* Delivery Through Field (Saved on record; invoice display controlled by Settings -> Invoice Settings) */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                        Delivery Through (Courier / Transport / Mode)
+                      </label>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          business.invoiceSettings?.showDeliveryThrough !== false
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
+                        title="Configure display in Settings -> Invoice Settings"
+                      >
+                        {business.invoiceSettings?.showDeliveryThrough !== false
+                          ? 'Shown on Invoice/PDF'
+                          : 'Hidden on Invoice (Saved in Record)'}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={deliveryThrough}
+                      onChange={(e) => setDeliveryThrough(e.target.value)}
+                      placeholder="e.g. Hand Delivery, DTDC Courier, Transport Lorry, Self Pickup..."
+                      className="w-full px-3 py-2 bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    />
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {['Hand Delivery', 'Self Pickup', 'Courier / Speed Post', 'Transport / Lorry', 'Local Rider'].map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setDeliveryThrough(opt)}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                            deliveryThrough === opt
+                              ? 'bg-[#0984E3] text-white border-[#0984E3]'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Additional Notes */}
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
@@ -2212,7 +2730,7 @@ export const BillingView: React.FC = () => {
         {/* STEP 4: FINAL REVIEW & CONFIRMATION */}
         {/* ========================================================================= */}
         {currentStep === 4 && (
-          <div className="bg-white dark:bg-[#1E272E] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-6">
+          <div className="vy-card-surface p-3.5 sm:p-4.5 rounded-2xl space-y-4">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center justify-between">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -2277,7 +2795,8 @@ export const BillingView: React.FC = () => {
                 <thead className="bg-slate-50 dark:bg-[#12181F] text-slate-500 uppercase text-[10px] font-semibold border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="py-2.5 px-3">Item</th>
-                    <th className="py-2.5 px-3 text-right">Qty</th>
+                    <th className="py-2.5 px-3 text-right">Qty Sold</th>
+                    <th className="py-2.5 px-3 text-center">Stock Impact (Auto −Stock)</th>
                     <th className="py-2.5 px-3 text-right">Rate</th>
                     <th className="py-2.5 px-3 text-right">Item Disc</th>
                     <th className="py-2.5 px-3 text-right">Taxable</th>
@@ -2286,37 +2805,51 @@ export const BillingView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-                  {calculation.computedItems.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5 px-3 font-semibold">
-                        <div>
-                          <span>{item.productName}</span>
-                          {item.hsn && <span className="block text-[10px] text-slate-400 font-mono">HSN: {item.hsn}</span>}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold">
-                        {item.quantity} {item.unit || 'PCS'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.price)}</td>
-                      <td className="py-2.5 px-3 text-right text-emerald-600 font-mono">
-                        {item.discountAmount > 0 ? (
-                          <span>
-                            −{formatCurrency(item.discountAmount)}
-                            <span className="block text-[9px] text-slate-400">
-                              ({item.discountMode === 'fixed' ? 'Fixed' : `${item.discountValue || item.discountPercent}%`})
+                  {calculation.computedItems.map((item) => {
+                    const prod = products.find((p) => p.id === item.productId);
+                    const curStock = Number(prod?.stock) || 0;
+                    const remStock = Math.max(0, curStock - (Number(item.quantity) || 0));
+                    return (
+                      <tr key={item.id}>
+                        <td className="py-2.5 px-3 font-semibold">
+                          <div>
+                            <span>{item.productName}</span>
+                            {item.hsn && <span className="block text-[10px] text-slate-400 font-mono">HSN: {item.hsn}</span>}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
+                          −{item.quantity} {item.unit || 'PCS'}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono text-[11px]">
+                          {item.supplyNature === 'services' ? (
+                            <span className="text-[10px] text-slate-400">Service (N/A)</span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 font-bold">
+                              {curStock} → {remStock} {item.unit || 'PCS'}
                             </span>
-                          </span>
-                        ) : '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.taxableAmount)}</td>
-                      <td className="py-2.5 px-3 text-right text-slate-500 font-mono">
-                        {item.gstRate}%
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-bold font-mono text-slate-900 dark:text-white">
-                        {formatCurrency(item.total)}
-                      </td>
-                    </tr>
-                  ))}
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.price)}</td>
+                        <td className="py-2.5 px-3 text-right text-emerald-600 font-mono">
+                          {item.discountAmount > 0 ? (
+                            <span>
+                              −{formatCurrency(item.discountAmount)}
+                              <span className="block text-[9px] text-slate-400">
+                                ({item.discountMode === 'fixed' ? 'Fixed' : `${item.discountValue || item.discountPercent}%`})
+                              </span>
+                            </span>
+                          ) : '-'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.taxableAmount)}</td>
+                        <td className="py-2.5 px-3 text-right text-slate-500 font-mono">
+                          {item.gstRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-bold font-mono text-slate-900 dark:text-white">
+                          {formatCurrency(item.total)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2367,27 +2900,71 @@ export const BillingView: React.FC = () => {
       </div>
 
       {/* ========================================================================= */}
-      {/* INVOICE CREATED SUCCESS MODAL */}
+      {/* INVOICE CREATED SUCCESS MODAL (Mobile matches Reference Image 2 Left)    */}
       {/* ========================================================================= */}
       {isSuccessModal && lastCreatedInvoice && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="relative bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 text-center text-xs animate-modal-pop">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+          <div className="relative bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-[24px] sm:rounded-3xl p-4 sm:p-8 max-w-md w-full shadow-2xl space-y-4 sm:space-y-5 text-center text-xs animate-modal-pop max-h-[90vh] overflow-y-auto">
             {/* Top-right Close / Cut Button -> Returns to Quick Billing Step 1 */}
             <button
               type="button"
               onClick={handleStartNewBill}
               aria-label="Close and return to Step 1"
               title="Close & Return to Quick Billing Step 1"
-              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 flex items-center justify-center transition-all shadow-xs active:scale-95 cursor-pointer"
+              className="absolute top-3.5 right-3.5 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/90 sm:bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-600 dark:text-slate-300 hover:text-rose-600 flex items-center justify-center transition-all shadow-xs active:scale-95 cursor-pointer z-10"
             >
-              <X className="w-5 h-5 stroke-[2.5]" />
+              <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
             </button>
 
-            <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center animate-checkmark-pop shadow-md shadow-emerald-500/20">
+            {/* MOBILE-ONLY "YOUR PAYMENT IS COMPLETE" HERO BANNER (Reference Image 2 Left) */}
+            <div className="sm:hidden text-left space-y-3">
+              <div className="w-full h-36 rounded-[18px] bg-gradient-to-br from-[#BAE6FD] via-[#DBEAFE] to-[#EFF6FF] dark:from-blue-950 dark:via-indigo-950 dark:to-slate-900 p-4 flex flex-col justify-between relative overflow-hidden border border-blue-200/60 dark:border-blue-800/50">
+                <div className="flex items-center justify-between">
+                  <span className="px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-900/90 text-[#2563EB] text-[10px] font-extrabold uppercase tracking-wider shadow-2xs">
+                    PAYMENT CONFIRMED
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#1E3A8A] dark:text-blue-300">
+                    {lastCreatedInvoice.invoiceNo}
+                  </span>
+                </div>
+                <div className="my-auto flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-[#1E3A8A] text-white flex items-center justify-center shadow-md shrink-0">
+                    <Check className="w-7 h-7 stroke-[3]" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-bold text-[#1E3A8A]/80 dark:text-blue-200 uppercase">
+                      Amount Recorded
+                    </p>
+                    <p className="text-2xl font-black text-[#0F172A] dark:text-white tracking-tight">
+                      ₹{lastCreatedInvoice.grandTotal.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#1E3A8A] dark:text-blue-300">
+                  <span>Customer: {lastCreatedInvoice.customerName}</span>
+                  <span className="uppercase">{lastCreatedInvoice.paymentMethod}</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 px-0.5">
+                <h3 className="text-[16px] font-extrabold text-[#0F172A] dark:text-white">
+                  Your Payment &amp; Invoice Is Complete
+                </h3>
+                <p className="text-[11.5px] text-[#475569] dark:text-slate-300 leading-relaxed">
+                  Your transaction has been processed and recorded in your store ledger. Inventory stock and GST registers have been updated automatically.
+                </p>
+                <p className="text-[11px] text-[#64748B] dark:text-slate-400 leading-relaxed">
+                  You can print the thermal/A4 invoice, share the digital bill on WhatsApp, or start a new customer bill immediately.
+                </p>
+              </div>
+            </div>
+
+            {/* DESKTOP ICON & HEADING */}
+            <div className="hidden sm:flex w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto items-center justify-center animate-checkmark-pop shadow-md shadow-emerald-500/20">
               <Check className="w-9 h-9 stroke-[3]" />
             </div>
 
-            <div className="space-y-1">
+            <div className="hidden sm:block space-y-1">
               <h3 className="text-xl font-black text-slate-900 dark:text-white">
                 ✓ Invoice Created Successfully
               </h3>
@@ -2396,7 +2973,7 @@ export const BillingView: React.FC = () => {
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-2 text-left">
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-2 text-left">
               <div className="flex justify-between">
                 <span className="text-slate-500">Invoice Number:</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">
@@ -2417,6 +2994,35 @@ export const BillingView: React.FC = () => {
               </div>
             </div>
 
+            {Array.isArray((lastCreatedInvoice as any).stockDeductions) &&
+              (lastCreatedInvoice as any).stockDeductions.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-left space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      Automatic Inventory Stock Decrease (−Stock)
+                    </span>
+                    <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-400">
+                      {(lastCreatedInvoice as any).stockDeductions.length} Item(s)
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                    {(lastCreatedInvoice as any).stockDeductions.map((sd: any, idx: number) => (
+                      <div
+                        key={`${sd.productId}_${idx}`}
+                        className="flex items-center justify-between text-[11px] bg-white dark:bg-[#182026] px-2.5 py-1.5 rounded-lg border border-amber-200/60 dark:border-amber-800/40"
+                      >
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate mr-2">
+                          {sd.productName}
+                        </span>
+                        <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                          {sd.stockBefore} − {sd.quantityDeducted} = {sd.stockAfter} {sd.unit}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
             {printAfterSaving && (
               <div className="px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5 font-medium">
                 <Printer className="w-3.5 h-3.5 shrink-0" />
@@ -2430,7 +3036,7 @@ export const BillingView: React.FC = () => {
                 onClick={() => {
                   setSelectedInvoiceForPrint(lastCreatedInvoice);
                 }}
-                className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="py-2.5 px-3 rounded-full sm:rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 <span>Print Invoice</span>
@@ -2438,7 +3044,7 @@ export const BillingView: React.FC = () => {
 
               <button
                 onClick={handleShareWhatsApp}
-                className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="py-2.5 px-3 rounded-full sm:rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Share2 className="w-4 h-4" />
                 <span>WhatsApp Bill</span>
@@ -2447,7 +3053,7 @@ export const BillingView: React.FC = () => {
 
             <button
               onClick={handleStartNewBill}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-full sm:rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Create New Bill</span>
@@ -2539,6 +3145,23 @@ export const BillingView: React.FC = () => {
           onAutoImplementProduct={handleAutoImplementScannedProduct}
         />
       )}
+
+      {/* Professional Interstate Supply Restriction Modal */}
+      <InterstateSupplyRestrictionModal
+        isOpen={isRestrictionModalOpen}
+        validationResult={gstEligibility}
+        onCancelTransaction={() => {
+          setIsRestrictionModalOpen(false);
+          setDeliveryStateOverride(business.stateCode || '27');
+        }}
+        onReviewGstProfile={() => {
+          setIsRestrictionModalOpen(false);
+          try {
+            localStorage.setItem('vyaparise_open_settings_tab', 'tax_legal');
+          } catch {}
+          setActiveView('settings');
+        }}
+      />
     </div>
   );
 };

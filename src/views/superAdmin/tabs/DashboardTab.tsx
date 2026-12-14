@@ -348,16 +348,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
         </div>
 
-        {/* Recently Joined Businesses Table */}
+        {/* Recently Joined Businesses Table with Billing Cycle Timeline Visualizer */}
         <div className="overflow-x-auto rounded-xl border border-slate-800">
           <table className="w-full text-left text-xs border-collapse">
             <thead className="bg-[#111822] text-slate-400 uppercase font-semibold tracking-wider text-[11px] border-b border-slate-800">
               <tr>
                 <th className="py-3 px-3.5">Business & Owner</th>
                 <th className="py-3 px-3.5">Contact</th>
-                <th className="py-3 px-3.5">Plan & Trial</th>
+                <th className="py-3 px-3.5">Plan & Cycle</th>
+                <th className="py-3 px-3.5">Billing Cycle Timeline (Start → End)</th>
                 <th className="py-3 px-3.5">Status</th>
-                <th className="py-3 px-3.5">Registration</th>
                 <th className="py-3 px-3.5 text-right">Invoices</th>
                 <th className="py-3 px-3.5 text-right">Products</th>
                 <th className="py-3 px-3.5 text-center">Action</th>
@@ -371,88 +371,135 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredRecentBusinesses.map((b) => (
-                  <tr
-                    key={b.id}
-                    className="hover:bg-slate-800/40 transition group cursor-pointer"
-                    onClick={() => onOpenBusiness360(b.id)}
-                  >
-                    <td className="py-3 px-3.5">
-                      <div className="font-bold text-white group-hover:text-sky-400 transition">
-                        {b.name}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {b.ownerName} • <span className="font-mono text-slate-500">{b.id}</span>
-                      </div>
-                    </td>
+                filteredRecentBusinesses.map((b) => {
+                  const cycleDays = b.billingCycle === 'yearly' ? 365 : 30;
+                  const endMs = b.subscriptionRenewsAt
+                    ? new Date(b.subscriptionRenewsAt).getTime()
+                    : Date.now() + cycleDays * 86400000;
+                  const startIso =
+                    b.subscriptionStartedAt ||
+                    new Date(endMs - cycleDays * 86400000).toISOString();
+                  const endIso =
+                    b.subscriptionRenewsAt ||
+                    new Date(Date.now() + cycleDays * 86400000).toISOString();
+                  const daysLeft = Math.max(
+                    0,
+                    Math.ceil((new Date(endIso).getTime() - Date.now()) / 86400000)
+                  );
+                  const startMs = new Date(startIso).getTime();
+                  const totalMs = Math.max(86400000, new Date(endIso).getTime() - startMs);
+                  const elapsedMs = Math.max(0, Math.min(totalMs, Date.now() - startMs));
+                  const pct = Math.min(100, Math.max(5, Math.round((elapsedMs / totalMs) * 100)));
 
-                    <td className="py-3 px-3.5">
-                      <div className="text-slate-300 font-mono text-[11px]">{b.phone}</div>
-                      <div className="text-slate-500 text-[11px] truncate max-w-[150px]">
-                        {b.email}
-                      </div>
-                    </td>
+                  return (
+                    <tr
+                      key={b.id}
+                      className="hover:bg-slate-800/40 transition group cursor-pointer"
+                      onClick={() => onOpenBusiness360(b.id)}
+                    >
+                      <td className="py-3 px-3.5">
+                        <div className="font-bold text-white group-hover:text-sky-400 transition">
+                          {b.name}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {b.ownerName} • <span className="font-mono text-slate-500">{b.id}</span>
+                        </div>
+                      </td>
 
-                    <td className="py-3 px-3.5">
-                      <div className="font-bold uppercase text-sky-400">{b.plan}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {b.trialStatus === 'active' ? (
-                          <span className="text-amber-400">Trial Active</span>
-                        ) : (
-                          <span>Standard</span>
+                      <td className="py-3 px-3.5">
+                        <div className="text-slate-300 font-mono text-[11px]">{b.phone}</div>
+                        <div className="text-slate-500 text-[11px] truncate max-w-[150px]">
+                          {b.email}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3.5">
+                        <div className="font-bold uppercase text-sky-400">{b.plan}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {b.billingCycle === 'yearly' ? 'Yearly (365D)' : 'Monthly (30D)'}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3.5 min-w-[215px]">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px] font-mono">
+                            <span className="text-slate-300">
+                              {new Date(startIso).toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </span>
+                            <span className="text-slate-500">→</span>
+                            <span className="text-sky-400 font-bold">
+                              {new Date(endIso).toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#0984E3] to-[#00CEC9]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="text-slate-400">{pct}% elapsed</span>
+                            <span className="text-emerald-400 font-mono font-bold">
+                              {daysLeft}d remaining
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3.5">
+                        {b.status === 'active' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                            <CheckCircle className="w-3 h-3" /> Active
+                          </span>
                         )}
-                      </div>
-                    </td>
+                        {b.status === 'trial' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                            Trial
+                          </span>
+                        )}
+                        {b.status === 'suspended' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                            <AlertTriangle className="w-3 h-3" /> Suspended
+                          </span>
+                        )}
+                        {b.status === 'past_due' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
+                            Past Due
+                          </span>
+                        )}
+                      </td>
 
-                    <td className="py-3 px-3.5">
-                      {b.status === 'active' && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                          <CheckCircle className="w-3 h-3" /> Active
-                        </span>
-                      )}
-                      {b.status === 'trial' && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                          Trial
-                        </span>
-                      )}
-                      {b.status === 'suspended' && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
-                          <AlertTriangle className="w-3 h-3" /> Suspended
-                        </span>
-                      )}
-                      {b.status === 'past_due' && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
-                          Past Due
-                        </span>
-                      )}
-                    </td>
+                      <td className="py-3 px-3.5 text-right font-mono font-bold text-white">
+                        {b.stats.invoicesCount}
+                      </td>
 
-                    <td className="py-3 px-3.5 font-mono text-[11px] text-slate-400">
-                      {b.registeredAt ? new Date(b.registeredAt).toLocaleDateString('en-IN') : 'N/A'}
-                    </td>
+                      <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-300">
+                        {b.stats.productsCount}
+                      </td>
 
-                    <td className="py-3 px-3.5 text-right font-mono font-bold text-white">
-                      {b.stats.invoicesCount}
-                    </td>
-
-                    <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-300">
-                      {b.stats.productsCount}
-                    </td>
-
-                    <td className="py-3 px-3.5 text-center">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenBusiness360(b.id);
-                        }}
-                        className="p-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white transition"
-                        title="Open Business 360°"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                      <td className="py-3 px-3.5 text-center">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenBusiness360(b.id);
+                          }}
+                          className="p-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white transition"
+                          title="Open Business 360°"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

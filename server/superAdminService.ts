@@ -84,7 +84,7 @@ export let plansConfig: PlanPricingConfig[] = [
   {
     id: 'starter',
     name: 'Starter',
-    description: 'Essential GST billing, barcode POS scanning & digital khata ledger for modern retail stores.',
+    description: 'Essential GST billing, barcode POS scanning & digital khata ledger for single-store retail businesses.',
     badge: 'Essential Retail',
     monthlyPrice: 120,
     yearlyPrice: 1200, // 10 Months Payment + 2 Months FREE (₹120 × 10 = ₹1,200 for 12 months)
@@ -92,32 +92,34 @@ export let plansConfig: PlanPricingConfig[] = [
     yearlyDiscountPercent: 17,
     ownerLimit: 1,
     includedStaff: 0,
-    productLimit: 1200,
-    invoiceLimitPerMonth: 1000,
-    purchaseLimitPerMonth: 1000,
+    productLimit: 600,
+    invoiceLimitPerMonth: 200,
+    purchaseLimitPerMonth: 200,
     customersUnlimited: true,
     suppliersUnlimited: true,
     storageDisplay: 'No fixed customer-facing limit',
     userLimit: 0,
-    branchLimit: 1,
+    branchLimit: 0,
     warehouseLimit: 1,
     storageLimitMb: 0,
     aiRequestsLimitPerMonth: 0,
     aiUnlimited: false,
+    whatsappDailyLimit: 0,
+    whatsappUnlimited: false,
     trialDays: 30,
     features: [
-      'Owner: 1 Account Included',
-      'Staff: 0 Included (Add staff @ ₹49/mo)',
-      'Products: Up to 1,200 Products',
-      'Sales Invoices: 1,000 / month',
-      'Purchase Entries: 1,000 / month',
+      'Owner: 1 Account Included (0 Staff)',
+      'Products: 600 Products Limit',
+      'Sales Invoices: 200 / month (+100 Invoices @ ₹50 Add-on)',
+      'Purchase Entries: 200 / month',
       'Customers & Suppliers: Unlimited',
-      'Storage: No fixed customer-facing limit',
-      'Branches: 1 Store Counter',
-      'AI Assistant: Not included (Available via ₹50/mo Add-on)',
+      'Free Additional Companies: 0 (₹299 one-time + GST)',
+      'Free Additional Branches: 0 (₹159/month + GST)',
+      'GST Billing, Barcode Scanner, Generator & A4 PDF Labels',
+      'Khata / Udhaar, Basic Accounting, P&L & GST Reports',
     ],
     hasAi: false,
-    hasWhatsApp: true,
+    hasWhatsApp: false,
     hasMultiBranch: false,
     hasAdvancedReports: false,
     hasGstAudit: true,
@@ -130,7 +132,7 @@ export let plansConfig: PlanPricingConfig[] = [
   {
     id: 'pro',
     name: 'Professional',
-    description: 'High-speed automated billing with 2 staff accounts, 100 AI requests/mo & CA-ready GST filing.',
+    description: 'Growing retail & wholesale businesses with 2 staff, 2 free additional companies, 3 free additional branches & WhatsApp automation.',
     badge: 'RECOMMENDED',
     isPopular: true,
     isPremium: false,
@@ -140,33 +142,35 @@ export let plansConfig: PlanPricingConfig[] = [
     yearlyDiscountPercent: 17,
     ownerLimit: 1,
     includedStaff: 2,
-    productLimit: 2500,
-    invoiceLimitPerMonth: 5000,
-    purchaseLimitPerMonth: 5000,
+    productLimit: 1500,
+    invoiceLimitPerMonth: 300,
+    purchaseLimitPerMonth: 300,
     customersUnlimited: true,
     suppliersUnlimited: true,
     storageDisplay: 'No fixed customer-facing limit',
     userLimit: 2,
-    branchLimit: 1,
-    warehouseLimit: 1,
+    branchLimit: 3,
+    warehouseLimit: 3,
     storageLimitMb: 0,
     aiRequestsLimitPerMonth: 100,
     aiUnlimited: false,
+    whatsappDailyLimit: 10,
+    whatsappUnlimited: false,
     trialDays: 30,
     features: [
-      'Owner: 1 Account Included',
-      'Staff: 2 Staff Members Included',
-      'Products: Up to 2,500 Products',
-      'Sales Invoices: 5,000 / month',
-      'Purchase Entries: 5,000 / month',
-      'Customers & Suppliers: Unlimited',
-      'Storage: No fixed customer-facing limit',
-      'Branches: 1 Store Counter',
+      'Owner: 1 Owner + 2 Staff Accounts Included',
+      'Products: 1,500 Products Limit',
+      'Sales Invoices: 300 / month (+100 Invoices @ ₹50 Add-on)',
+      'Purchase Entries: 300 / month',
+      'Free Additional Companies: 2 Free Slots (Save ₹598)',
+      'Free Additional Branches: 3 Free Shared Slots',
+      'Advanced Accounting, Party-wise P&L & Advanced Reports',
       'AI Assistant: 100 requests / month included',
+      'Automatic WhatsApp Messaging: 10 messages / day included',
     ],
     hasAi: true,
     hasWhatsApp: true,
-    hasMultiBranch: false,
+    hasMultiBranch: true,
     hasAdvancedReports: true,
     hasGstAudit: true,
     version: 1,
@@ -176,7 +180,7 @@ export let plansConfig: PlanPricingConfig[] = [
   {
     id: 'business',
     name: 'Business',
-    description: 'Premium multi-branch retail scale with 9 staff accounts, 10,000 products, 25,000 invoices & Unlimited* AI.',
+    description: 'Enterprise multi-company & multi-branch scale with 9 staff, 4 free additional companies, 5 free additional branches & Unlimited* AI + WhatsApp.',
     badge: 'PREMIUM',
     isPopular: false,
     isPremium: true,
@@ -186,29 +190,31 @@ export let plansConfig: PlanPricingConfig[] = [
     yearlyDiscountPercent: 17,
     ownerLimit: 1,
     includedStaff: 9,
-    productLimit: 10000,
-    invoiceLimitPerMonth: 25000,
-    purchaseLimitPerMonth: 10000,
+    productLimit: 4000,
+    invoiceLimitPerMonth: 2500,
+    purchaseLimitPerMonth: 2500,
     customersUnlimited: true,
     suppliersUnlimited: true,
     storageDisplay: 'No fixed customer-facing limit',
     userLimit: 9,
-    branchLimit: 3,
-    warehouseLimit: 3,
+    branchLimit: 5,
+    warehouseLimit: 5,
     storageLimitMb: 0,
     aiRequestsLimitPerMonth: -1, // Unlimited*
     aiUnlimited: true,
+    whatsappDailyLimit: -1, // Fair-use Unlimited
+    whatsappUnlimited: true,
     trialDays: 30,
     features: [
-      'Owner: 1 Account Included',
-      'Staff: 9 Staff Members Included',
-      'Products: Up to 10,000 Products',
-      'Sales Invoices: 25,000 / month',
-      'Purchase Entries: 10,000 / month',
-      'Customers & Suppliers: Unlimited',
-      'Storage: No fixed customer-facing limit',
-      'Branches: 3 Branches Included',
-      'AI Assistant: Unlimited* (Fair-use protected)',
+      'Owner: 1 Owner + 9 Staff Accounts Included',
+      'Products: 4,000 Products Limit',
+      'Sales Invoices: 2,500 / month (+100 Invoices @ ₹50 Add-on)',
+      'Purchase Entries: 2,500 / month',
+      'Free Additional Companies: 4 Free Slots (Save ₹1,196)',
+      'Free Additional Branches: 5 Free Shared Slots',
+      'Combined Orders / Challans & Inter-Branch Stock Transfers',
+      'AI Assistant: Fair-use Unlimited* Access',
+      'Automatic WhatsApp Messaging: Fair-use Unlimited* Usage',
     ],
     hasAi: true,
     hasWhatsApp: true,
@@ -261,14 +267,29 @@ export let platformAddOnsConfig: PlatformAddOnsConfig = {
   additionalStaffAddon: {
     id: 'additional_staff_addon',
     name: 'Additional Staff Seat',
-    monthlyPricePerStaff: 49,
+    monthlyPricePerStaff: 79,
     active: true,
     description: 'Add extra staff members above your plan’s included staff allowance with full Owner-controlled RBAC permissions.',
     features: [
-      '₹49/month per additional staff member',
+      '₹79/month per additional staff member',
       'Owner account is always free and never counted toward staff charges',
       'Supports multi-role assignment (Cashier, Manager, Accountant, Inventory Manager)',
       'Granular module & action permission overrides controlled by Owner',
+    ],
+  },
+  whatsappMessagingAddon: {
+    id: 'whatsapp_messaging_addon',
+    name: 'Automatic WhatsApp Messaging Add-on',
+    monthlyPrice: 99,
+    messagesPerMonth: 300,
+    dailyBonusMessages: 10,
+    active: true,
+    description: 'Send invoices, quotations, payment reminders and supported business messages automatically through your connected WhatsApp Business account.',
+    features: [
+      '300 automatic WhatsApp Business messages/month per unit (₹99/mo)',
+      'Works with Method A (Send via VYAPARRISE) & Method B (Send from My WhatsApp)',
+      'Unlocks automatic WhatsApp messaging for Starter or extends Professional 10/day quota',
+      'Failed messages never deduct from your quota; idempotency protected',
     ],
   },
   invoiceTemplateCollections: {
@@ -303,8 +324,8 @@ export let tenantBusinesses: TenantBusiness[] = [
     billingCycle: 'yearly',
     status: 'active',
     trialStatus: 'converted',
-    subscriptionStartedAt: '2025-04-10T10:00:00Z',
-    subscriptionRenewsAt: '2026-04-10T10:00:00Z',
+    subscriptionStartedAt: new Date(Date.now() - 86400000 * 5).toISOString(),
+    subscriptionRenewsAt: new Date(Date.now() + 86400000 * 360).toISOString(),
     isSuspended: false,
     registeredAt: '2025-04-01T09:30:00Z',
     lastActiveAt: new Date().toISOString(),
@@ -1910,7 +1931,7 @@ export function logSuspiciousAttempt(attempt: Omit<SuspiciousUnlockAttempt, 'id'
 export interface ServerCartItem {
   id: string;
   itemId: string;
-  itemType: 'subscription_plan' | 'invoice_template' | 'addon' | 'products_addon' | 'ai_addon' | 'staff_addon';
+  itemType: 'subscription_plan' | 'invoice_template' | 'addon' | 'products_addon' | 'ai_addon' | 'staff_addon' | 'whatsapp_addon';
   name: string;
   description: string;
   billingPeriod: 'monthly' | 'yearly' | 'one_time';
@@ -1950,6 +1971,10 @@ serverBusinessAddOns.set('biz_01', [
     entitlementPerUnit: 2000,
     entitlementUnitLabel: 'additional products',
     totalEntitlement: 2000,
+    usedEntitlement: 0,
+    remainingEntitlement: 2000,
+    basePlanDependent: true,
+    pausedDueToBasePlanExpiry: false,
     totalPrice: 50,
     totalMonthlyPrice: 50,
     billingPeriod: 'monthly',
@@ -2067,9 +2092,21 @@ export function getActiveAddOnsForBusiness(businessId: string): ActiveAddOnRecor
     serverBusinessAddOns.set(businessId, list);
   }
   const now = Date.now();
+  const tenant = tenantBusinesses.find((b) => b.id === businessId);
+  const isBasePlanExpired =
+    tenant?.status === 'cancelled' ||
+    tenant?.status === 'suspended' ||
+    (tenant?.subscriptionRenewsAt ? new Date(tenant.subscriptionRenewsAt).getTime() < now && tenant?.status !== 'active' : false);
+
   list.forEach((a) => {
     if (a.status === 'active' && a.expiresAt && new Date(a.expiresAt).getTime() < now) {
       a.status = 'expired';
+    }
+    a.basePlanDependent = true;
+    a.pausedDueToBasePlanExpiry = Boolean(isBasePlanExpired && a.status === 'active');
+    if (a.usedEntitlement === undefined) a.usedEntitlement = 0;
+    if (a.remainingEntitlement === undefined) {
+      a.remainingEntitlement = Math.max(0, (a.totalEntitlement || 0) - (a.usedEntitlement || 0));
     }
   });
   return list;
@@ -2090,9 +2127,34 @@ export function getComputedAddOnTotalsForBusiness(businessId: string): {
   addonAiUnits: number;
   addonAiRequestsPerMonth: number;
   additionalPaidStaff: number;
+  addonWhatsAppUnits: number;
+  addonWhatsAppMessagesPerMonth: number;
+  basePlanActive: boolean;
 } {
+  const tenant = tenantBusinesses.find((b) => b.id === businessId);
+  const now = Date.now();
+  const isBasePlanExpired =
+    tenant?.status === 'cancelled' ||
+    tenant?.status === 'suspended' ||
+    (tenant?.subscriptionRenewsAt ? new Date(tenant.subscriptionRenewsAt).getTime() < now && tenant?.status !== 'active' : false);
+
+  // Rule: If the base subscription is expired, add-ons cannot independently unlock the app;
+  // their remaining entitlement is preserved and restored when the base subscription is renewed.
+  if (isBasePlanExpired) {
+    return {
+      additionalProductUnits: 0,
+      additionalProducts: 0,
+      addonAiUnits: 0,
+      addonAiRequestsPerMonth: 0,
+      additionalPaidStaff: 0,
+      addonWhatsAppUnits: 0,
+      addonWhatsAppMessagesPerMonth: 0,
+      basePlanActive: false,
+    };
+  }
+
   const activeList = getActiveAddOnsForBusiness(businessId).filter(
-    (a) => a.status === 'active' && a.paymentStatus === 'paid'
+    (a) => a.status === 'active' && a.paymentStatus === 'paid' && !a.pausedDueToBasePlanExpiry
   );
 
   let additionalProductUnits = 0;
@@ -2100,6 +2162,8 @@ export function getComputedAddOnTotalsForBusiness(businessId: string): {
   let addonAiUnits = 0;
   let addonAiRequestsPerMonth = 0;
   let additionalPaidStaff = 0;
+  let addonWhatsAppUnits = 0;
+  let addonWhatsAppMessagesPerMonth = 0;
 
   for (const addon of activeList) {
     const qty = Math.max(1, Math.floor(Number(addon.quantity) || 1));
@@ -2120,6 +2184,13 @@ export function getComputedAddOnTotalsForBusiness(businessId: string): {
       addon.addonId === 'additional_staff_addon'
     ) {
       additionalPaidStaff += qty;
+    } else if (
+      addon.category === 'whatsapp_messaging' ||
+      addon.addonId === 'whatsapp_messaging_addon' ||
+      addon.addonType === 'whatsapp_addon'
+    ) {
+      addonWhatsAppUnits += qty;
+      addonWhatsAppMessagesPerMonth += qty * (platformAddOnsConfig.whatsappMessagingAddon?.messagesPerMonth || 300);
     }
   }
 
@@ -2129,6 +2200,9 @@ export function getComputedAddOnTotalsForBusiness(businessId: string): {
     addonAiUnits,
     addonAiRequestsPerMonth,
     additionalPaidStaff,
+    addonWhatsAppUnits,
+    addonWhatsAppMessagesPerMonth,
+    basePlanActive: true,
   };
 }
 
@@ -2270,12 +2344,12 @@ function validateAndComputeServerCartItem(
     };
   }
 
-  // 4. Additional Staff Add-on (₹49/mo or ₹490/yr [10+2 Offer] per additional staff member)
+  // 4. Additional Staff Add-on (₹79/mo or ₹790/yr [10+2 Offer] per additional staff member)
   if (
     raw.itemType === 'staff_addon' ||
     raw.itemId === 'additional_staff_addon'
   ) {
-    const monthlyUnit = platformAddOnsConfig.additionalStaffAddon.monthlyPricePerStaff || 49;
+    const monthlyUnit = platformAddOnsConfig.additionalStaffAddon.monthlyPricePerStaff || 79;
     const isYearly = billingPeriod === 'yearly';
     const unitPrice = isYearly ? monthlyUnit * 10 : monthlyUnit;
     const perUnit = 1;
@@ -2305,6 +2379,47 @@ function validateAndComputeServerCartItem(
       renewalTerms: isYearly
         ? `Yearly 10+2 Offer: ₹${totalPrice}/year (12 months validity) for +${totalEntitlement} additional staff ${totalEntitlement === 1 ? 'seat' : 'seats'}.`
         : `Recurring ₹${totalPrice}/month (${safeQty} × ₹${monthlyUnit}) for +${totalEntitlement} additional staff ${totalEntitlement === 1 ? 'seat' : 'seats'}.`,
+      nextRenewalDate,
+      metadata: raw.metadata,
+      addedAt: raw.addedAt || now.toISOString(),
+    };
+  }
+
+  // 4B. Automatic WhatsApp Messaging Add-on (₹99/mo or ₹990/yr [10+2 Offer] per 300 messages/month)
+  if (
+    raw.itemType === 'whatsapp_addon' ||
+    raw.itemId === 'whatsapp_messaging_addon'
+  ) {
+    const monthlyUnit = platformAddOnsConfig.whatsappMessagingAddon?.monthlyPrice || 99;
+    const isYearly = billingPeriod === 'yearly';
+    const unitPrice = isYearly ? monthlyUnit * 10 : monthlyUnit;
+    const perUnit = platformAddOnsConfig.whatsappMessagingAddon?.messagesPerMonth || 300;
+    const totalEntitlement = safeQty * perUnit;
+    const totalPrice = safeQty * unitPrice;
+    const originalPrice = isYearly ? safeQty * monthlyUnit * 12 : totalPrice;
+    const discountAmount = Math.max(0, originalPrice - totalPrice);
+
+    return {
+      id: raw.id || `cart_item_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
+      itemId: 'whatsapp_messaging_addon',
+      itemType: 'whatsapp_addon',
+      name: platformAddOnsConfig.whatsappMessagingAddon?.name || 'Automatic WhatsApp Messaging Add-on',
+      description: `${safeQty} ${safeQty === 1 ? 'unit' : 'units'} × ${perUnit} automatic messages = +${totalEntitlement.toLocaleString('en-IN')} automatic WhatsApp messages/month`,
+      billingPeriod: isYearly ? 'yearly' : 'monthly',
+      quantity: safeQty,
+      unitPrice,
+      entitlementPerUnit: perUnit,
+      entitlementUnitLabel: 'automatic WhatsApp messages/month',
+      totalEntitlement,
+      originalPrice,
+      discountAmount,
+      price: totalPrice,
+      savingsText: isYearly
+        ? `PAY FOR 10 MONTHS, GET 2 MONTHS FREE! (Save ₹${discountAmount})`
+        : undefined,
+      renewalTerms: isYearly
+        ? `Yearly 10+2 Offer: ₹${totalPrice}/year (12 months validity) for +${totalEntitlement.toLocaleString('en-IN')} automatic WhatsApp messages/month.`
+        : `Recurring ₹${totalPrice}/month (${safeQty} × ₹${monthlyUnit}) for +${totalEntitlement.toLocaleString('en-IN')} automatic WhatsApp messages/month.`,
       nextRenewalDate,
       metadata: raw.metadata,
       addedAt: raw.addedAt || now.toISOString(),
@@ -2407,7 +2522,8 @@ export function addToCartForBusiness(
     if (
       normalizedNew.itemType === 'products_addon' ||
       normalizedNew.itemType === 'ai_addon' ||
-      normalizedNew.itemType === 'staff_addon'
+      normalizedNew.itemType === 'staff_addon' ||
+      normalizedNew.itemType === 'whatsapp_addon'
     ) {
       const updatedQty =
         rawItem.metadata?.quantityMode === 'increment'
@@ -2555,7 +2671,7 @@ export function processCartCheckout(
     const days = item.billingPeriod === 'yearly' ? 365 : 30;
     const renewsAt = new Date(now.getTime() + days * 86400000).toISOString();
 
-    // A. Subscription Plan Activation
+    // A. Subscription Plan Activation (also restores any paused add-ons!)
     if (item.itemType === 'subscription_plan') {
       if (tenant) {
         tenant.plan = (item.itemId as any) || 'pro';
@@ -2564,19 +2680,26 @@ export function processCartCheckout(
         tenant.subscriptionStartedAt = nowIso;
         tenant.subscriptionRenewsAt = renewsAt;
       }
+      activeAddOns.forEach((a) => {
+        if (a.pausedDueToBasePlanExpiry) {
+          a.pausedDueToBasePlanExpiry = false;
+        }
+      });
       activatedPlans.push(`${item.name} (${item.billingPeriod.toUpperCase()})`);
     }
 
-    // B. Quantity-Based Add-ons (Additional Products, AI Assistant, Additional Staff)
+    // B. Quantity-Based Add-ons (Additional Products, AI Assistant, Additional Staff, Automatic WhatsApp Messaging)
     if (
       item.itemType === 'products_addon' ||
       item.itemType === 'ai_addon' ||
-      item.itemType === 'staff_addon'
+      item.itemType === 'staff_addon' ||
+      item.itemType === 'whatsapp_addon'
     ) {
       const categoryMap = {
         products_addon: 'additional_products' as const,
         ai_addon: 'ai_assistant' as const,
         staff_addon: 'additional_staff' as const,
+        whatsapp_addon: 'whatsapp_messaging' as const,
       };
       const cat = categoryMap[item.itemType];
       const existingAddon = activeAddOns.find(
@@ -2590,6 +2713,10 @@ export function processCartCheckout(
         existingAddon.entitlementPerUnit = item.entitlementPerUnit || 1;
         existingAddon.totalEntitlement =
           existingAddon.quantity * existingAddon.entitlementPerUnit;
+        existingAddon.remainingEntitlement = Math.max(
+          0,
+          existingAddon.totalEntitlement - (existingAddon.usedEntitlement || 0)
+        );
         existingAddon.allowanceGranted = existingAddon.totalEntitlement;
         existingAddon.totalPrice = existingAddon.quantity * existingAddon.unitPrice;
         existingAddon.totalMonthlyPrice = existingAddon.totalPrice;
@@ -2597,6 +2724,7 @@ export function processCartCheckout(
         existingAddon.status = 'active';
         existingAddon.renewsAt = renewsAt;
         existingAddon.nextRenewalDate = renewsAt;
+        existingAddon.expiresAt = renewsAt;
         existingAddon.transactionRef = finalTxnRef;
       } else {
         const newAddonRecord: ActiveAddOnRecord = {
@@ -2610,6 +2738,10 @@ export function processCartCheckout(
           entitlementPerUnit: item.entitlementPerUnit || 1,
           entitlementUnitLabel: item.entitlementUnitLabel || 'units',
           totalEntitlement: item.totalEntitlement || item.quantity,
+          usedEntitlement: 0,
+          remainingEntitlement: item.totalEntitlement || item.quantity,
+          basePlanDependent: true,
+          pausedDueToBasePlanExpiry: false,
           totalPrice: item.price,
           totalMonthlyPrice: item.price,
           billingPeriod: item.billingPeriod === 'yearly' ? 'yearly' : 'monthly',
@@ -2620,6 +2752,7 @@ export function processCartCheckout(
           activationDate: nowIso,
           renewsAt,
           nextRenewalDate: renewsAt,
+          expiresAt: renewsAt,
           allowanceGranted: item.totalEntitlement || item.quantity,
           transactionRef: finalTxnRef,
         };
@@ -3006,11 +3139,19 @@ export function getBusinessSubscriptionSummary(businessId: string) {
     startedAt:
       trialInfo.trialStatus === 'active'
         ? trialInfo.trialStartDate
-        : tenant?.subscriptionStartedAt || '2026-01-10T10:00:00Z',
-    renewsAt:
-      trialInfo.trialStatus === 'active'
-        ? trialInfo.trialEndDate
-        : tenant?.subscriptionRenewsAt || new Date(Date.now() + 25 * 86400000).toISOString(),
+        : tenant?.subscriptionStartedAt || new Date(Date.now() - 5 * 86400000).toISOString(),
+    renewsAt: (() => {
+      if (trialInfo.trialStatus === 'active') return trialInfo.trialEndDate;
+      const rawRenews = tenant?.subscriptionRenewsAt;
+      if (
+        effectiveStatus === 'active' &&
+        (!rawRenews || new Date(rawRenews).getTime() <= Date.now())
+      ) {
+        const days = tenant?.billingCycle === 'yearly' ? 360 : 25;
+        return new Date(Date.now() + days * 86400000).toISOString();
+      }
+      return rawRenews || new Date(Date.now() + 25 * 86400000).toISOString();
+    })(),
     expiresAt:
       trialInfo.trialStatus === 'active'
         ? trialInfo.trialEndDate

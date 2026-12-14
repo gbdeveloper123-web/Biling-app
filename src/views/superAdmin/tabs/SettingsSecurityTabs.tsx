@@ -18,6 +18,7 @@ import {
   SuperAdminProfile,
   AdminSession,
 } from '../../../types/superAdmin';
+import { FirebaseIntegrationPanel } from '../../../components/FirebaseIntegrationPanel';
 
 interface SettingsSecurityTabsProps {
   viewType: 'settings' | 'security' | 'profile';
@@ -217,6 +218,10 @@ export const SettingsSecurityTabs: React.FC<SettingsSecurityTabsProps> = ({
             </button>
           </div>
         </form>
+
+        <div className="pt-4">
+          <FirebaseIntegrationPanel />
+        </div>
       </div>
     );
   }

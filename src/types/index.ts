@@ -133,6 +133,7 @@ export interface InvoiceSettings {
   showDecimals?: boolean;
   printAfterSaving?: boolean;
   autoPrintOnSave?: boolean;
+  showDeliveryThrough?: boolean; // Controls whether "Delivery Through" is shown on customer retail invoices/PDF/print without deleting record
 }
 
 export type DiscountMode = 'fixed' | 'percentage';
@@ -158,16 +159,36 @@ export interface SmtpSettings {
 
 export interface ActiveAddOnRecord {
   id: string;
-  addonId: 'additional_products_addon' | 'ai_assistant_addon' | 'additional_staff_addon' | string;
-  addonType?: 'products_addon' | 'ai_addon' | 'staff_addon' | 'invoice_template' | string;
+  addonId:
+    | 'additional_products_addon'
+    | 'ai_assistant_addon'
+    | 'additional_staff_addon'
+    | 'whatsapp_messaging_addon'
+    | string;
+  addonType?:
+    | 'products_addon'
+    | 'ai_addon'
+    | 'staff_addon'
+    | 'whatsapp_addon'
+    | 'invoice_template'
+    | string;
   itemType?: string;
   name: string;
-  category: 'additional_products' | 'ai_assistant' | 'additional_staff' | 'invoice_template';
-  unitPrice: number; // ₹50 for products, ₹50 for AI, ₹49 for staff
+  category:
+    | 'additional_products'
+    | 'ai_assistant'
+    | 'additional_staff'
+    | 'whatsapp_messaging'
+    | 'invoice_template';
+  unitPrice: number; // ₹50 for products, ₹50 for AI, ₹79 for staff, ₹99 for WhatsApp
   quantity: number; // whole integer >= 1
-  entitlementPerUnit: number; // 2000 for products, 200 for AI, 1 for staff
-  entitlementUnitLabel: string; // 'additional products' | 'additional requests' | 'additional staff'
+  entitlementPerUnit: number; // 2000 for products, 200 for AI, 1 for staff, 300 for WhatsApp
+  entitlementUnitLabel: string; // 'additional products' | 'additional requests' | 'additional staff' | 'automatic WhatsApp messages/month'
   totalEntitlement: number; // quantity * entitlementPerUnit
+  usedEntitlement?: number; // messages/requests used in current billing cycle
+  remainingEntitlement?: number; // remaining allowance
+  basePlanDependent?: boolean; // true: requires active base subscription
+  pausedDueToBasePlanExpiry?: boolean;
   totalPrice: number; // quantity * unitPrice
   totalMonthlyPrice: number; // quantity * unitPrice
   monthlyAmount?: number;
@@ -194,7 +215,16 @@ export interface SubscriptionPaymentEntry {
   description: string;
   itemName?: string;
   type?: string;
-  itemType: 'subscription_plan' | 'products_addon' | 'ai_addon' | 'staff_addon' | 'invoice_template' | 'bundle' | 'plan' | 'addon';
+  itemType:
+    | 'subscription_plan'
+    | 'products_addon'
+    | 'ai_addon'
+    | 'staff_addon'
+    | 'whatsapp_addon'
+    | 'invoice_template'
+    | 'bundle'
+    | 'plan'
+    | 'addon';
   billingPeriod: 'monthly' | 'yearly' | 'one_time';
   quantity?: number;
   amount: number;
@@ -258,6 +288,10 @@ export interface Business {
   additionalAiRequestsLimit?: number; // alias for aiAddonRequestsAllowance
   additionalStaffSeats?: number; // purchased units (each unit = 1 staff member)
   additionalPaidStaffCount?: number; // alias for additionalStaffSeats
+  whatsappAddonUnits?: number; // purchased units (each unit = 300 messages/month)
+  whatsappAddonMessagesAllowance?: number; // whatsappAddonUnits * 300
+  whatsappMessagesSentToday?: number;
+  whatsappMessagesSentThisMonth?: number;
   branchesCount?: number;
   aiRequestsUsedThisMonth?: number;
   aiUsageMonthKey?: string;
@@ -265,6 +299,86 @@ export interface Business {
   templatePaymentHistory?: TemplatePaymentEntry[];
   createdAt: string;
   currency: string; // '₹'
+
+  // GST Registration, Composition & Non-GST Compliance Profile
+  gstRegistrationType?: 'regular' | 'composition' | 'unregistered';
+  legalBusinessName?: string;
+  tradeName?: string;
+  businessState?: string;
+  businessAddress?: string;
+  principalPlaceOfBusiness?: string;
+  registrationEffectiveDate?: string;
+  registrationVerificationStatus?:
+    | 'verified'
+    | 'format_valid_pending_verification'
+    | 'unregistered_declared'
+    | 'pending_ca_review';
+  gstCertificateUrl?: string;
+  taxFilingFrequency?: 'monthly' | 'quarterly_qrmp' | 'cmp08_quarterly' | 'not_applicable';
+  compositionStatus?: 'active' | 'not_applicable' | 'opted_out';
+  compositionRate?: number; // e.g., 1%, 5%, 6%
+  compositionDeclarationAccepted?: boolean;
+  unregisteredDeclarationAccepted?: boolean;
+  gstProfileUpdatedAt?: string;
+  gstProfileUpdatedBy?: string;
+  gstProfileHistory?: Array<{
+    id: string;
+    businessId: string;
+    previousType: 'regular' | 'composition' | 'unregistered';
+    newType: 'regular' | 'composition' | 'unregistered';
+    previousGstin?: string;
+    newGstin?: string;
+    effectiveDate: string;
+    reason: string;
+    changedByStaffId: string;
+    changedByName: string;
+    changedByRole: string;
+    timestamp: string;
+    verificationStatus: string;
+  }>;
+
+  // Assisted New GST Registration Application (For Non-GST / Unregistered Businesses — ₹1,000 Fee)
+  gstRegistrationApplication?: {
+    applicationId: string;
+    status: 'submitted' | 'under_ca_verification' | 'arn_generated' | 'approved';
+    targetScheme: 'regular' | 'composition';
+    registrationFee: number; // ₹1,000
+    paymentStatus: 'paid' | 'in_cart' | 'pending';
+    paymentMethod?: string;
+    transactionRef?: string;
+    applicantName: string;
+    legalBusinessName: string;
+    tradeName: string;
+    pan: string;
+    phone: string;
+    email: string;
+    stateCode: string;
+    stateName: string;
+    address: string;
+    pinCode: string;
+    constitutionOfBusiness: string;
+    submittedAt: string;
+  };
+
+  // Account Deletion with 30-Day No-Login Grace Period (Permanent delete if no login within 30 days)
+  accountDeletionState?: {
+    status: 'active' | 'scheduled_for_deletion' | 'permanently_deleted';
+    requestedAt: string;
+    scheduledPermanentDeletionAt: string; // +30 days from requestedAt if no login occurs
+    lastActivityAt: string;
+    lastLoginAt?: string;
+    reason: string;
+    feedback?: string;
+    requestedBy: string;
+    cancelledAt?: string;
+  };
+
+  // Subscription Expiry 7-Day Read-Only Access Window
+  subscriptionReadOnlyEndsAt?: string; // +7 days after subscriptionExpiresAt / subscriptionRenewsAt
+
+  // Business Data Migration & Opening Balances Metadata
+  migrationPreference?: 'import_data' | 'opening_balances' | 'start_fresh' | 'skipped';
+  openingBalancesCutOffDate?: string;
 }
 
 export interface ProductVariant {
@@ -308,6 +422,9 @@ export interface Product {
   minStockLevel: number;
   gstRate: number; // 0, 3, 5, 12, 18, 28
   hsnCode: string;
+  supplyNature?: 'goods' | 'services';
+  taxCategory?: 'taxable' | 'exempt' | 'nil_rated' | 'zero_rated' | 'non_gst';
+  isHandicraft?: boolean;
   supplierId?: string;
   supplierName?: string;
   supplierSku?: string;
@@ -364,6 +481,7 @@ export interface Supplier {
 export type InvoiceType =
   | 'tax_invoice'
   | 'bill_of_supply'
+  | 'commercial_invoice'
   | 'quotation'
   | 'proforma'
   | 'estimate'
@@ -379,6 +497,8 @@ export interface InvoiceItem {
   productName: string;
   sku: string;
   hsn: string;
+  supplyNature?: 'goods' | 'services';
+  taxCategory?: 'taxable' | 'exempt' | 'nil_rated' | 'zero_rated' | 'non_gst';
   quantity: number;
   unit: string;
   price: number; // Base unit selling price
@@ -406,9 +526,38 @@ export interface Invoice {
   customerId: string;
   customerName: string;
   customerPhone?: string;
+  customerEmail?: string;
   customerGstin?: string;
   customerAddress?: string;
+  shippingAddress?: string;
   customerStateCode?: string;
+  branchId?: string;
+  branchCode?: string;
+  branchName?: string;
+  placeOfSupplyStateCode?: string;
+  placeOfSupplyStateName?: string;
+  supplyType?: 'intra_state' | 'inter_state' | 'export' | 'sez';
+  reverseChargeApplicable?: boolean;
+  orderReference?: string;
+  sellerGstProfileSnapshot?: {
+    gstRegistrationType: 'regular' | 'composition' | 'unregistered';
+    gstin?: string;
+    legalBusinessName?: string;
+    tradeName?: string;
+    pan?: string;
+    stateCode: string;
+    stateName: string;
+    compositionRate?: number;
+    effectiveDate?: string;
+    ruleEngineVersion?: string;
+  };
+  validationResult?: {
+    allowed: boolean;
+    ruleCode: string;
+    ruleReference: string;
+    taxTreatment: string;
+    evaluatedAt: string;
+  };
   items: InvoiceItem[];
   subtotal: number; // Gross item subtotal (sum of price * qty)
   itemDiscountTotal?: number; // Total of item-level discounts
@@ -431,12 +580,15 @@ export interface Invoice {
   amountPaid: number;
   balanceDue: number;
   notes?: string;
+  deliveryThrough?: string; // Saved delivery mode/transport/courier (display controlled by invoiceSettings.showDeliveryThrough)
   createdByStaffId?: string;
   createdByName?: string;
   createdAt: string;
   returnedAmount?: number;
   taxBreakdownByRate?: TaxBreakdownItem[];
   templateId?: InvoiceTemplateId;
+  isHistoricalImport?: boolean;
+  migrationJobId?: string;
 }
 
 export type QuotationStatus =
@@ -497,6 +649,8 @@ export interface PurchaseItem {
   id: string;
   productId: string;
   productName: string;
+  sku?: string;
+  hsnCode?: string;
   quantity: number;
   unit: string;
   purchasePrice: number;
@@ -509,16 +663,26 @@ export interface PurchaseItem {
   cgstAmount?: number;
   sgstAmount?: number;
   igstAmount?: number;
+  taxAmount?: number;
   total: number;
 }
 
 export interface Purchase {
   id: string;
   businessId: string;
+  companyId?: string;
+  branchId?: string;
+  branchNameSnapshot?: string;
+  branchCodeSnapshot?: string;
+  branchAddressSnapshot?: string;
+  branchStateCode?: string;
   purchaseNo: string;
+  supplierInvoiceNumber?: string;
   supplierId: string;
   supplierName: string;
   supplierGstin?: string;
+  supplierStateCode?: string;
+  isInterState?: boolean;
   date: string;
   purchaseDate?: string;
   items: PurchaseItem[];
@@ -529,16 +693,26 @@ export interface Purchase {
   billDiscountAmount?: number;
   discount?: number; // Combined discounts
   taxableAmount?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
   taxAmount: number;
   otherCharges?: number;
   roundOff?: number;
   grandTotal: number;
   paymentStatus: 'paid' | 'pending' | 'partially_paid';
+  purchaseStatus?: 'received' | 'ordered' | 'cancelled' | 'completed';
   paymentMethod: PaymentMethod;
   amountPaid: number;
   balanceDue: number;
   notes?: string;
+  createdBy?: string;
+  createdByStaffId?: string;
+  idempotencyKey?: string;
+  isHistoricalImport?: boolean;
+  migrationJobId?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type KhataType = 'credit' | 'debit' | 'payment_in' | 'payment_out';
@@ -557,6 +731,8 @@ export interface KhataEntry {
   referenceType: 'invoice' | 'purchase' | 'manual_credit' | 'manual_payment' | 'return';
   referenceId?: string;
   notes?: string;
+  isOpeningBalance?: boolean;
+  migrationJobId?: string;
   createdAt: string;
 }
 
@@ -583,6 +759,8 @@ export interface Expense {
   description?: string;
   receiptUrl?: string;
   referenceNo?: string;
+  isHistoricalImport?: boolean;
+  migrationJobId?: string;
   createdAt: string;
 }
 
@@ -603,28 +781,121 @@ export interface PaymentTransaction {
   createdAt: string;
 }
 
+export type SalesReturnReasonCode =
+  | 'Customer Changed Mind'
+  | 'Wrong Product Delivered'
+  | 'Damaged Product'
+  | 'Defective Product'
+  | 'Incorrect Quantity'
+  | 'Quality Issue'
+  | 'Other';
+
+export type ReturnedProductCondition =
+  | 'unopened'
+  | 'unused'
+  | 'opened'
+  | 'damaged'
+  | 'defective';
+
+export type ReturnStockDisposition =
+  | 'restock_saleable'
+  | 'damaged_non_saleable'
+  | 'no_restock_audit_only';
+
+export type SalesReturnSettlementMethod =
+  | 'cash_refund'
+  | 'upi_refund'
+  | 'bank_refund'
+  | 'credit_note'
+  | 'refund_pending';
+
+export type SalesReturnSettlementStatus =
+  | 'completed'
+  | 'pending'
+  | 'credited'
+  | 'adjusted_against_due';
+
+export interface SalesReturnAuditEntry {
+  action: string;
+  actor: string;
+  actorRole?: string;
+  timestamp: string;
+  details?: string;
+}
+
 export interface SalesReturnItem {
+  originalInvoiceItemId?: string;
   productId: string;
   productName: string;
+  sku?: string;
+  hsn?: string;
+  unit?: string;
+  originalSoldQty?: number;
+  previouslyReturnedQtySnapshot?: number;
+  remainingQtyAfterReturn?: number;
   returnQty: number;
   unitPrice: number;
+  originalDiscount?: number;
+  proportionalBillDiscount?: number;
+  taxableAmount?: number;
   taxRate: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
+  taxAmount?: number;
   total: number;
+  returnReason?: SalesReturnReasonCode | string;
+  returnReasonNote?: string;
+  productCondition?: ReturnedProductCondition;
+  stockDisposition?: ReturnStockDisposition;
 }
 
 export interface SalesReturn {
   id: string;
+  returnNumber?: string;
   businessId: string;
+  companyId?: string;
+  branchId?: string;
+  branchCode?: string;
+  branchName?: string;
   invoiceId: string;
   invoiceNo: string;
+  originalInvoiceDate?: string;
   customerId: string;
   customerName: string;
+  customerPhone?: string;
+  customerGstin?: string;
   date: string;
   items: SalesReturnItem[];
+  subtotalBeforeDiscount?: number;
+  itemDiscountReversed?: number;
+  billDiscountReversed?: number;
+  totalTaxableAmount?: number;
+  isInterState?: boolean;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
+  totalTaxAmount?: number;
+  roundOff?: number;
   totalRefund: number;
-  refundMethod: 'cash' | 'upi' | 'store_credit' | 'original';
+  receivableAdjustmentAmount?: number;
+  actualRefundAmount?: number;
+  creditNoteAmount?: number;
+  refundMethod: 'cash' | 'upi' | 'bank_transfer' | 'store_credit' | 'refund_pending' | 'original';
+  settlementMethod?: SalesReturnSettlementMethod;
+  settlementStatus?: SalesReturnSettlementStatus;
+  settlementReferenceNo?: string;
+  settlementDate?: string;
+  authorizedBy?: string;
+  stockDispositionSummary?: 'restocked' | 'damaged_only' | 'mixed' | 'audit_only';
   reason: string;
+  notes?: string;
+  idempotencyKey?: string;
+  createdByStaffId?: string;
+  createdByName?: string;
   createdAt: string;
+  updatedAt?: string;
+  auditLog?: SalesReturnAuditEntry[];
 }
 
 export interface PurchaseReturnItem {
@@ -638,6 +909,9 @@ export interface PurchaseReturnItem {
 export interface PurchaseReturn {
   id: string;
   businessId: string;
+  branchId?: string;
+  branchCode?: string;
+  branchName?: string;
   purchaseId: string;
   purchaseNo: string;
   supplierId: string;
@@ -657,11 +931,17 @@ export type StockMovementType =
   | 'returned_out'
   | 'damaged'
   | 'adjustment'
-  | 'expired';
+  | 'expired'
+  | 'transfer_out'
+  | 'transfer_in';
 
 export interface StockMovement {
   id: string;
   businessId: string;
+  companyId?: string;
+  branchId?: string;
+  branchCode?: string;
+  branchName?: string;
   productId: string;
   productName: string;
   type: StockMovementType;
@@ -670,6 +950,7 @@ export interface StockMovement {
   stockAfter: number;
   reason: string;
   referenceId?: string;
+  idempotencyKey?: string;
   createdBy: string;
   createdAt: string;
 }
@@ -735,6 +1016,7 @@ export type StaffPermissionOverrides = Partial<
 export interface Staff {
   id: string;
   businessId: string;
+  companyId?: string;
   name: string;
   email: string;
   phone: string;
@@ -748,6 +1030,14 @@ export interface Staff {
   pin: string;
   permissions: StaffPermissions;
   permissionOverrides?: StaffPermissionOverrides;
+  // Mandatory Branch Assignment Fields
+  branchAssignmentMode?: 'single' | 'multiple' | 'all';
+  primaryBranchId?: string;
+  primaryBranchCode?: string;
+  primaryBranchName?: string;
+  assignedBranchIds?: string[];
+  assignedBranchCodes?: string[];
+  assignedBranchNames?: string[];
   active: boolean;
   status?: 'active' | 'inactive' | 'suspended' | 'removed' | string;
   mustChangePassword?: boolean;
@@ -795,9 +1085,26 @@ export type NotificationType =
   | 'payment_due'
   | 'invoice_created'
   | 'payment_received'
+  | 'new_customer'
   | 'purchase_added'
   | 'return_created'
+  | 'staff_activity'
+  | 'support_ticket'
+  | 'broadcast_alert'
   | 'system';
+
+export interface NotificationPreferences {
+  low_stock: boolean;
+  payment_due: boolean;
+  payment_received: boolean;
+  invoice_created: boolean;
+  new_customer: boolean;
+  staff_activity: boolean;
+  purchase_added: boolean;
+  return_created: boolean;
+  system: boolean;
+  enableToastPopups: boolean;
+}
 
 export interface Notification {
   id: string;
@@ -849,7 +1156,8 @@ export type CartItemType =
   | 'addon'
   | 'products_addon'
   | 'ai_addon'
-  | 'staff_addon';
+  | 'staff_addon'
+  | 'whatsapp_addon';
 
 export interface CartItem {
   id: string; // unique item id in cart
@@ -859,7 +1167,7 @@ export interface CartItem {
   description: string;
   billingPeriod: 'monthly' | 'yearly' | 'one_time';
   quantity?: number; // whole number >= 1
-  unitPrice?: number; // unit price per quantity (e.g. ₹50 or ₹49)
+  unitPrice?: number; // unit price per quantity (e.g. ₹50 or ₹79)
   entitlementPerUnit?: number; // e.g. 2000 products, 200 AI requests, 1 staff member
   entitlementUnitLabel?: string; // e.g. 'additional products', 'additional AI requests', 'additional staff'
   totalEntitlement?: number; // quantity * entitlementPerUnit

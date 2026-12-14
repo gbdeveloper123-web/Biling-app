@@ -150,20 +150,19 @@ export const VyapariseLogo: React.FC<VyapariseLogoProps> = ({
       onClick={onClick}
       className={`inline-flex items-center gap-2.5 ${onClick ? 'cursor-pointer' : ''} ${className}`}
     >
-      <div className="relative inline-flex items-center justify-center rounded-2xl overflow-hidden bg-white p-1 border border-slate-200/60 dark:border-slate-700/60 shadow-xs hover:shadow-md transition">
+      <div className="relative inline-flex items-center justify-center rounded-xl overflow-hidden bg-white px-2 py-1 transition">
         <img
           src={LOGO_IMAGE_PATH}
           onError={(e) => {
             (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
           }}
           alt={alt}
-          className={`w-auto object-contain rounded-xl ${fullSizeClasses}`}
+          className={`w-auto object-contain ${fullSizeClasses}`}
         />
       </div>
 
       {showTagline && (
         <div className="flex flex-col text-left">
-          <VyapariseText size={size === 'lg' || size === 'xl' ? 'lg' : 'sm'} theme={theme} />
           <span className="text-[9px] font-bold text-[#0088FF] dark:text-[#00D4FF] tracking-wider uppercase">
             {taglineText}
           </span>

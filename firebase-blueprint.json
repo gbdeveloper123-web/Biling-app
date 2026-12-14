@@ -5,57 +5,77 @@
       "description": "Store owner or multi-tenant business user profile",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "email": {
-          "type": "string"
-        },
-        "storeName": {
-          "type": "string"
-        },
-        "phone": {
-          "type": "string"
-        },
-        "role": {
-          "type": "string",
-          "enum": ["super_admin", "merchant", "staff"]
-        },
-        "createdAt": {
-          "type": "string"
-        }
+        "id": { "type": "string" },
+        "email": { "type": "string" },
+        "storeName": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["super_admin", "merchant", "staff"] },
+        "createdAt": { "type": "string" }
       },
       "required": ["id", "email", "storeName"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Independent company environment under a Primary Owner account",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "primaryOwnerId": { "type": "string" },
+        "legalName": { "type": "string" },
+        "tradeName": { "type": "string" },
+        "businessType": { "type": "string" },
+        "plan": { "type": "string", "enum": ["starter", "pro", "business"] },
+        "subscriptionStatus": { "type": "string" },
+        "financialYear": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["companyId", "primaryOwnerId", "legalName", "plan", "subscriptionStatus"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Store or warehouse branch belonging to a specific parent company",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "branchCode": { "type": "string" },
+        "branchStatus": { "type": "string" },
+        "branchEntitlementType": { "type": "string", "enum": ["primary_included", "free_additional", "paid_additional"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["branchId", "companyId", "branchName", "branchCode", "branchStatus"]
+    },
+    "StockTransfer": {
+      "title": "StockTransfer",
+      "description": "Inter-branch stock transfer within the same company",
+      "type": "object",
+      "properties": {
+        "transferId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "sourceBranchId": { "type": "string" },
+        "destinationBranchId": { "type": "string" },
+        "status": { "type": "string" },
+        "requestedAt": { "type": "string" }
+      },
+      "required": ["transferId", "companyId", "sourceBranchId", "destinationBranchId", "status"]
     },
     "Product": {
       "title": "Product",
       "description": "Store inventory product item",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "merchantId": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "price": {
-          "type": "number"
-        },
-        "stock": {
-          "type": "number"
-        },
-        "category": {
-          "type": "string"
-        },
-        "taxRate": {
-          "type": "number"
-        },
-        "updatedAt": {
-          "type": "string"
-        }
+        "id": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "price": { "type": "number" },
+        "stock": { "type": "number" },
+        "category": { "type": "string" },
+        "taxRate": { "type": "number" },
+        "updatedAt": { "type": "string" }
       },
       "required": ["id", "merchantId", "name", "price"]
     },
@@ -64,27 +84,15 @@
       "description": "Sales POS transaction invoice document",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "merchantId": {
-          "type": "string"
-        },
-        "invoiceNumber": {
-          "type": "string"
-        },
-        "customerName": {
-          "type": "string"
-        },
-        "grandTotal": {
-          "type": "number"
-        },
-        "paymentStatus": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string"
-        }
+        "id": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "grandTotal": { "type": "number" },
+        "paymentStatus": { "type": "string" },
+        "createdAt": { "type": "string" }
       },
       "required": ["id", "merchantId", "invoiceNumber", "grandTotal"]
     },
@@ -93,30 +101,14 @@
       "description": "Audit log of product barcode generation, assignment, and printing",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "merchantId": {
-          "type": "string"
-        },
-        "productId": {
-          "type": "string"
-        },
-        "barcodeValue": {
-          "type": "string"
-        },
-        "barcodeFormat": {
-          "type": "string"
-        },
-        "action": {
-          "type": "string"
-        },
-        "createdBy": {
-          "type": "string"
-        },
-        "createdAt": {
-          "type": "string"
-        }
+        "id": { "type": "string" },
+        "merchantId": { "type": "string" },
+        "productId": { "type": "string" },
+        "barcodeValue": { "type": "string" },
+        "barcodeFormat": { "type": "string" },
+        "action": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" }
       },
       "required": ["id", "merchantId", "productId", "barcodeValue", "barcodeFormat"]
     },
@@ -171,12 +163,337 @@
         "timestamp": { "type": "string" }
       },
       "required": ["id", "actorEmail", "action", "timestamp"]
+    },
+    "TenantRoleDefinition": {
+      "title": "TenantRoleDefinition",
+      "description": "Tenant-specific configurable role permission matrix for Owner, Manager, Cashier, Inventory Manager, and Accountant",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "roleId": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_manager", "accountant"] },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "isSystemDefault": { "type": "boolean" },
+        "isCustomizable": { "type": "boolean" },
+        "permissionsMatrix": { "type": "object" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "businessId", "roleId", "permissionsMatrix", "updatedAt"]
+    },
+    "TenantRoleAssignment": {
+      "title": "TenantRoleAssignment",
+      "description": "Tenant-specific role assignment mapping a staff member to roles, branch scopes, and granular module permission overrides",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "staffName": { "type": "string" },
+        "staffPhone": { "type": "string" },
+        "roles": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_manager", "accountant"] }
+        },
+        "primaryRole": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_manager", "accountant"] },
+        "branchIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "permissionOverrides": { "type": "object" },
+        "active": { "type": "boolean" },
+        "assignedBy": { "type": "string" },
+        "assignedAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "businessId", "staffId", "roles", "primaryRole", "active", "updatedAt"]
+    },
+    "BranchPurchase": {
+      "title": "BranchPurchase",
+      "description": "Branch-scoped purchase bill record with branch name and code snapshots and supplier invoice tracking",
+      "type": "object",
+      "properties": {
+        "purchaseId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchNameSnapshot": { "type": "string" },
+        "branchCodeSnapshot": { "type": "string" },
+        "branchAddressSnapshot": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "supplierGstin": { "type": "string" },
+        "supplierInvoiceNumber": { "type": "string" },
+        "purchaseDate": { "type": "string" },
+        "taxableAmount": { "type": "number" },
+        "cgstAmount": { "type": "number" },
+        "sgstAmount": { "type": "number" },
+        "igstAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paymentStatus": { "type": "string" },
+        "purchaseStatus": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["purchaseId", "companyId", "branchId", "branchNameSnapshot", "branchCodeSnapshot", "supplierId", "grandTotal", "createdAt"]
+    },
+    "BranchStock": {
+      "title": "BranchStock",
+      "description": "Strict branch-isolated stock quantity record for a shared company product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchCode": { "type": "string" },
+        "branchName": { "type": "string" },
+        "productId": { "type": "string" },
+        "availableQuantity": { "type": "number" },
+        "reservedQuantity": { "type": "number" },
+        "minimumStockThreshold": { "type": "number" },
+        "lastUpdatedAt": { "type": "string" }
+      },
+      "required": ["id", "companyId", "branchId", "branchCode", "productId", "availableQuantity", "lastUpdatedAt"]
+    },
+    "BranchStockHistory": {
+      "title": "BranchStockHistory",
+      "description": "Immutable branch-scoped stock movement ledger entry",
+      "type": "object",
+      "properties": {
+        "movementId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchCode": { "type": "string" },
+        "branchName": { "type": "string" },
+        "productId": { "type": "string" },
+        "movementType": { "type": "string" },
+        "quantityDelta": { "type": "number" },
+        "balanceBefore": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["movementId", "companyId", "branchId", "branchCode", "productId", "movementType", "quantityDelta", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Tenant-scoped staff member record with assigned roles, mandatory branch assignments, and module permissions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier", "inventory_manager", "accountant"] },
+        "roles": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "assignedBranchIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "assignedBranchCodes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "assignedBranchNames": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "branchAssignmentMode": { "type": "string", "enum": ["single", "multiple", "all"] },
+        "isOwner": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "permissionOverrides": { "type": "object" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "businessId", "name", "phone", "role", "assignedBranchIds", "active"]
+    },
+    "StaffAuditLog": {
+      "title": "StaffAuditLog",
+      "description": "Immutable tenant-scoped audit trail of RBAC role assignments, permission changes, and staff logins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "targetStaffId": { "type": "string" },
+        "targetStaffName": { "type": "string" },
+        "category": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "businessId", "actorId", "action", "timestamp"]
+    },
+    "LegalPolicyVersion": {
+      "title": "LegalPolicyVersion",
+      "description": "Versioned legal policy document record supporting Draft, Published, and Archived states",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "policyId": { "type": "string" },
+        "policyNumber": { "type": "string" },
+        "policyTitle": { "type": "string" },
+        "versionNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["Draft", "Published", "Archived"] },
+        "effectiveDate": { "type": "string" },
+        "lastUpdatedDate": { "type": "string" },
+        "applicableRegion": { "type": "string" },
+        "changeSummary": { "type": "string" },
+        "requiresReconsent": { "type": "boolean" },
+        "publishedBy": { "type": "string" },
+        "publishedAt": { "type": "string" }
+      },
+      "required": ["id", "policyId", "policyNumber", "versionNumber", "status", "effectiveDate"]
+    },
+    "LegalConsent": {
+      "title": "LegalConsent",
+      "description": "Immutable record of user acceptance of Terms & Conditions and Privacy Policy acknowledgement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "accountReference": { "type": "string" },
+        "acceptedTermsVersion": { "type": "string" },
+        "acceptedPrivacyVersion": { "type": "string" },
+        "acceptedTermsAndPrivacy": { "type": "boolean" },
+        "optionalMarketingConsent": { "type": "boolean" },
+        "acceptanceMethod": { "type": "string" },
+        "acceptedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "acceptedTermsVersion", "acceptedTermsAndPrivacy", "acceptedAt"]
+    },
+    "ReferralConfig": {
+      "title": "ReferralConfig",
+      "description": "Global one-time referral commission configuration editable exclusively by Super Admin",
+      "type": "object",
+      "properties": {
+        "configId": { "type": "string" },
+        "version": { "type": "number" },
+        "programEnabled": { "type": "boolean" },
+        "commissionPercentage": { "type": "number" },
+        "fixedBonusAmount": { "type": "number" },
+        "minimumEligibleSubscriptionAmount": { "type": "number" },
+        "eligibleSubscriptionPlans": { "type": "array", "items": { "type": "string" } },
+        "commissionApprovalMode": { "type": "string", "enum": ["manual_approval", "auto_approve_verified"] },
+        "pendingReferralPolicyOnConfigChange": { "type": "string", "enum": ["preserve_snapshot", "apply_new_to_pending_only"] },
+        "partialRefundPolicy": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["configId", "programEnabled", "commissionPercentage", "fixedBonusAmount", "updatedAt"]
+    },
+    "ReferralRelationship": {
+      "title": "ReferralRelationship",
+      "description": "Locked one-to-one referral link between referrer and referred user created at signup",
+      "type": "object",
+      "properties": {
+        "referralId": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referrerUserId": { "type": "string" },
+        "referredUserId": { "type": "string" },
+        "referralStatus": { "type": "string" },
+        "lockedAfterRegistration": { "type": "boolean" },
+        "commissionGenerated": { "type": "boolean" },
+        "registrationDate": { "type": "string" }
+      },
+      "required": ["referralId", "referralCode", "referrerUserId", "referredUserId", "lockedAfterRegistration", "registrationDate"]
+    },
+    "ReferralReward": {
+      "title": "ReferralReward",
+      "description": "One-time referral commission record generated strictly on first verified paid subscription",
+      "type": "object",
+      "properties": {
+        "rewardId": { "type": "string" },
+        "referralId": { "type": "string" },
+        "referrerUserId": { "type": "string" },
+        "referredUserId": { "type": "string" },
+        "eligiblePaymentId": { "type": "string" },
+        "eligibleSubscriptionAmount": { "type": "number" },
+        "commissionPercentageSnapshot": { "type": "number" },
+        "fixedBonusSnapshot": { "type": "number" },
+        "originalCalculatedTotal": { "type": "number" },
+        "finalCommissionAmount": { "type": "number" },
+        "commissionStatus": { "type": "string" },
+        "payoutStatus": { "type": "string" },
+        "payoutReference": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["rewardId", "referralId", "referrerUserId", "referredUserId", "eligiblePaymentId", "finalCommissionAmount", "commissionStatus", "createdAt"]
+    },
+    "ReferralAuditLog": {
+      "title": "ReferralAuditLog",
+      "description": "Append-only immutable audit log for referral config changes, overrides, status updates, and payouts",
+      "type": "object",
+      "properties": {
+        "auditId": { "type": "string" },
+        "adminId": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "actionType": { "type": "string" },
+        "targetReferralId": { "type": "string" },
+        "targetRewardId": { "type": "string" },
+        "reason": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["auditId", "adminId", "actionType", "reason", "timestamp"]
+    },
+    "FileMetadata": {
+      "title": "FileMetadata",
+      "description": "Secure metadata for files stored in Firebase Storage (no raw binary bytes stored in Firestore)",
+      "type": "object",
+      "properties": {
+        "fileId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "userId": { "type": "string" },
+        "recordId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "originalFileName": { "type": "string" },
+        "safeStoredFileName": { "type": "string" },
+        "contentType": { "type": "string" },
+        "fileSize": { "type": "number" },
+        "uploadedAt": { "type": "string" },
+        "uploadedBy": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "replaced", "archived", "deleted"] }
+      },
+      "required": ["fileId", "companyId", "userId", "storagePath", "originalFileName", "contentType", "fileSize", "uploadedAt", "category", "status"]
     }
   },
   "firestore": {
     "/merchants/{merchantId}": {
       "schema": "Merchant",
       "description": "Merchant business profiles"
+    },
+    "/companies/{companyId}": {
+      "schema": "Company",
+      "description": "Independent company records isolated by primaryOwnerId and companyId"
+    },
+    "/companies/{companyId}/branches/{branchId}": {
+      "schema": "Branch",
+      "description": "Branches belonging to a specific company with unique branchCode and branchName"
+    },
+    "/companies/{companyId}/purchases/{purchaseId}": {
+      "schema": "BranchPurchase",
+      "description": "Branch-scoped purchase bills belonging to a specific company and branchId"
+    },
+    "/companies/{companyId}/branchStock/{branchStockId}": {
+      "schema": "BranchStock",
+      "description": "Strict branch-isolated stock quantities per product and branchId"
+    },
+    "/companies/{companyId}/stockHistory/{movementId}": {
+      "schema": "BranchStockHistory",
+      "description": "Immutable branch-scoped stock movement ledger entries"
+    },
+    "/companies/{companyId}/stockTransfers/{transferId}": {
+      "schema": "StockTransfer",
+      "description": "Inter-branch stock transfers within the same company"
     },
     "/merchants/{merchantId}/products/{productId}": {
       "schema": "Product",
@@ -198,9 +515,61 @@
       "schema": "TemplateOrder",
       "description": "Merchant template purchase orders"
     },
+    "/merchants/{merchantId}/roleDefinitions/{roleId}": {
+      "schema": "TenantRoleDefinition",
+      "description": "Tenant-specific configurable role permission definitions"
+    },
+    "/merchants/{merchantId}/roleAssignments/{assignmentId}": {
+      "schema": "TenantRoleAssignment",
+      "description": "Tenant-specific staff-to-role assignment records"
+    },
+    "/merchants/{merchantId}/staffMembers/{staffId}": {
+      "schema": "StaffMember",
+      "description": "Tenant-scoped staff member profiles with mandatory branch assignments and custom overrides"
+    },
+    "/merchants/{merchantId}/staffAuditLogs/{auditId}": {
+      "schema": "StaffAuditLog",
+      "description": "Immutable tenant-scoped RBAC and staff activity audit logs"
+    },
     "/superadmin_audit_logs/{logId}": {
       "schema": "SuperAdminAuditLog",
       "description": "Audit trail of super admin template operations and security alerts"
+    },
+    "/legal_policies/{policyId}/versions/{versionId}": {
+      "schema": "LegalPolicyVersion",
+      "description": "Versioned legal policy documents with Draft, Published, and Archived states"
+    },
+    "/legal_consents/{consentId}": {
+      "schema": "LegalConsent",
+      "description": "Immutable records of user Terms & Conditions acceptance"
+    },
+    "/referral_config/{configId}": {
+      "schema": "ReferralConfig",
+      "description": "Global one-time referral commission configuration"
+    },
+    "/referral_relationships/{referralId}": {
+      "schema": "ReferralRelationship",
+      "description": "Locked referral relationships keyed by referred user"
+    },
+    "/referral_rewards/{rewardId}": {
+      "schema": "ReferralReward",
+      "description": "One-time referral commission rewards and payout records"
+    },
+    "/referral_audit_logs/{auditId}": {
+      "schema": "ReferralAuditLog",
+      "description": "Immutable Super Admin referral audit log"
+    },
+    "/companies/{companyId}/files/{fileId}": {
+      "schema": "FileMetadata",
+      "description": "Company-scoped Firebase Storage file metadata records"
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": "FileMetadata",
+      "description": "User-scoped profile file metadata records"
+    },
+    "/platform_files/{fileId}": {
+      "schema": "FileMetadata",
+      "description": "Platform-wide referral and announcement asset metadata"
     }
   }
 }

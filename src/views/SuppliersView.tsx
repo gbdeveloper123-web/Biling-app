@@ -24,6 +24,7 @@ import {
   WhatsAppModalInitialPayload,
 } from '../components/WhatsAppCommunicationModal';
 import { buildDueReminderCandidates, loadPartyDueDates } from '../utils/whatsappService';
+import { validateSupplierInput, validatePaymentInput, cleanPhone } from '../shared/validation';
 
 export const SuppliersView: React.FC = () => {
   const {
@@ -60,6 +61,7 @@ export const SuppliersView: React.FC = () => {
   const [gstin, setGstin] = useState('');
   const [address, setAddress] = useState('');
   const [paymentTerms, setPaymentTerms] = useState('15 Days');
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Compute due dates for suppliers
   const dueCandidatesMap = useMemo(() => {
@@ -101,6 +103,7 @@ export const SuppliersView: React.FC = () => {
     setGstin('');
     setAddress('');
     setPaymentTerms('15 Days');
+    setFormError(null);
     setIsAddModalOpen(true);
   };
 
@@ -113,31 +116,43 @@ export const SuppliersView: React.FC = () => {
     setGstin(s.gstin || '');
     setAddress(s.address || '');
     setPaymentTerms(s.paymentTerms || '15 Days');
+    setFormError(null);
     setIsAddModalOpen(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bizName || !phone) return;
+    const validation = validateSupplierInput({
+      name: bizName,
+      phone,
+      email,
+      gstin,
+    });
+    if (!validation.valid) {
+      setFormError(validation.firstError || 'Please check supplier details.');
+      return;
+    }
+    setFormError(null);
+    const normalizedPhone = cleanPhone(phone);
 
     if (editingSupplier) {
       updateSupplier(editingSupplier.id, {
-        businessName: bizName,
-        ownerName,
-        phone,
-        email,
-        gstin,
-        address,
+        businessName: bizName.trim(),
+        ownerName: ownerName.trim(),
+        phone: normalizedPhone,
+        email: email.trim(),
+        gstin: gstin.trim().toUpperCase(),
+        address: address.trim(),
         paymentTerms,
       });
     } else {
       addSupplier({
-        businessName: bizName,
-        ownerName,
-        phone,
-        email,
-        gstin,
-        address,
+        businessName: bizName.trim(),
+        ownerName: ownerName.trim(),
+        phone: normalizedPhone,
+        email: email.trim(),
+        gstin: gstin.trim().toUpperCase(),
+        address: address.trim(),
         paymentTerms,
         outstandingBalance: 0,
         totalPurchases: 0,
@@ -203,7 +218,16 @@ export const SuppliersView: React.FC = () => {
 
   const handlePaySupplier = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingSupplier || !payAmount) return;
+    if (!payingSupplier) return;
+    const payVal = validatePaymentInput({
+      supplierId: payingSupplier.id,
+      amount: payAmount,
+    });
+    if (!payVal.valid) {
+      setFormError(payVal.firstError || 'Enter a valid payment amount.');
+      return;
+    }
+    setFormError(null);
     const amt = Number(payAmount);
     const targetSupplier = payingSupplier;
     const chosenMode = payMethod;
@@ -230,8 +254,277 @@ export const SuppliersView: React.FC = () => {
     }
   };
 
+  const [mobileProfileSupplier, setMobileProfileSupplier] = useState<Supplier | null>(null);
+
+  // Purchases belonging to selected mobile profile supplier
+  const profileSupplierPurchases = useMemo(() => {
+    if (!mobileProfileSupplier) return [];
+    return purchases.filter(
+      (p) =>
+        p.supplierId === mobileProfileSupplier.id ||
+        p.supplierName.toLowerCase() === mobileProfileSupplier.businessName.toLowerCase()
+    );
+  }, [purchases, mobileProfileSupplier]);
+
   return (
     <div className="vy-view-container space-y-4 sm:space-y-6">
+      {/* ===================================================================== */}
+      {/* MOBILE-ONLY SUPPLIER DIRECTORY & SUPPLIER PROFILE                     */}
+      {/* ===================================================================== */}
+      <div className="sm:hidden pb-4">
+        {mobileProfileSupplier ? (
+          /* MOBILE SUPPLIER PROFILE SCREEN */
+          <div className="space-y-3.5 animate-in fade-in duration-150">
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={() => setMobileProfileSupplier(null)}
+                className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-full bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-slate-700 flex items-center justify-center shadow-xs">
+                  ‹
+                </span>
+                <span>Back to Suppliers</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenEdit(mobileProfileSupplier)}
+                className="px-3 py-1.5 rounded-full bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-[#2563EB] shadow-xs cursor-pointer"
+              >
+                Edit Details
+              </button>
+            </div>
+
+            {/* Overlapping Circular Avatar + White Identity Card */}
+            <div className="relative pt-9">
+              <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#E0E7FF] to-[#C7D2FE] dark:from-indigo-900 dark:to-purple-900 border-4 border-white dark:border-[#1E293B] shadow-md flex items-center justify-center mx-auto -mb-10 relative z-10 text-2xl font-black text-[#3730A3] dark:text-white">
+                {mobileProfileSupplier.businessName.charAt(0).toUpperCase()}
+              </div>
+              <div className="bg-white dark:bg-[#162032] rounded-[22px] pt-12 pb-4 px-4 text-center shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80">
+                <h3 className="text-[17px] font-extrabold text-[#0F172A] dark:text-white tracking-tight">
+                  {mobileProfileSupplier.businessName}
+                </h3>
+                <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+                  Contact: {mobileProfileSupplier.ownerName || 'Authorized Distributor'} • {mobileProfileSupplier.phone}
+                </p>
+                <div className="mt-3 flex items-center justify-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] dark:bg-blue-950/60 text-[#2563EB] dark:text-blue-400 text-[10.5px] font-bold">
+                    Purchases: {formatCurrency(mobileProfileSupplier.totalPurchases)}
+                  </span>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold ${
+                      mobileProfileSupplier.outstandingBalance > 0
+                        ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400'
+                        : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    Owed: {formatCurrency(mobileProfileSupplier.outstandingBalance)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Vendor Details Card */}
+            <div className="bg-white dark:bg-[#162032] rounded-[22px] p-4 shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80 space-y-2.5 text-[12px]">
+              <h4 className="text-[13px] font-bold text-[#0F172A] dark:text-white">
+                Vendor Contact &amp; Terms
+              </h4>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <div className="py-2 flex items-center justify-between">
+                  <span className="text-slate-500">Phone Number:</span>
+                  <span className="font-mono font-bold text-[#0F172A] dark:text-white">
+                    +91 {mobileProfileSupplier.phone}
+                  </span>
+                </div>
+                {mobileProfileSupplier.gstin && (
+                  <div className="py-2 flex items-center justify-between">
+                    <span className="text-slate-500">GSTIN:</span>
+                    <span className="font-mono font-bold text-[#2563EB]">
+                      {mobileProfileSupplier.gstin}
+                    </span>
+                  </div>
+                )}
+                {mobileProfileSupplier.address && (
+                  <div className="py-2 flex items-center justify-between">
+                    <span className="text-slate-500">Warehouse Address:</span>
+                    <span className="text-right text-[#0F172A] dark:text-white max-w-[200px] truncate">
+                      {mobileProfileSupplier.address}
+                    </span>
+                  </div>
+                )}
+                <div className="py-2 flex items-center justify-between">
+                  <span className="text-slate-500">Payment Terms:</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                    {mobileProfileSupplier.paymentTerms || '15 Days Credit'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => handleOpenSupplierReminder(mobileProfileSupplier)}
+                  className="py-2.5 px-3 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white text-[11.5px] font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>WhatsApp Terms</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayingSupplier(mobileProfileSupplier);
+                    setPayAmount(mobileProfileSupplier.outstandingBalance);
+                  }}
+                  disabled={mobileProfileSupplier.outstandingBalance <= 0}
+                  className="py-2.5 px-3 rounded-full bg-emerald-600 disabled:opacity-50 text-white text-[11.5px] font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <DollarSign className="w-3.5 h-3.5" />
+                  <span>Record Pay</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Inward Purchase Invoices Card */}
+            <div className="bg-white dark:bg-[#162032] rounded-[22px] p-4 shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[13px] font-bold text-[#0F172A] dark:text-white">
+                  Purchase History ({profileSupplierPurchases.length})
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('purchases')}
+                  className="text-[11px] font-bold text-[#2563EB] cursor-pointer"
+                >
+                  + Add Inward Bill
+                </button>
+              </div>
+
+              {profileSupplierPurchases.length === 0 ? (
+                <p className="text-[11.5px] text-[#64748B] py-3 text-center">
+                  No inward purchase bills recorded for this vendor yet.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+                  {profileSupplierPurchases.slice(0, 3).map((pur) => (
+                    <div key={pur.id} className="py-2 flex items-center justify-between">
+                      <div>
+                        <p className="font-bold text-[#0F172A] dark:text-white font-mono">
+                          {pur.purchaseNo}
+                        </p>
+                        <p className="text-[10px] text-[#94A3B8] font-mono">
+                          {formatDate(pur.purchaseDate || pur.date)} • {pur.items.length} Items
+                        </p>
+                      </div>
+                      <span className="font-bold font-mono text-[#0F172A] dark:text-white">
+                        {formatCurrency(pur.grandTotal)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* MOBILE SUPPLIERS DIRECTORY LIST */
+          <div className="space-y-3">
+            {/* Search Pill + Add Supplier Circle Button */}
+            <div className="flex items-center gap-2">
+              <div className="vy-mobile-search-pill flex-1">
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search supplier business, contact..."
+                />
+                <button type="button" className="vy-search-circle" aria-label="Search">
+                  <Search className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenAdd}
+                className="w-11 h-11 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow-sm shrink-0 cursor-pointer active:scale-95 transition"
+                title="Add Supplier"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Grouped White Card List */}
+            <div className="bg-white dark:bg-[#162032] rounded-[22px] p-3.5 shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80">
+              <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-100 dark:border-slate-800/80">
+                <span className="text-[12px] font-bold text-[#0F172A] dark:text-white">
+                  All Vendors ({filteredSuppliers.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('purchases')}
+                  className="text-[11px] font-bold text-[#2563EB] cursor-pointer"
+                >
+                  Purchases →
+                </button>
+              </div>
+
+              {filteredSuppliers.length === 0 ? (
+                <p className="text-xs text-[#64748B] text-center py-8">
+                  No suppliers found. Tap + to add a vendor.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {filteredSuppliers.map((s) => (
+                    <div
+                      key={s.id}
+                      onClick={() => setMobileProfileSupplier(s)}
+                      className="py-2.5 flex items-center justify-between gap-3 cursor-pointer active:bg-slate-50/80 dark:active:bg-slate-800/40 rounded-xl px-1 transition"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-[#EEF2FF] dark:bg-indigo-950/60 text-[#4F46E5] dark:text-indigo-400 font-extrabold text-sm flex items-center justify-center shrink-0 border border-indigo-100 dark:border-indigo-900/50">
+                          {s.businessName.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-bold text-[#0F172A] dark:text-white truncate">
+                            {s.businessName}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                            {s.ownerName ? `${s.ownerName} • ` : ''}+91 {s.phone}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 flex items-center gap-2">
+                        <div>
+                          <span
+                            className={`block text-[11.5px] font-extrabold ${
+                              s.outstandingBalance > 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            {s.outstandingBalance > 0
+                              ? `₹${s.outstandingBalance} Owed`
+                              : 'Settled'}
+                          </span>
+                          <span className="block text-[10px] text-[#94A3B8]">
+                            Total: {formatCurrency(s.totalPurchases)}
+                          </span>
+                        </div>
+                        <span className="text-[#94A3B8] font-bold text-sm">›</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ===================================================================== */}
+      {/* DESKTOP VIEW (100% UNCHANGED)                                         */}
+      {/* ===================================================================== */}
+      <div className="hidden sm:block space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -379,6 +672,7 @@ export const SuppliersView: React.FC = () => {
           );
         })}
       </div>
+      </div>
 
       {/* Add / Edit Supplier Modal */}
       {isAddModalOpen && (
@@ -387,6 +681,12 @@ export const SuppliersView: React.FC = () => {
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               {editingSupplier ? 'Edit Supplier' : 'Add New Supplier'}
             </h3>
+
+            {formError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-bold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>

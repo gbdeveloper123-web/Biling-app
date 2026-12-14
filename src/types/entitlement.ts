@@ -5,6 +5,7 @@ export type EntitlementFeature =
   | 'advanced_reports'
   | 'barcode_scan'
   | 'whatsapp_reminders'
+  | 'whatsapp_automation'
   | 'custom_branding'
   | 'multi_user_rbac';
 
@@ -27,7 +28,7 @@ export interface UserCustomClaims {
   limits: {
     ownerCount: number; // always 1
     includedStaff: number; // Starter: 0, Professional: 2, Business: 9
-    additionalPaidStaff: number; // ₹49/month per extra staff
+    additionalPaidStaff: number; // ₹79/month per extra staff
     maxStaffUsers: number; // includedStaff + additionalPaidStaff
     baseProducts: number; // Starter: 1200, Professional: 2500, Business: 10000
     additionalProductUnits: number; // purchased units
@@ -38,13 +39,17 @@ export interface UserCustomClaims {
     customersUnlimited: boolean; // always true
     suppliersUnlimited: boolean; // always true
     storageDisplay: string; // 'No fixed customer-facing limit'
-    maxBranches: number; // Starter: 1, Professional: 1, Business: 3
+    maxBranches: number; // Starter: 1, Professional: 3, Business: 5
     maxWarehouses: number;
     planAiRequestsPerMonth: number; // Starter: 0, Professional: 100, Business: -1 (Unlimited*)
     addonAiUnits: number; // purchased units
     addonAiRequestsPerMonth: number; // addonAiUnits * 200
     maxAiRequestsPerMonth: number; // -1 = Unlimited*, 0 = Not included, >0 = numeric cap
     aiUnlimited: boolean;
+    planWhatsAppPerDay?: number; // Starter: 0, Professional: 10, Business: -1 (Fair-use Unlimited)
+    addonWhatsAppUnits?: number; // purchased units
+    addonWhatsAppMessagesPerMonth?: number; // addonWhatsAppUnits * 300
+    whatsappUnlimited?: boolean;
   };
   usage: {
     ownerUsed: number;
@@ -56,6 +61,8 @@ export interface UserCustomClaims {
     suppliersCount: number;
     activeBranches: number;
     aiRequestsThisMonth: number;
+    whatsappMessagesToday?: number;
+    whatsappMessagesThisMonth?: number;
     monthlyResetDate: string;
   };
   isSuperAdmin: boolean;
@@ -94,7 +101,7 @@ export const FEATURE_METADATA: Record<
   gst_filing: {
     title: 'GST Portal Filing & CA Export',
     description: 'Generate government-compliant GSTR-1, GSTR-3B JSON/Excel payloads with automated ITC reconciliation.',
-    minPlan: 'business',
+    minPlan: 'starter',
     iconName: 'FileCheck2',
   },
   multi_branch: {
@@ -106,7 +113,7 @@ export const FEATURE_METADATA: Record<
   advanced_reports: {
     title: 'Advanced Financial Analytics & P&L',
     description: 'Detailed profit-and-loss statements, expense ratio diagnostics, and automated balance sheet exports.',
-    minPlan: 'business',
+    minPlan: 'pro',
     iconName: 'TrendingUp',
   },
   barcode_scan: {
@@ -116,10 +123,16 @@ export const FEATURE_METADATA: Record<
     iconName: 'ScanLine',
   },
   whatsapp_reminders: {
-    title: 'Automated WhatsApp Invoicing & Dues Reminders',
-    description: 'Direct digital receipt delivery and instant customer khata payment collection links via WhatsApp.',
+    title: 'WhatsApp Invoice & Khata Sharing',
+    description: 'Direct digital receipt sharing and customer khata payment links via WhatsApp.',
     minPlan: 'starter',
     iconName: 'MessageSquare',
+  },
+  whatsapp_automation: {
+    title: 'Automatic WhatsApp Business Messaging',
+    description: 'Send invoices, quotations, and payment reminders automatically via VYAPARRISE or your connected WhatsApp Business account.',
+    minPlan: 'pro',
+    iconName: 'Send',
   },
   custom_branding: {
     title: 'Custom Brand Identity & White-Label Invoices',
@@ -130,7 +143,7 @@ export const FEATURE_METADATA: Record<
   multi_user_rbac: {
     title: 'Multi-Staff RBAC & Cashier Access Control',
     description: 'Dedicated login PINs, granular view/edit permissions, and audit logs for cashiers and managers.',
-    minPlan: 'business',
+    minPlan: 'pro',
     iconName: 'Users',
   },
 };

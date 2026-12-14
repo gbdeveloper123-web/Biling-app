@@ -2,11 +2,14 @@ export type SuperAdminTab =
   | 'dashboard'
   | 'businesses'
   | 'users'
+  | 'orders_admin'
   | 'business_360'
   | 'subscriptions'
   | 'plans_pricing'
   | 'payments_revenue'
   | 'coupons_offers'
+  | 'addons_admin'
+  | 'whatsapp_admin'
   | 'customer_support'
   | 'goldnifi_ai'
   | 'usage_analytics'
@@ -21,7 +24,8 @@ export type SuperAdminTab =
   | 'data_backup'
   | 'platform_settings'
   | 'admin_security'
-  | 'admin_profile';
+  | 'admin_profile'
+  | 'legal_compliance';
 
 export type BusinessAccountStatus =
   | 'active'
@@ -72,7 +76,11 @@ export interface AdminAuditLog {
     | 'announcement'
     | 'settings'
     | 'template_subscription'
-    | 'template_entitlement';
+    | 'template_entitlement'
+    | 'addon'
+    | 'free_grant'
+    | 'order'
+    | 'banner';
   targetId: string;
   targetName: string;
   previousValue?: string;
@@ -172,11 +180,13 @@ export interface PlanPricingConfig {
   suppliersUnlimited?: boolean; // true
   storageDisplay?: string; // 'No fixed customer-facing limit'
   userLimit: number; // legacy alias for includedStaff
-  branchLimit: number; // Starter: 1, Professional: 1, Business: 3
+  branchLimit: number; // Starter: 1, Professional: 3, Business: 5
   warehouseLimit: number;
   storageLimitMb: number;
   aiRequestsLimitPerMonth: number; // Starter: 0, Professional: 100, Business: -1 (Unlimited*)
   aiUnlimited?: boolean; // true for Business
+  whatsappDailyLimit?: number; // Starter: 0, Professional: 10, Business: -1 (Fair-use Unlimited)
+  whatsappUnlimited?: boolean; // true for Business
   trialDays: number;
   features: string[];
   hasAi: boolean;
@@ -220,7 +230,17 @@ export interface PlatformAddOnsConfig {
   additionalStaffAddon: {
     id: 'additional_staff_addon';
     name: string;
-    monthlyPricePerStaff: number; // ₹49 per unit
+    monthlyPricePerStaff: number; // ₹79 per unit
+    active: boolean;
+    description: string;
+    features: string[];
+  };
+  whatsappMessagingAddon?: {
+    id: 'whatsapp_messaging_addon';
+    name: string;
+    monthlyPrice: number; // ₹99 per unit
+    messagesPerMonth: number; // 300 automatic WhatsApp messages / month
+    dailyBonusMessages?: number; // +10 messages/day
     active: boolean;
     description: string;
     features: string[];
@@ -258,16 +278,30 @@ export interface PaymentRecord {
 export interface CouponOffer {
   id: string;
   code: string;
+  bannerTitle?: string;
+  bannerSubtitle?: string;
+  bannerImageUrl?: string;
+  mobileBannerImageUrl?: string;
+  ctaButtonText?: string;
+  destinationPage?: 'subscription' | 'addons' | 'cart' | 'orders';
+  applicableItem?: 'all' | 'starter' | 'pro' | 'business' | 'annual_plans' | 'whatsapp_addon' | 'ai_addon' | 'products_addon' | 'staff_addon' | string;
+  targetAudience?: 'all' | 'starter' | 'pro' | 'business' | 'new_users' | 'existing_users' | 'expired_users';
+  startDate?: string;
+  badgeText?: string;
   discountType: 'percentage' | 'fixed';
   discountValue: number;
-  targetPlan: 'all' | SubscriptionPlanId;
+  targetPlan: 'all' | SubscriptionPlanId | string;
   minAmount: number;
   maxDiscount?: number;
   totalIssued: number;
   usedCount: number;
   remainingCount: number;
+  clicksCount?: number;
+  impressionsCount?: number;
+  bannerConfig?: any;
   expiryDate: string;
   active: boolean;
+  archived?: boolean;
   firstPaymentOnly: boolean;
   revenueImpact: number;
 }
@@ -299,6 +333,8 @@ export interface SupportTicket {
     | 'GST'
     | 'Invoice'
     | 'Inventory'
+    | 'Barcode'
+    | 'Technical'
     | 'Khata'
     | 'Account'
     | 'Login'
@@ -349,6 +385,7 @@ export interface PlatformAnnouncement {
   id: string;
   title: string;
   message: string;
+  category?: string;
   target: 'all' | 'free' | 'starter' | 'business' | 'pro' | 'enterprise' | 'selected';
   channel: 'in_app' | 'email' | 'whatsapp';
   date: string;
@@ -417,3 +454,100 @@ export interface PlatformSettings {
   maintenanceNotice: string;
   allowedRegistration: boolean;
 }
+
+export interface FreeAccessGrantRecord {
+  id: string;
+  businessId: string;
+  businessName: string;
+  userId?: string;
+  userName?: string;
+  grantType: 'addon' | 'subscription_plan';
+  itemKey:
+    | 'additional_branch'
+    | 'extra_invoice_pack'
+    | 'additional_products_addon'
+    | 'ai_assistant_addon'
+    | 'additional_staff_addon'
+    | 'whatsapp_messaging_addon'
+    | 'starter'
+    | 'pro'
+    | 'business';
+  itemName: string;
+  quantity: number;
+  startDate: string;
+  expiryDate: string; // 'lifetime' or ISO date
+  isLifetime?: boolean;
+  reason: string;
+  adminNote?: string;
+  grantedBy: string;
+  grantedAt: string;
+  status: 'active' | 'expired' | 'revoked';
+  revokedAt?: string;
+  revokeReason?: string;
+}
+
+export type BannerPlacementLocation =
+  | 'home_page'
+  | 'dashboard'
+  | 'opening_screen'
+  | 'subscription_page'
+  | 'addons_page'
+  | 'orders_page';
+
+export type OpeningBannerFrequencyRule =
+  | 'once_per_day'
+  | 'once_per_campaign'
+  | 'every_app_opening'
+  | 'custom_hours';
+
+export interface BannerUserImpressionRecord {
+  id: string;
+  bannerId: string;
+  bannerTitle: string;
+  userId: string;
+  userName: string;
+  businessId: string;
+  businessName: string;
+  placement: BannerPlacementLocation;
+  firstImpressionAt: string;
+  lastImpressionAt: string;
+  totalImpressions: number;
+  clicked: boolean;
+  dismissed?: boolean;
+  couponUsed: boolean;
+  convertedToPurchase: boolean;
+  conversionAmount?: number;
+}
+
+export interface PromotionalBannerConfig {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  imageUrl: string;
+  ctaText: string;
+  ctaDestination: string;
+  linkedCouponCode?: string;
+  discountPercentage?: number;
+  placement: BannerPlacementLocation;
+  targetAudience: 'all' | 'starter' | 'growth' | 'pro' | 'expiring_soon';
+  selectedBusinessId?: string;
+  startDate: string;
+  endDate: string;
+  priorityOrder: number;
+  active: boolean;
+  openingFrequencyRule: OpeningBannerFrequencyRule;
+  customFrequencyHours?: number;
+  allowSkipDismiss: boolean;
+  autoCloseSeconds?: number;
+  stats: {
+    totalImpressions: number;
+    uniqueUsersReached: number;
+    totalClicks: number;
+    conversionsCount: number;
+    revenueGenerated: number;
+  };
+  userImpressions: BannerUserImpressionRecord[];
+}
+
+

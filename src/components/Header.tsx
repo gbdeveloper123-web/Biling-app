@@ -1,428 +1,867 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
-  Plus,
   Bell,
-  Sparkles,
   Sun,
   Moon,
-  Monitor,
-  ChevronDown,
-  UserCheck,
+  Plus,
   Menu,
-  Building2,
-  Check,
-  ArrowLeft,
-  Globe,
+  UserCheck,
+  ChevronDown,
+  FileText,
+  Boxes,
+  Users,
+  X,
   LogOut,
-  Cloud,
-  CloudOff,
-  RefreshCw,
+  Shield,
   ShoppingCart,
+  Cloud,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  ChevronRight,
+  PanelLeftOpen,
+  PanelLeftClose,
+  GitBranch,
+  Lock,
+  MapPin,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
-import { SUPPORTED_LANGUAGES, SupportedLanguage } from '../utils/translations';
-import { GlobalSearchModal } from './GlobalSearchModal';
-import { QuickAddModal } from './QuickAddModal';
-import { playClickSound } from '../utils/motion';
+import { formatCurrency } from '../utils/formatters';
+import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
 
-interface Props {
+interface HeaderProps {
   onToggleSidebarMobile: () => void;
   onOpenNotifications: () => void;
 }
 
-export const Header: React.FC<Props> = ({ onToggleSidebarMobile, onOpenNotifications }) => {
+const VIEW_METADATA: Record<AppView, { section: string; label: string }> = {
+  dashboard: { section: 'Core & POS', label: 'Business Overview' },
+  billing: { section: 'Core & POS', label: 'GST Billing & POS' },
+  cart: { section: 'Core & POS', label: 'POS Shopping Cart' },
+  branches: { section: 'Core & POS', label: 'Branch Management & Stock Transfers' },
+  companies: { section: 'Core & POS', label: 'Branch Management & Stock Transfers' },
+  invoices: { section: 'Sales & Orders', label: 'Sales Invoices' },
+  orders: { section: 'Sales & Orders', label: 'Orders & Promotional Offers' },
+  quotations: { section: 'Sales & Orders', label: 'Quotations & Estimates' },
+  returns: { section: 'Sales & Orders', label: 'Sales & Purchase Returns' },
+  inventory: { section: 'Inventory & Parties', label: 'Inventory & Stock Control' },
+  barcode_manager: { section: 'Inventory & Parties', label: 'Barcode Studio & Scanner' },
+  customers: { section: 'Inventory & Parties', label: 'Customer Directory' },
+  suppliers: { section: 'Inventory & Parties', label: 'Supplier Directory' },
+  khata: { section: 'Accounting & GST', label: 'Khata & Udhaar Ledger' },
+  purchases: { section: 'Accounting & GST', label: 'Purchase Bills & ITC' },
+  expenses: { section: 'Accounting & GST', label: 'Business Expenses' },
+  reports: { section: 'Accounting & GST', label: 'Financial Reports & Analytics' },
+  gst: { section: 'Accounting & GST', label: 'GST Returns (GSTR-1 / 3B)' },
+  ai_assistant: { section: 'Accounting & GST', label: 'Goldnifi Business Intelligence' },
+  staff: { section: 'Team & Subscription', label: 'Staff & RBAC Permissions' },
+  subscription: { section: 'Team & Subscription', label: 'Subscription Plans' },
+  addons: { section: 'Team & Subscription', label: 'Add-Ons Marketplace' },
+  usage_limits: { section: 'Team & Subscription', label: 'Plan Usage & Quotas' },
+  payment_history: { section: 'Team & Subscription', label: 'Billing & Payment History' },
+  referrals: { section: 'Team & Subscription', label: 'Partner Referral Program' },
+  support: { section: 'Support & Settings', label: 'Help Center & Support' },
+  legal: { section: 'Additional Work', label: '04. Legal & Document Centre' },
+  settings: { section: 'Support & Settings', label: 'Business Settings (14 Sections)' },
+  additional_work: { section: 'Additional Work', label: 'Additional Work & Business Operations' },
+  data_migration: { section: 'Additional Work', label: '01. Data Migration & Opening Balances' },
+  super_admin: { section: 'Platform Administration', label: 'Super Admin Control Center' },
+  notifications: { section: 'Support & Settings', label: 'Notifications' },
+};
+
+export const Header: React.FC<HeaderProps> = ({
+  onToggleSidebarMobile,
+  onOpenNotifications,
+}) => {
   const {
-    business,
-    allBusinesses,
-    switchBusiness,
     activeView,
-    setActiveView,
-    goBack,
-    canGoBack,
-    themeMode,
     darkMode,
     toggleDarkMode,
-    desktopSidebarCollapsed,
-    setDesktopSidebarCollapsed,
-    staff,
-    currentStaff,
-    setCurrentStaff,
-    notifications,
     language,
     setLanguage,
+    t,
+    setActiveView,
+    notifications,
+    currentStaff,
+    staff,
+    setCurrentStaff,
+    products,
+    customers,
+    invoices,
+    setSelectedInvoiceForPrint,
     authUser,
     logoutUser,
-    t,
-    platform,
+    cartCount,
     isOnline,
     isSyncing,
-    pendingSyncCount,
+    lastSyncedAt,
     triggerManualSync,
-    cartCount,
+    desktopSidebarCollapsed,
+    setDesktopSidebarCollapsed,
+    branches,
+    activeBranch,
+    canAccessBranch,
+    selectBranch,
+    getBranchStock,
   } = useShop();
 
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
-  const [isBizMenuOpen, setIsBizMenuOpen] = useState(false);
-  const [isStaffMenuOpen, setIsStaffMenuOpen] = useState(false);
-  const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [showStaffDropdown, setShowStaffDropdown] = useState(false);
+  const [showBranchDropdown, setShowBranchDropdown] = useState(false);
+  const [pendingBranchSwitchId, setPendingBranchSwitchId] = useState<string | null>(null);
+  const [branchSwitchNotice, setBranchSwitchNotice] = useState<string | null>(null);
+  const [showSearchResults, setShowSearchResults] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const staffContainerRef = useRef<HTMLDivElement | null>(null);
+  const branchContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const activeMeta = VIEW_METADATA[activeView] || {
+    section: 'Workspace',
+    label: 'Dashboard',
+  };
+
+  // Global Ctrl+K / Cmd+K shortcut to focus the live search input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowSearchResults(true);
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+        }, 20);
+      } else if (e.key === 'Escape') {
+        setShowSearchResults(false);
+        setShowStaffDropdown(false);
+        setShowBranchDropdown(false);
+        setPendingBranchSwitchId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Close dropdowns on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setShowSearchResults(false);
+      }
+      if (
+        staffContainerRef.current &&
+        !staffContainerRef.current.contains(e.target as Node)
+      ) {
+        setShowStaffDropdown(false);
+      }
+      if (
+        branchContainerRef.current &&
+        !branchContainerRef.current.contains(e.target as Node)
+      ) {
+        setShowBranchDropdown(false);
+        setPendingBranchSwitchId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Quick Global Search Filter
+  const searchQuery = globalSearch.trim().toLowerCase();
+  const matchedProducts = searchQuery
+    ? products
+        .filter(
+          (p) =>
+            p.name.toLowerCase().includes(searchQuery) ||
+            p.sku.toLowerCase().includes(searchQuery)
+        )
+        .slice(0, 4)
+    : [];
+  const matchedCustomers = searchQuery
+    ? customers
+        .filter(
+          (c) =>
+            c.name.toLowerCase().includes(searchQuery) ||
+            c.phone.includes(searchQuery)
+        )
+        .slice(0, 4)
+    : [];
+  const matchedInvoices = searchQuery
+    ? invoices
+        .filter(
+          (i) =>
+            i.invoiceNo.toLowerCase().includes(searchQuery) ||
+            i.customerName.toLowerCase().includes(searchQuery)
+        )
+        .slice(0, 4)
+    : [];
 
   return (
-    <>
-      <header className="sticky top-0 z-30 flex items-center justify-between h-16 px-2.5 sm:px-6 bg-white dark:bg-[#182026] border-b border-[#DFE6E9] dark:border-[#2A3642] text-[#2D3436] dark:text-[#F5F6FA] transition-colors print:hidden">
-        {/* Left: Mobile hamburger, Stylish Back Button & Business Switcher */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          <button
-            onClick={() => {
-              if (window.innerWidth >= 1024) {
-                setDesktopSidebarCollapsed(!desktopSidebarCollapsed);
-              } else {
-                onToggleSidebarMobile();
+    <header className="sticky top-0 z-30 h-14 bg-white dark:bg-[#151D24] border-b border-[#E2E8F0] dark:border-[#24303C] px-3 sm:px-5 flex items-center justify-between gap-3 transition-colors">
+      {/* Left: Brand Identity + Workspace Context Breadcrumb */}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <button
+          type="button"
+          onClick={onToggleSidebarMobile}
+          className="lg:hidden p-2 rounded-lg text-[#1E272E] dark:text-[#F5F6FA] hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] transition cursor-pointer shrink-0"
+          aria-label="Toggle Menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
+        {/* Desktop Sidebar Open / Close Toggle Button */}
+        <button
+          type="button"
+          onClick={() => setDesktopSidebarCollapsed(!desktopSidebarCollapsed)}
+          className="hidden lg:inline-flex items-center justify-center p-2 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-[#1E272E] dark:text-[#F5F6FA] hover:text-[#0984E3] hover:border-[#0984E3]/50 transition cursor-pointer shrink-0"
+          aria-label={desktopSidebarCollapsed ? 'Open Sidebar' : 'Close Sidebar'}
+          title={
+            desktopSidebarCollapsed
+              ? language === 'hi'
+                ? 'साइडबार खोलें'
+                : 'Open Sidebar'
+              : language === 'hi'
+              ? 'साइडबार बंद करें'
+              : 'Close Sidebar'
+          }
+        >
+          {desktopSidebarCollapsed ? (
+            <PanelLeftOpen className="w-4 h-4" />
+          ) : (
+            <PanelLeftClose className="w-4 h-4" />
+          )}
+        </button>
+
+        <div
+          onClick={() => setActiveView('dashboard')}
+          className="flex items-center gap-2.5 cursor-pointer group shrink-0"
+        >
+          <img
+            src={LOGO_IMAGE_PATH}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (!img.src.endsWith(LOGO_FALLBACK_PATH)) {
+                img.src = LOGO_FALLBACK_PATH;
               }
             }}
-            className="p-2 text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] transition cursor-pointer"
-            title={desktopSidebarCollapsed ? 'Expand Navigation Sidebar' : 'Toggle Navigation'}
-            aria-label="Toggle Navigation"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+            alt="VYAPARRISE"
+            className="w-8 h-8 object-contain shrink-0"
+          />
 
-          {/* Stylish Back Button - Works seamlessly on laptop and phone */}
-          {canGoBack && (
-            <button
-              onClick={goBack}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F5F6FA] hover:bg-[#E9ECEF] dark:bg-[#202B33] dark:hover:bg-[#2A3642] text-[#2D3436] dark:text-[#F5F6FA] text-xs font-bold border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs active:scale-95 transition shrink-0 cursor-pointer"
-              title={t('back')}
-              aria-label="Go Back"
-            >
-              <ArrowLeft className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />
-              <span className="hidden md:inline font-semibold">{t('back')}</span>
-            </button>
-          )}
-
-          {/* Business Switcher Dropdown */}
-          <div className="relative">
-            <button
-              onClick={() => setIsBizMenuOpen(!isBizMenuOpen)}
-              className="flex items-center gap-2 p-1 rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] transition text-left"
-            >
-              {business.logo ? (
-                <img
-                  src={business.logo}
-                  alt={business.name}
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover border border-[#DFE6E9] dark:border-[#485460]"
-                />
-              ) : (
-                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-[#0984E3] text-white flex items-center justify-center font-bold text-xs sm:text-sm shrink-0">
-                  {business.name.substring(0, 1)}
-                </div>
-              )}
-              <div className="hidden sm:block">
-                <p className="text-xs font-bold text-[#2D3436] dark:text-[#F5F6FA] leading-tight truncate max-w-[130px] lg:max-w-[160px]">
-                  {business.name}
-                </p>
-                <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] font-mono">
-                  GSTIN: {business.gstin ? business.gstin.substring(0, 10) + '...' : 'Unregistered'}
-                </p>
-              </div>
-              <ChevronDown className="w-3.5 h-3.5 text-[#636E72]" />
-            </button>
-
-            {/* Dropdown Menu */}
-            {isBizMenuOpen && (
-              <div
-                className="absolute left-0 mt-2 w-64 bg-white dark:bg-[#2F3E46] rounded-xl shadow-xl border border-[#DFE6E9] dark:border-[#485460] p-2 z-50 animate-in fade-in zoom-in-95 duration-100"
-                onClick={() => setIsBizMenuOpen(false)}
-              >
-                <p className="text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase tracking-wider px-2.5 py-1">
-                  Your Businesses
-                </p>
-                {allBusinesses.map((biz) => (
-                  <button
-                    key={biz.id}
-                    onClick={() => switchBusiness(biz.id)}
-                    className="w-full flex items-center justify-between p-2 rounded-lg text-left text-xs hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] transition"
-                  >
-                    <div>
-                      <p className="font-semibold text-[#2D3436] dark:text-[#F5F6FA]">{biz.name}</p>
-                      <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3]">{biz.city || 'Store'}</p>
-                    </div>
-                    {biz.id === business.id && <Check className="w-4 h-4 text-[#0984E3]" />}
-                  </button>
-                ))}
-                <div className="border-t border-[#DFE6E9] dark:border-[#485460] mt-1 pt-1">
-                  <button
-                    onClick={() => setActiveView('settings')}
-                    className="w-full text-left p-2 text-xs font-semibold text-[#0984E3] dark:text-[#00CEC9] hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] rounded-lg flex items-center gap-1.5"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Manage / Add Business
-                  </button>
-                </div>
-              </div>
-            )}
+          <div className="flex flex-col justify-center leading-none">
+            <VyapariseText className="text-[16px] sm:text-[18px] leading-none" />
+            <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 tracking-tight mt-0.5">
+              Powered by GOLDEN BAZAAR
+            </span>
           </div>
         </div>
 
-        {/* Compact Global Search Icon Button */}
-        <div className="flex items-center mx-1 sm:mx-2">
-          <button
-            onClick={() => {
-              playClickSound();
-              setIsSearchOpen(true);
+        {/* Contextual Workspace Breadcrumb Trail (Desktop) */}
+        <div className="hidden xl:flex items-center gap-1.5 pl-3 ml-1 border-l border-[#E2E8F0] dark:border-[#24303C] text-xs min-w-0">
+          <span className="text-slate-400 dark:text-slate-500 font-medium truncate">
+            {activeMeta.section}
+          </span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <span className="font-bold text-[#1E272E] dark:text-white truncate">
+            {activeMeta.label}
+          </span>
+        </div>
+      </div>
+
+      {/* Center: Command Search Bar (Ctrl+K) */}
+      <div ref={searchContainerRef} className="relative flex-1 max-w-md hidden md:block">
+        <div className="relative flex items-center">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={globalSearch}
+            onFocus={() => setShowSearchResults(true)}
+            onChange={(e) => {
+              setGlobalSearch(e.target.value);
+              setShowSearchResults(true);
             }}
-            className="p-2 sm:p-2.5 rounded-xl bg-[#F5F6FA] hover:bg-[#E9ECEF] dark:bg-[#202B33] dark:hover:bg-[#2A3642] text-[#636E72] hover:text-[#0984E3] dark:text-[#B2BEC3] dark:hover:text-[#00CEC9] border border-[#DFE6E9] dark:border-[#2A3642] shadow-2xs transition active:scale-95 flex items-center justify-center cursor-pointer"
-            title="Search products, invoices, customers, suppliers... (Ctrl+K)"
-            aria-label="Search"
-          >
-            <Search className="w-4.5 h-4.5 text-[#636E72] dark:text-[#B2BEC3]" />
-          </button>
+            placeholder={
+              language === 'hi'
+                ? 'चालान, उत्पाद या ग्राहक खोजें...'
+                : 'Search invoices, products, customers...'
+            }
+            className="w-full pl-9 pr-16 py-1.5 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-xs text-[#1E272E] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0984E3] focus:bg-white dark:focus:bg-[#151D24] transition"
+          />
+          {globalSearch ? (
+            <button
+              type="button"
+              onClick={() => {
+                setGlobalSearch('');
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-2.5 p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <kbd className="absolute right-2.5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-400 bg-white dark:bg-[#151D24] border border-[#E2E8F0] dark:border-slate-700 rounded pointer-events-none">
+              Ctrl+K
+            </kbd>
+          )}
         </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-
-          {/* AI Assistant Quick Pill (Desktop/Tablet) */}
-          <button
-            onClick={() => setActiveView('ai_assistant')}
-            title="Goldnifi AI • Powered by GOLDEN BAZAAR"
-            className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition active:scale-95 border ${
-              activeView === 'ai_assistant'
-                ? 'bg-[#0984E3] text-white border-transparent shadow-sm'
-                : 'bg-white dark:bg-[#26343D] text-[#0984E3] dark:text-[#00CEC9] border-[#DFE6E9] dark:border-[#485460] hover:border-[#00CEC9]'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#00CEC9] fill-[#00CEC9]" />
-            <span>Goldnifi AI</span>
-          </button>
-
-          {/* Real-time Multi-Platform & Offline Sync Indicator */}
-          <button
-            onClick={() => triggerManualSync()}
-            disabled={isSyncing}
-            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
-              !isOnline
-                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800'
-                : pendingSyncCount > 0
-                ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800'
-                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-            }`}
-            title={
-              !isOnline
-                ? `Offline POS Active (${pendingSyncCount} pending upload). Click to retry.`
-                : isSyncing
-                ? 'Syncing data...'
-                : pendingSyncCount > 0
-                ? `${pendingSyncCount} operations waiting to sync. Click to sync now.`
-                : 'Cloud Backup 100% Synced'
-            }
-          >
-            {isSyncing ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-500" />
-            ) : !isOnline ? (
-              <CloudOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            ) : (
-              <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            )}
-            <span className="capitalize">{platform}</span>
-            <span className="text-[10px] opacity-80">
-              {isSyncing ? 'Syncing...' : !isOnline ? `Offline (${pendingSyncCount})` : pendingSyncCount > 0 ? `Pending (${pendingSyncCount})` : 'Synced'}
-            </span>
-          </button>
-
-          {/* Cart & Subscription Orders Button */}
-          <button
-            onClick={() => {
-              playClickSound();
-              setActiveView('cart');
-            }}
-            className={`relative p-1.5 sm:p-2 rounded-xl transition active:scale-95 cursor-pointer ${
-              activeView === 'cart'
-                ? 'bg-[#0984E3] text-white shadow-xs'
-                : 'text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white hover:bg-[#F5F6FA] dark:hover:bg-[#26343D]'
-            }`}
-            title="Cart & Subscriptions"
-            aria-label="View Shopping Cart"
-          >
-            <ShoppingCart className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
-            {cartCount > 0 && (
-              <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 min-w-[16px] h-4 px-1 text-[9px] sm:text-[10px] font-black text-white bg-gradient-to-r from-[#0984E3] to-[#00CEC9] rounded-full flex items-center justify-center shadow-xs animate-bounce">
-                {cartCount}
-              </span>
-            )}
-          </button>
-
-          {/* Notifications Bell */}
-          <button
-            onClick={() => {
-              playClickSound();
-              onOpenNotifications();
-            }}
-            className="relative p-1.5 sm:p-2 text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] transition active:scale-95"
-            aria-label="Notifications"
-          >
-            <Bell className="w-4.5 h-4.5 sm:w-5 sm:h-5" />
-            {unreadCount > 0 && (
-              <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 w-3.5 h-3.5 sm:w-4 sm:h-4 text-[9px] sm:text-[10px] font-bold text-white bg-[#D63031] rounded-full flex items-center justify-center animate-pulse">
-                {unreadCount > 9 ? '9+' : unreadCount}
-              </span>
-            )}
-          </button>
-
-          {/* Language Selector Dropdown */}
-          <div className="relative">
-            <button
-              onClick={() => setIsLangMenuOpen(!isLangMenuOpen)}
-              className="p-1.5 sm:p-2 text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] transition flex items-center gap-1"
-              title="Change Language"
-              aria-label="Language Selector"
-            >
-              <Globe className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-[#0984E3] dark:text-[#00CEC9]" />
-              <span className="hidden xl:inline text-xs font-bold uppercase">{language}</span>
-            </button>
-
-            {isLangMenuOpen && (
-              <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#1E272E] border border-[#DFE6E9] dark:border-[#2A3642] rounded-2xl shadow-xl z-50 p-2 animate-in fade-in duration-100 max-h-80 overflow-y-auto no-scrollbar">
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-2 py-1">
-                  Select Language
+        {/* Search Results Dropdown */}
+        {showSearchResults && (
+          <div className="absolute left-0 right-0 top-10 bg-white dark:bg-[#151D24] rounded-xl shadow-xl border border-[#E2E8F0] dark:border-[#24303C] overflow-hidden z-50">
+            {!searchQuery ? (
+              <div className="p-3 space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Quick Navigation
                 </p>
-                <div className="space-y-1">
-                  {SUPPORTED_LANGUAGES.map((lang) => {
-                    const isSelected = language === lang.code;
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { id: 'billing' as AppView, label: 'New GST Bill (Ctrl+N)' },
+                    { id: 'inventory' as AppView, label: 'Inventory & Stock' },
+                    { id: 'invoices' as AppView, label: 'Sales Invoices' },
+                    { id: 'khata' as AppView, label: 'Khata & Customer Dues' },
+                    { id: 'gst' as AppView, label: 'GST Return Reports' },
+                    { id: 'additional_work' as AppView, label: 'Additional Work (4 Modules)' },
+                  ].map((qItem) => (
+                    <button
+                      key={qItem.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveView(qItem.id);
+                        setShowSearchResults(false);
+                      }}
+                      className="text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#1E272E] dark:text-slate-200 hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] transition cursor-pointer"
+                    >
+                      {qItem.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : matchedProducts.length === 0 &&
+              matchedCustomers.length === 0 &&
+              matchedInvoices.length === 0 ? (
+              <div className="p-5 text-center text-xs text-slate-500">
+                No matching records found for &ldquo;{globalSearch}&rdquo;
+              </div>
+            ) : (
+              <div className="max-h-80 overflow-y-auto divide-y divide-[#E2E8F0] dark:divide-[#24303C]">
+                {matchedInvoices.length > 0 && (
+                  <div className="p-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 py-1">
+                      Invoices
+                    </p>
+                    {matchedInvoices.map((inv) => (
+                      <button
+                        key={inv.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedInvoiceForPrint(inv);
+                          setShowSearchResults(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] rounded-lg text-left transition cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="w-3.5 h-3.5 text-[#0984E3] shrink-0" />
+                          <div className="truncate">
+                            <p className="text-xs font-bold text-[#1E272E] dark:text-white">
+                              {inv.invoiceNo} • {inv.customerName}
+                            </p>
+                            <p className="text-[10px] text-slate-400">{inv.invoiceDate}</p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono font-bold text-[#0984E3] dark:text-[#00CEC9] tabular-nums">
+                          {formatCurrency(inv.grandTotal)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {matchedProducts.length > 0 && (
+                  <div className="p-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 py-1">
+                      Inventory Items
+                    </p>
+                    {matchedProducts.map((prod) => (
+                      <button
+                        key={prod.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveView('inventory');
+                          setShowSearchResults(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] rounded-lg text-left transition cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Boxes className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                          <div className="truncate">
+                            <p className="text-xs font-bold text-[#1E272E] dark:text-white truncate">
+                              {prod.name}
+                            </p>
+                            <p className="text-[10px] text-slate-400">
+                              SKU: {prod.sku} • {activeBranch.branchCode} Stock:{' '}
+                              {getBranchStock(prod.id, activeBranch.branchId)} {prod.unit}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono font-bold text-[#1E272E] dark:text-slate-200 tabular-nums">
+                          {formatCurrency(prod.sellingPrice)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {matchedCustomers.length > 0 && (
+                  <div className="p-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 py-1">
+                      Customers
+                    </p>
+                    {matchedCustomers.map((cust) => (
+                      <button
+                        key={cust.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveView('customers');
+                          setShowSearchResults(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] rounded-lg text-left transition cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Users className="w-3.5 h-3.5 text-[#0984E3] shrink-0" />
+                          <div className="truncate">
+                            <p className="text-xs font-bold text-[#1E272E] dark:text-white truncate">
+                              {cust.name}
+                            </p>
+                            <p className="text-[10px] text-slate-400">{cust.phone}</p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono font-bold text-[#DC2626] tabular-nums">
+                          {cust.outstandingBalance > 0
+                            ? `Due: ${formatCurrency(cust.outstandingBalance)}`
+                            : 'Settled'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Right Action Bar */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Global Active Branch Selector / Switcher */}
+        <div ref={branchContainerRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setShowBranchDropdown((v) => !v);
+              setPendingBranchSwitchId(null);
+              setBranchSwitchNotice(null);
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0984E3]/10 dark:bg-[#0984E3]/20 border border-[#0984E3]/30 hover:border-[#0984E3] text-[#1E272E] dark:text-white transition cursor-pointer"
+            title={`Active Branch Workspace: ${activeBranch.branchCode} – ${activeBranch.branchName}`}
+          >
+            <GitBranch className="w-3.5 h-3.5 text-[#0984E3] dark:text-[#00CEC9] shrink-0" />
+            <span className="px-1.5 py-0.5 rounded bg-[#0984E3] text-white font-mono text-[10px] font-extrabold tracking-tight">
+              {activeBranch.branchCode}
+            </span>
+            <span className="hidden lg:inline text-xs font-bold truncate max-w-[120px]">
+              {activeBranch.branchName}
+            </span>
+            <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+          </button>
+
+          {showBranchDropdown && (
+            <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#151D24] rounded-xl shadow-2xl border border-[#E2E8F0] dark:border-[#24303C] py-2.5 z-50">
+              <div className="px-3.5 pb-2 border-b border-[#E2E8F0] dark:border-[#24303C]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0984E3] dark:text-[#00CEC9]">
+                    Active Branch Workspace
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded">
+                    {activeBranch.branchCode}
+                  </span>
+                </div>
+                <p className="text-xs font-extrabold text-[#1E272E] dark:text-white mt-0.5">
+                  {activeBranch.branchName}
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Purchase, Stock &amp; Inventory operate strictly inside this branch.
+                </p>
+              </div>
+
+              {branchSwitchNotice && (
+                <div className="mx-3 mt-2 p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  {branchSwitchNotice}
+                </div>
+              )}
+
+              {pendingBranchSwitchId && (
+                <div className="mx-3 mt-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-2">
+                  <p className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                    You have unsaved changes in a branch form. Discard unsaved changes and switch branch?
+                  </p>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPendingBranchSwitchId(null)}
+                      className="px-2.5 py-1 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-[11px] font-bold cursor-pointer"
+                    >
+                      Stay Here
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = selectBranch(pendingBranchSwitchId, { force: true });
+                        setPendingBranchSwitchId(null);
+                        if (res.ok) {
+                          setShowBranchDropdown(false);
+                        } else {
+                          setBranchSwitchNotice(res.message || res.error || null);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#DC2626] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Discard &amp; Switch
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="px-3 pt-2 pb-1">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Select Branch ({branches.filter((b) => b.branchStatus === 'active').length} Active)
+                </p>
+              </div>
+
+              <div className="max-h-60 overflow-y-auto divide-y divide-[#E2E8F0]/60 dark:divide-[#24303C]">
+                {branches
+                  .filter((b) => b.branchStatus === 'active')
+                  .map((b) => {
+                    const isCurrent = b.branchId === activeBranch.branchId;
+                    const permitted = canAccessBranch(b.branchId);
                     return (
                       <button
-                        key={lang.code}
+                        key={b.branchId}
+                        type="button"
                         onClick={() => {
-                          setLanguage(lang.code);
-                          setIsLangMenuOpen(false);
+                          setBranchSwitchNotice(null);
+                          if (!permitted) {
+                            setBranchSwitchNotice(
+                              `${currentStaff.name} (${currentStaff.role}) is not assigned to ${b.branchCode} – ${b.branchName}.`
+                            );
+                            return;
+                          }
+                          const res = selectBranch(b.branchId);
+                          if (res.requiresConfirmation) {
+                            setPendingBranchSwitchId(b.branchId);
+                            return;
+                          }
+                          if (!res.ok) {
+                            setBranchSwitchNotice(res.message || res.error || null);
+                            return;
+                          }
+                          setShowBranchDropdown(false);
                         }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center justify-between transition ${
-                          isSelected
-                            ? 'bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] font-bold'
-                            : 'hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] text-slate-700 dark:text-[#F5F6FA]'
+                        className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between transition cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#0984E3]/10 dark:bg-[#0984E3]/20'
+                            : permitted
+                            ? 'hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E]'
+                            : 'opacity-60 hover:bg-rose-50/40 dark:hover:bg-rose-950/20'
                         }`}
                       >
-                        <div>
-                          <p className="font-semibold">{lang.code === 'en' ? lang.name : `${lang.name} (${lang.nativeName})`}</p>
-                          <p className="text-[10px] text-slate-400">{lang.region}</p>
+                        <div className="min-w-0 pr-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[#0984E3] dark:text-[#00CEC9] font-mono text-[10px] font-extrabold">
+                              {b.branchCode}
+                            </span>
+                            <span className="text-xs font-bold text-[#1E272E] dark:text-white truncate">
+                              {b.branchName}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            <span className="flex items-center gap-0.5">
+                              <MapPin className="w-2.5 h-2.5" />
+                              {b.address.city}, {b.address.stateCode}
+                            </span>
+                            <span>•</span>
+                            <span>Mgr: {b.management.managerName}</span>
+                          </div>
                         </div>
-                        {isSelected && <Check className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />}
+                        {isCurrent ? (
+                          <span className="px-2 py-0.5 rounded-full bg-[#16A34A]/15 text-[#16A34A] text-[10px] font-extrabold shrink-0">
+                            Selected
+                          </span>
+                        ) : !permitted ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 text-[10px] font-bold shrink-0">
+                            <Lock className="w-3 h-3" />
+                            Restricted
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-[#0984E3] dark:text-[#00CEC9] shrink-0">
+                            Open →
+                          </span>
+                        )}
                       </button>
                     );
                   })}
-                </div>
               </div>
-            )}
-          </div>
 
-          {/* Theme Toggle (Light / Dark / Auto) */}
+              <div className="mt-1.5 pt-2 border-t border-[#E2E8F0] dark:border-[#24303C] px-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBranchDropdown(false);
+                    setActiveView('branches');
+                  }}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] hover:bg-[#0984E3] hover:text-white text-[#1E272E] dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  <span>Manage Branches &amp; Codes</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Quick New Bill CTA */}
+        <button
+          type="button"
+          onClick={() => setActiveView('billing')}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0984E3] hover:bg-[#0773C5] text-white font-bold text-xs shadow-2xs transition cursor-pointer"
+          title="Shortcut: Ctrl + N"
+        >
+          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span className="hidden sm:inline">{t('newBill')}</span>
+        </button>
+
+        {/* Mobile Search Button */}
+        <button
+          type="button"
+          onClick={() => setShowSearchResults((prev) => !prev)}
+          className="md:hidden p-2 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-[#1E272E] dark:text-slate-200 cursor-pointer"
+          aria-label="Search Workspace"
+        >
+          <Search className="w-4 h-4" />
+        </button>
+
+        {/* POS Cart Quick Counter */}
+        <button
+          type="button"
+          onClick={() => setActiveView('cart')}
+          className={`relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition cursor-pointer ${
+            cartCount > 0
+              ? 'bg-[#0984E3]/10 border-[#0984E3]/40 text-[#0984E3] dark:text-[#00CEC9]'
+              : 'bg-[#F5F6FA] dark:bg-[#1E272E] border-[#E2E8F0] dark:border-[#24303C] text-[#1E272E] dark:text-slate-200 hover:border-[#0984E3]/50'
+          }`}
+          title="Open POS Cart"
+        >
+          <ShoppingCart className="w-3.5 h-3.5" />
+          <span className="font-mono text-[11px] tabular-nums">{cartCount}</span>
+        </button>
+
+        {/* Cloud Sync Indicator */}
+        <button
+          type="button"
+          onClick={() => triggerManualSync()}
+          title={
+            lastSyncedAt
+              ? `Cloud Synced (${new Date(lastSyncedAt).toLocaleTimeString()}) — Click to sync now`
+              : 'Sync data to Firebase Cloud'
+          }
+          className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+            isSyncing
+              ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0984E3] border-blue-200 dark:border-blue-800'
+              : !isOnline
+              ? 'bg-amber-50 dark:bg-amber-950/40 text-[#F59E0B] border-amber-200 dark:border-amber-800'
+              : 'bg-[#F5F6FA] dark:bg-[#1E272E] text-slate-600 dark:text-slate-300 border-[#E2E8F0] dark:border-[#24303C] hover:border-[#0984E3]/40'
+          }`}
+        >
+          {isSyncing ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0984E3]" />
+          ) : !isOnline ? (
+            <AlertCircle className="w-3.5 h-3.5 text-[#F59E0B]" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
+          )}
+          <span className="hidden lg:inline">
+            {isSyncing ? 'Syncing...' : !isOnline ? 'Offline' : 'Synced'}
+          </span>
+        </button>
+
+        {/* Language Toggle (EN / HI) */}
+        <button
+          type="button"
+          onClick={() => setLanguage(language === 'en' ? 'hi' : 'en')}
+          className="px-2.5 py-1.5 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-[11px] font-bold text-[#1E272E] dark:text-slate-200 hover:border-[#0984E3] transition cursor-pointer"
+          title="Switch Language (English / हिंदी)"
+        >
+          {language === 'en' ? 'हिंदी' : 'EN'}
+        </button>
+
+        {/* Theme Switcher */}
+        <button
+          type="button"
+          onClick={toggleDarkMode}
+          className="p-2 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-[#1E272E] dark:text-slate-200 hover:text-[#0984E3] transition cursor-pointer"
+          aria-label="Toggle Theme"
+          title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+        >
+          {darkMode ? <Sun className="w-4 h-4 text-[#F59E0B]" /> : <Moon className="w-4 h-4" />}
+        </button>
+
+        {/* Notifications Bell */}
+        <button
+          type="button"
+          onClick={onOpenNotifications}
+          className="relative p-2 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-[#1E272E] dark:text-slate-200 hover:text-[#0984E3] transition cursor-pointer"
+          aria-label="Notifications"
+        >
+          <Bell className="w-4 h-4" />
+          {unreadNotifs > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-[#DC2626] text-white text-[9.5px] font-mono font-bold rounded-full flex items-center justify-center tabular-nums">
+              {unreadNotifs}
+            </span>
+          )}
+        </button>
+
+        {/* Active Staff / Role Switcher */}
+        <div ref={staffContainerRef} className="relative">
           <button
-            onClick={() => {
-              playClickSound();
-              toggleDarkMode();
-            }}
-            className="p-2 text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] transition active:scale-90"
-            title={`Theme Mode: ${themeMode.toUpperCase()} (Click to toggle Light / Dark / Auto)`}
-            aria-label="Toggle Theme Mode"
+            type="button"
+            onClick={() => setShowStaffDropdown(!showStaffDropdown)}
+            className="flex items-center gap-2 pl-2 pr-2.5 py-1 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] hover:border-[#0984E3]/50 transition cursor-pointer"
           >
-            {themeMode === 'auto' ? (
-              <Monitor className="w-5 h-5 text-[#00CEC9]" />
-            ) : darkMode ? (
-              <Sun className="w-5 h-5 text-[#FDCB6E]" />
-            ) : (
-              <Moon className="w-5 h-5 text-[#636E72]" />
-            )}
+            <div className="w-6 h-6 rounded-md bg-[#0984E3] text-white font-bold text-xs flex items-center justify-center">
+              {(authUser?.name || currentStaff.name).charAt(0)}
+            </div>
+            <div className="hidden xl:block text-left">
+              <p className="text-xs font-bold text-[#1E272E] dark:text-white leading-none truncate max-w-[105px]">
+                {currentStaff.name}
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 capitalize leading-tight">
+                {currentStaff.role}
+              </p>
+            </div>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
           </button>
 
-          {/* Staff Switcher Profile (Tablet / Desktop) */}
-          <div className="relative hidden sm:block">
-            <button
-              onClick={() => setIsStaffMenuOpen(!isStaffMenuOpen)}
-              className="flex items-center gap-2 pl-2 pr-1.5 py-1 rounded-xl hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] transition border border-[#DFE6E9] dark:border-[#485460]"
-            >
-              <div className="w-6 h-6 rounded-full bg-[#DFE6E9] dark:bg-[#485460] text-[#1E272E] dark:text-[#F5F6FA] font-bold text-xs flex items-center justify-center">
-                {currentStaff.name.substring(0, 1)}
-              </div>
-              <div className="hidden lg:block text-left">
-                <p className="text-[11px] font-bold text-[#2D3436] dark:text-[#F5F6FA] leading-tight">
-                  {currentStaff.name}
-                </p>
-                <p className="text-[9px] text-[#636E72] dark:text-[#B2BEC3] uppercase font-semibold">
-                  {currentStaff.isOwner
-                    ? 'Owner'
-                    : (currentStaff.roles || [currentStaff.role])
-                        .map((r) => r.replace('_', ' '))
-                        .join(' + ')}
-                </p>
-              </div>
-              <ChevronDown className="w-3 h-3 text-[#636E72]" />
-            </button>
-
-            {isStaffMenuOpen && (
-              <div
-                className="absolute right-0 mt-2 w-56 bg-white dark:bg-[#2F3E46] rounded-xl shadow-xl border border-[#DFE6E9] dark:border-[#485460] p-2 z-50"
-                onClick={() => setIsStaffMenuOpen(false)}
-              >
-                {authUser && (
-                  <div className="p-2 mb-1 bg-[#F5F6FA] dark:bg-[#1E272E] rounded-lg border border-[#DFE6E9] dark:border-[#2A3642]">
-                    <p className="text-xs font-bold text-[#2D3436] dark:text-white truncate">{authUser.name}</p>
-                    <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] truncate">{authUser.email}</p>
-                    <span className="inline-block mt-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9]">
-                      {authUser.isOwner ? 'Owner' : (authUser.roles || [authUser.role]).join(' + ')}
+          {showStaffDropdown && (
+            <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-[#151D24] rounded-xl shadow-xl border border-[#E2E8F0] dark:border-[#24303C] py-2 z-50">
+              {authUser && (
+                <div className="px-3 py-2 border-b border-[#E2E8F0] dark:border-[#24303C] mb-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#0984E3] dark:text-[#00CEC9]">
+                      Authenticated Account
+                    </span>
+                    <span className="text-[9px] font-mono bg-[#16A34A]/10 text-[#16A34A] px-1.5 py-0.5 rounded font-bold uppercase">
+                      {authUser.role}
                     </span>
                   </div>
-                )}
-                <p className="text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase tracking-wider px-2 py-1">
-                  Active Staff Profile
-                </p>
-                {staff.filter((s) => s.active).map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => setCurrentStaff(s)}
-                    className="w-full flex items-center justify-between p-2 rounded-lg text-left text-xs hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] transition"
-                  >
-                    <div>
-                      <p className="font-semibold text-[#2D3436] dark:text-[#F5F6FA]">{s.name}</p>
-                      <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] capitalize">
-                        {s.isOwner
-                          ? 'Owner (Full Access)'
-                          : (s.roles || [s.role]).map((r) => r.replace('_', ' ')).join(' + ')}
-                      </p>
-                    </div>
-                    {s.id === currentStaff.id && <Check className="w-3.5 h-3.5 text-[#0984E3]" />}
-                  </button>
-                ))}
-                <div className="border-t border-[#DFE6E9] dark:border-[#485460] mt-1 pt-1 space-y-0.5">
-                  <button
-                    onClick={() => setActiveView('staff')}
-                    className="w-full text-left p-2 text-xs font-semibold text-[#0984E3] dark:text-[#00CEC9] hover:bg-[#F5F6FA] dark:hover:bg-[#26343D] rounded-lg cursor-pointer"
-                  >
-                    Manage Staff Permissions
-                  </button>
-                  <button
-                    onClick={() => {
-                      setIsStaffMenuOpen(false);
-                      logoutUser();
-                    }}
-                    className="w-full flex items-center gap-1.5 p-2 text-xs font-semibold text-[#D63031] hover:bg-[#D63031]/10 rounded-lg cursor-pointer transition"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Log Out</span>
-                  </button>
+                  <p className="text-xs font-bold text-[#1E272E] dark:text-white truncate mt-0.5">
+                    {authUser.name}
+                  </p>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {authUser.email || authUser.phone}
+                  </p>
                 </div>
+              )}
+
+              <div className="px-3 py-1 border-b border-[#E2E8F0] dark:border-[#24303C]">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  Switch Active Staff Session
+                </p>
               </div>
-            )}
+              {staff.map((member) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() => {
+                    setCurrentStaff(member);
+                    setShowStaffDropdown(false);
+                  }}
+                  className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] transition cursor-pointer ${
+                    currentStaff.id === member.id
+                      ? 'bg-[#0984E3]/10 dark:bg-[#0984E3]/20 font-semibold'
+                      : ''
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs font-bold text-[#1E272E] dark:text-white">
+                      {member.name}
+                    </p>
+                    <p className="text-[10px] text-slate-400 capitalize">{member.role}</p>
+                  </div>
+                  {currentStaff.id === member.id && (
+                    <UserCheck className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />
+                  )}
+                </button>
+              ))}
+
+              <div className="mt-1 pt-1 border-t border-[#E2E8F0] dark:border-[#24303C] px-2 space-y-1">
+                {authUser?.role === 'super_admin' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowStaffDropdown(false);
+                      setActiveView('super_admin');
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#0984E3] hover:bg-blue-50 dark:hover:bg-blue-950/30 transition cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Super Admin Console</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowStaffDropdown(false);
+                    logoutUser();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-[#DC2626] hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile Search Modal Drawer */}
+      {showSearchResults && (
+        <div className="md:hidden fixed inset-x-3 top-15 bg-white dark:bg-[#151D24] rounded-xl shadow-2xl border border-[#E2E8F0] dark:border-[#24303C] p-3 z-50 space-y-2">
+          <div className="relative flex items-center">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+            <input
+              type="text"
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              placeholder="Search invoices, products, customers..."
+              className="w-full pl-9 pr-8 py-2 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-xs text-[#1E272E] dark:text-white focus:outline-none focus:border-[#0984E3]"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={() => setShowSearchResults(false)}
+              className="absolute right-2.5 text-slate-400 hover:text-slate-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
-      </header>
-
-      {/* Global Search Modal */}
-      <GlobalSearchModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
-
-      {/* Quick Add Modal */}
-      <QuickAddModal isOpen={isQuickAddOpen} onClose={() => setIsQuickAddOpen(false)} />
-    </>
+      )}
+    </header>
   );
 };

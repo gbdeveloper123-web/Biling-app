@@ -1,0 +1,64 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "users": {
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+        ".write": "auth != null && (auth.uid === $uid || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+        "files": {
+          "$fileId": {
+            ".validate": "newData.hasChildren(['fileId', 'storagePath', 'originalFileName', 'contentType', 'fileSize', 'status']) && newData.child('fileSize').isNumber() && newData.child('fileSize').val() > 0 && newData.child('fileSize').val() <= 5242880"
+          }
+        }
+      }
+    },
+
+    "companies": {
+      "$companyId": {
+        ".read": "auth != null && (auth.uid === $companyId || root.child('companies').child($companyId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $companyId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+        "members": {
+          "$memberUid": {
+            ".write": "auth != null && ((auth.uid === $memberUid && (!data.exists() || data.child('role').val() === newData.child('role').val())) || root.child('companies').child($companyId).child('members').child(auth.uid).child('role').val() === 'owner' || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+            ".validate": "newData.hasChildren(['uid', 'companyId', 'role', 'status']) && newData.child('companyId').val() === $companyId"
+          }
+        },
+        "files": {
+          "$fileId": {
+            ".write": "auth != null && (auth.uid === $companyId || root.child('companies').child($companyId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $companyId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true)) && (newData.exists() || root.child('companies').child($companyId).child('members').child(auth.uid).child('role').val() === 'owner' || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+            ".validate": "!newData.exists() || (newData.hasChildren(['fileId', 'companyId', 'storagePath', 'originalFileName', 'contentType', 'fileSize', 'status']) && newData.child('companyId').val() === $companyId && newData.child('fileSize').isNumber() && newData.child('fileSize').val() > 0 && newData.child('fileSize').val() <= 26214400)"
+          }
+        }
+      }
+    },
+
+    "merchants": {
+      "$businessId": {
+        ".read": "auth != null && (auth.uid === $businessId || root.child('merchants').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('companies').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $businessId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+        ".write": "auth != null && (auth.uid === $businessId || root.child('merchants').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('companies').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $businessId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+        "members": {
+          "$memberUid": {
+            ".write": "auth != null && ((auth.uid === $memberUid && (!data.exists() || data.child('role').val() === newData.child('role').val())) || root.child('merchants').child($businessId).child('members').child(auth.uid).child('role').val() === 'owner' || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))"
+          }
+        },
+        "goldnifiConversations": {
+          "$convUserId": {
+            ".read": "auth != null && (auth.uid === $convUserId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))",
+            ".write": "auth != null && (auth.uid === $convUserId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))"
+          }
+        },
+        "migrationJobs": {
+          "$jobId": {
+            ".write": "auth != null && newData.exists() && (root.child('merchants').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $businessId || (auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true))"
+          }
+        }
+      }
+    },
+
+    "platform_files": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true"
+    }
+  }
+}

@@ -83,10 +83,21 @@ export interface OnboardingPayload {
   stateCode: string;
   pinCode: string;
   isGstRegistered: boolean;
+  gstRegistrationType?: 'regular' | 'composition' | 'unregistered';
   gstin?: string;
   legalName?: string;
+  tradeName?: string;
+  pan?: string;
+  principalPlaceOfBusiness?: string;
+  registrationEffectiveDate?: string;
+  gstCertificateUrl?: string;
+  taxFilingFrequency?: 'monthly' | 'quarterly_qrmp' | 'cmp08_quarterly' | 'not_applicable';
+  compositionRate?: number;
+  compositionDeclarationAccepted?: boolean;
+  unregisteredDeclarationAccepted?: boolean;
   invoicePrefix: string;
   startingInvoiceNo: number;
   defaultTaxMode: 'inclusive' | 'exclusive';
   defaultPaymentMethods: string[];
+  migrationPreference?: 'import_data' | 'opening_balances' | 'start_fresh' | 'skipped';
 }

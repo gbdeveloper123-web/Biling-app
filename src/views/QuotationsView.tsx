@@ -29,6 +29,9 @@ import {
   QrCode,
   DollarSign,
   Eye,
+  ArrowLeft,
+  ChevronRight,
+  Store,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import {
@@ -68,6 +71,7 @@ import {
   playClickSound,
 } from '../utils/motion';
 import { VyaparisePdfFooter } from '../utils/pdfBranding';
+import { downloadFilesAsZip, FileToZip } from '../utils/zipDownloader';
 
 export const QuotationsView: React.FC = () => {
   const {
@@ -96,6 +100,7 @@ export const QuotationsView: React.FC = () => {
   // Builder Modal State (Create / Edit Quotation)
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
   const [editingQuotationId, setEditingQuotationId] = useState<string | null>(null);
+  const [builderStep, setBuilderStep] = useState<'select_customer_type' | 'customer_action' | 'quote_items'>('select_customer_type');
 
   // Builder Form Fields
   const [documentType, setDocumentType] = useState<QuotationDocumentType>('quotation');
@@ -208,6 +213,7 @@ export const QuotationsView: React.FC = () => {
     setTerms(
       '1. Prices quoted are valid for 15 days from quotation date.\n2. 50% advance payment upon order confirmation; balance on delivery.\n3. Goods carry standard manufacturer warranty.'
     );
+    setBuilderStep('select_customer_type');
     setIsBuilderOpen(true);
   };
 
@@ -242,6 +248,7 @@ export const QuotationsView: React.FC = () => {
     setRoundOffEnabled(qtn.roundOff !== 0);
     setNotes(qtn.notes || '');
     setTerms(qtn.terms || '');
+    setBuilderStep('quote_items');
     setIsBuilderOpen(true);
   };
 
@@ -719,42 +726,103 @@ export const QuotationsView: React.FC = () => {
     }
   };
 
+  // 1-Click ZIP Export for All Filtered Quotations
+  const [isExportingZip, setIsExportingZip] = useState(false);
+
+  const handleDownloadAllQuotationsZip = async () => {
+    if (filteredQuotations.length === 0) return;
+    setIsExportingZip(true);
+    playClickSound();
+
+    try {
+      const files: FileToZip[] = [];
+
+      // 1. Master CSV Register
+      let csv = 'Quote No,Doc Type,Date,Valid Until,Customer Name,Phone,Status,Converted Invoice No,Taxable Amount,Total Tax,Grand Total,Items Count\n';
+      filteredQuotations.forEach((q) => {
+        const totalTaxAmt = (q.cgstAmount || 0) + (q.sgstAmount || 0) + (q.igstAmount || 0);
+        csv += `"${q.quotationNo}","${q.documentType}","${q.quotationDate}","${q.validUntil}","${(q.customerName || 'Walk-in').replace(/"/g, '""')}","${q.customerPhone || ''}","${q.effectiveStatus}","${q.convertedInvoiceNo || ''}",${q.taxableAmount.toFixed(2)},${totalTaxAmt.toFixed(2)},${q.grandTotal.toFixed(2)},${q.items.length}\n`;
+      });
+      files.push({
+        filename: `Quotations_Register_${new Date().toISOString().split('T')[0]}.csv`,
+        content: csv,
+      });
+
+      // 2. Individual Text Summaries
+      filteredQuotations.forEach((q) => {
+        const totalTaxAmt = (q.cgstAmount || 0) + (q.sgstAmount || 0) + (q.igstAmount || 0);
+        let textSummary = `========================================================\n`;
+        textSummary += `${business.name}\n`;
+        textSummary += `${business.address || ''} | GSTIN: ${business.gstin || 'N/A'}\n`;
+        textSummary += `========================================================\n`;
+        textSummary += `DOCUMENT: ${q.documentType.toUpperCase()} #${q.quotationNo}\n`;
+        textSummary += `Date: ${formatDate(q.quotationDate)} | Valid Until: ${formatDate(q.validUntil)}\n`;
+        textSummary += `Status: ${q.effectiveStatus.toUpperCase()}\n`;
+        textSummary += `Customer: ${q.customerName || 'Walk-in'}\n`;
+        if (q.customerPhone) textSummary += `Phone: ${q.customerPhone}\n`;
+        if (q.subject) textSummary += `Subject: ${q.subject}\n`;
+        textSummary += `--------------------------------------------------------\n`;
+        textSummary += `ITEMS:\n`;
+        q.items.forEach((it, idx) => {
+          textSummary += `${idx + 1}. ${it.productName} x ${it.quantity} ${it.unit || 'PCS'} @ Rs.${it.price} = Rs.${it.total} (GST ${it.gstRate}%)\n`;
+        });
+        textSummary += `--------------------------------------------------------\n`;
+        textSummary += `Taxable Amount: Rs.${q.taxableAmount.toFixed(2)}\n`;
+        textSummary += `Total GST: Rs.${totalTaxAmt.toFixed(2)}\n`;
+        textSummary += `GRAND TOTAL: Rs.${q.grandTotal.toFixed(2)}\n`;
+        textSummary += `========================================================\n`;
+
+        files.push({
+          filename: `details/${q.documentType.toUpperCase()}_${q.quotationNo}.txt`,
+          content: textSummary,
+        });
+      });
+
+      await downloadFilesAsZip(`Quotations_Export_${new Date().toISOString().split('T')[0]}.zip`, files);
+      celebrateTaskCompletion(`Exported ${filteredQuotations.length} quotations in ZIP!`);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsExportingZip(false);
+    }
+  };
+
   // Status Badge Helper
   const renderStatusBadge = (status: QuotationStatus) => {
     switch (status) {
       case 'accepted':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
             <CheckCircle2 className="w-3 h-3" /> Accepted
           </span>
         );
       case 'converted':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
             <FileCheck className="w-3 h-3" /> Invoiced
           </span>
         );
       case 'sent':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
             <Send className="w-3 h-3" /> Sent / Open
           </span>
         );
       case 'expired':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
             <Clock className="w-3 h-3" /> Expired
           </span>
         );
       case 'rejected':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30">
             <XCircle className="w-3 h-3" /> Rejected
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
             Draft
           </span>
         );
@@ -762,210 +830,223 @@ export const QuotationsView: React.FC = () => {
   };
 
   return (
-    <div className="vy-view-container space-y-5">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800">
+    <div className="vy-view-container space-y-3 sm:space-y-5">
+      {/* Top Header - Open & Boxless on Mobile as requested */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 p-1 sm:p-5 sm:vy-card-surface border-0 sm:border rounded-none sm:rounded-3xl bg-transparent sm:bg-white sm:dark:bg-[#1A2634] shadow-none sm:shadow-xs">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileSpreadsheet className="w-6 h-6 text-[#0984E3]" />
-              <span>Quotations, Estimates &amp; Proforma Invoices</span>
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-tr from-[#0984E3] to-[#00CEC9] text-white flex items-center justify-center shadow-xs">
+              <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </div>
+            <h1 className="text-base sm:text-xl font-bold text-[#1E272E] dark:text-white">
+              Quotations, Estimates &amp; Proforma
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] sm:text-xs text-[#636E72] dark:text-[#B2BEC3] mt-0.5 sm:mt-1">
             Create GST Quotations, Price Estimates &amp; Proforma bills without deducting stock — convert to Tax Invoice in 1 click.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleDownloadAllQuotationsZip}
+            disabled={isExportingZip || filteredQuotations.length === 0}
+            className="flex items-center gap-1.5 h-7.5 sm:h-9 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-slate-200 dark:border-white/10 bg-white/60 dark:bg-white/5 hover:bg-white text-[#1E272E] dark:text-[#F5F6FA] text-[10.5px] sm:text-xs font-bold transition cursor-pointer disabled:opacity-50"
+            title="Download All Quotations & Estimates as ZIP"
+          >
+            <Download className={`w-3 h-3 sm:w-3.5 sm:h-3.5 text-blue-600 ${isExportingZip ? 'animate-bounce' : ''}`} />
+            <span>{isExportingZip ? 'Packing...' : 'Download All (ZIP)'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => handleOpenNewQuotation('estimate')}
-            className="flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-slate-800 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+            className="flex items-center gap-1.5 h-7.5 sm:h-9 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-slate-200 dark:border-white/10 bg-white/60 dark:bg-white/5 hover:bg-white text-[#1E272E] dark:text-[#F5F6FA] text-[10.5px] sm:text-xs font-bold transition cursor-pointer"
           >
-            <Plus className="w-4 h-4 text-emerald-600" />
+            <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600" />
             <span>Quick Estimate</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleOpenNewQuotation('proforma')}
-            className="flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-slate-800 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+            className="flex items-center gap-1.5 h-7.5 sm:h-9 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-slate-200 dark:border-white/10 bg-white/60 dark:bg-white/5 hover:bg-white text-[#1E272E] dark:text-[#F5F6FA] text-[10.5px] sm:text-xs font-bold transition cursor-pointer"
           >
-            <Plus className="w-4 h-4 text-indigo-600" />
-            <span>Proforma Invoice</span>
+            <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600" />
+            <span>Proforma</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleOpenNewQuotation('quotation')}
-            className="flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-bold shadow-xs transition active:scale-95 cursor-pointer"
+            className="flex items-center gap-1.5 h-7.5 sm:h-9 px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl bg-gradient-to-r from-[#0984E3] to-[#00CEC9] text-white text-[10.5px] sm:text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            <span>Create Quotation</span>
+            <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            <span>Create Quote</span>
           </button>
         </div>
       </div>
 
-      {/* Well-Informed Workflow Banner (Explains Quotation lifecycle clearly) */}
+      {/* Well-Informed Workflow Banner - Desktop Only to prevent tall scrolling on Mobile */}
       {showGuideBanner && (
-        <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800">
+        <div className="hidden sm:block p-4 rounded-3xl bg-gradient-to-r from-[#0984E3]/10 via-[#00CEC9]/10 to-indigo-500/10 border border-white/80 dark:border-white/10 backdrop-blur-md">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
-              <Info className="w-4 h-4 text-[#0984E3]" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                How Quotations &amp; Estimates Work (Complete Guide)
+              <Info className="w-4 h-4 text-[#0984E3] dark:text-[#00CEC9]" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#1E272E] dark:text-white">
+                How Quotations &amp; Estimates Work
               </h3>
             </div>
             <button
               type="button"
               onClick={() => setShowGuideBanner(false)}
-              className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              className="text-xs text-[#636E72] hover:text-[#1E272E] dark:hover:text-white cursor-pointer"
             >
               Hide Guide
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[10px] font-bold uppercase text-[#0984E3] block">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div className="p-3 rounded-2xl bg-white/80 dark:bg-white/5 border border-white/80 dark:border-white/10">
+              <span className="text-[10px] font-bold uppercase text-[#0984E3] dark:text-[#00CEC9] block">
                 Step 1 • Prepare Quote
               </span>
-              <p className="font-bold text-slate-900 dark:text-white mt-0.5">
+              <p className="font-bold text-[#1E272E] dark:text-white mt-0.5">
                 Zero Stock Deduction
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Select products or add custom items with GST &amp; discounts. Inventory stock is NOT deducted until converted.
+              <p className="text-[11px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
+                Select products or add custom items with GST. Inventory is NOT deducted until converted.
               </p>
             </div>
 
-            <div className="p-3 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[10px] font-bold uppercase text-emerald-600 block">
+            <div className="p-3 rounded-2xl bg-white/80 dark:bg-white/5 border border-white/80 dark:border-white/10">
+              <span className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400 block">
                 Step 2 • Export A4 PDF
               </span>
-              <p className="font-bold text-slate-900 dark:text-white mt-0.5">
+              <p className="font-bold text-[#1E272E] dark:text-white mt-0.5">
                 Print &amp; PDF Ready
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-[11px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
                 Download A4 Quotation PDF with HSN, GST breakup &amp; validity date for your customer.
               </p>
             </div>
 
-            <div className="p-3 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[10px] font-bold uppercase text-amber-600 block">
+            <div className="p-3 rounded-2xl bg-white/80 dark:bg-white/5 border border-white/80 dark:border-white/10">
+              <span className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400 block">
                 Step 3 • Track &amp; Revise
               </span>
-              <p className="font-bold text-slate-900 dark:text-white mt-0.5">
-                Approval &amp; Validity Tracking
+              <p className="font-bold text-[#1E272E] dark:text-white mt-0.5">
+                Approval &amp; Tracking
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Mark quotes as Sent, Accepted, or clone a Revised Quote (REV) if the customer negotiates rates.
+              <p className="text-[11px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
+                Mark quotes as Sent, Accepted, or clone a Revised Quote (REV) if customer negotiates.
               </p>
             </div>
 
-            <div className="p-3 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70">
-              <span className="text-[10px] font-bold uppercase text-indigo-600 block">
+            <div className="p-3 rounded-2xl bg-white/80 dark:bg-white/5 border border-white/80 dark:border-white/10">
+              <span className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400 block">
                 Step 4 • 1-Click Bill
               </span>
-              <p className="font-bold text-slate-900 dark:text-white mt-0.5">
+              <p className="font-bold text-[#1E272E] dark:text-white mt-0.5">
                 Convert to GST Invoice
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Click &ldquo;Convert to Invoice&rdquo; anytime — automatically creates Tax Invoice, deducts stock &amp; updates Khata!
+              <p className="text-[11px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
+                Automatically creates Tax Invoice, deducts stock &amp; updates Khata instantly!
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-            Total Quoted Pipeline
+      {/* KPI Summary Cards - Ultra Compact on Mobile as requested */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-4">
+        <div className="p-2 sm:p-4 rounded-xl sm:rounded-3xl bg-white dark:bg-[#1A2634] border border-slate-100 dark:border-slate-800 shadow-2xs sm:vy-card-surface">
+          <span className="text-[9px] sm:text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase tracking-wider block truncate">
+            Total Pipeline
           </span>
-          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+          <p className="text-xs sm:text-xl font-bold font-mono tabular-nums text-[#1E272E] dark:text-white mt-0.5">
             {formatCurrency(kpiStats.totalValue)}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            {kpiStats.totalCount} total quotations &amp; estimates
+          <p className="hidden sm:block text-[10px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
+            {kpiStats.totalCount} quotations &amp; estimates
           </p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <span className="text-[11px] font-bold text-amber-600 uppercase tracking-wider">
-            Open / Sent Estimates
+        <div className="p-2 sm:p-4 rounded-xl sm:rounded-3xl bg-white dark:bg-[#1A2634] border border-slate-100 dark:border-slate-800 shadow-2xs sm:vy-card-surface">
+          <span className="text-[9px] sm:text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider block truncate">
+            Open / Sent
           </span>
-          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
+          <p className="text-xs sm:text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-0.5">
             {formatCurrency(kpiStats.openValue)}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            {kpiStats.openCount} awaiting customer confirmation
+          <p className="hidden sm:block text-[10px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
+            {kpiStats.openCount} awaiting confirmation
           </p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <span className="text-[11px] font-bold text-emerald-600 uppercase tracking-wider">
-            Accepted (Ready to Bill)
+        <div className="p-2 sm:p-4 rounded-xl sm:rounded-3xl bg-white dark:bg-[#1A2634] border border-slate-100 dark:border-slate-800 shadow-2xs sm:vy-card-surface">
+          <span className="text-[9px] sm:text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block truncate">
+            Accepted (Ready)
           </span>
-          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
+          <p className="text-xs sm:text-xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
             {formatCurrency(kpiStats.acceptedValue)}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            {kpiStats.acceptedCount} approved by customer
+          <p className="hidden sm:block text-[10px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
+            {kpiStats.acceptedCount} approved by client
           </p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <span className="text-[11px] font-bold text-[#0984E3] uppercase tracking-wider">
-            Converted to Invoices
+        <div className="p-2 sm:p-4 rounded-xl sm:rounded-3xl bg-white dark:bg-[#1A2634] border border-slate-100 dark:border-slate-800 shadow-2xs sm:vy-card-surface">
+          <span className="text-[9px] sm:text-[10px] font-bold text-[#0984E3] dark:text-[#00CEC9] uppercase tracking-wider block truncate">
+            Converted Invoiced
           </span>
-          <p className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-[#0984E3] dark:text-[#00CEC9] mt-0.5">
+          <p className="text-xs sm:text-xl font-bold font-mono tabular-nums text-[#0984E3] dark:text-[#00CEC9] mt-0.5">
             {formatCurrency(kpiStats.convertedValue)}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
+          <p className="hidden sm:block text-[10px] text-[#636E72] dark:text-[#B2BEC3] mt-0.5">
             {kpiStats.convertedCount} billed • {kpiStats.conversionRate}% win rate
           </p>
         </div>
       </div>
 
-      {/* Search & Filters Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+      {/* Search & Filters Bar - Compact Box on Mobile */}
+      <div className="p-2 sm:p-4 rounded-xl sm:rounded-3xl bg-white dark:bg-[#1A2634] border border-slate-100 dark:border-slate-800 shadow-2xs sm:vy-card-surface flex flex-col lg:flex-row gap-2 sm:gap-2.5 items-stretch lg:items-center justify-between">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             placeholder="Search quote no, customer name, phone, subject..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full h-10 pl-9 pr-3.5 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+            className="w-full h-8 sm:h-10 pl-8.5 sm:pl-9 pr-3 text-xs sm:text-sm rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {/* Document Type Filter */}
           <select
             value={docTypeFilter}
             onChange={(e) => setDocTypeFilter(e.target.value as any)}
-            className="h-10 px-3 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+            className="h-8 sm:h-10 px-2 sm:px-3 text-xs sm:text-sm rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
           >
-            <option value="all">All Types (Quote / Est / PI)</option>
+            <option value="all">All Types</option>
             <option value="quotation">Quotations (QTN)</option>
-            <option value="estimate">Price Estimates (EST)</option>
-            <option value="proforma">Proforma Invoices (PI)</option>
+            <option value="estimate">Estimates (EST)</option>
+            <option value="proforma">Proforma (PI)</option>
           </select>
 
           {/* Status Filter */}
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as any)}
-            className="h-10 px-3 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+            className="h-8 sm:h-10 px-2 sm:px-3 text-xs sm:text-sm rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
           >
             <option value="all">All Statuses</option>
             <option value="draft">Draft</option>
             <option value="sent">Sent / Open</option>
             <option value="accepted">Accepted</option>
-            <option value="converted">Converted to Invoice</option>
+            <option value="converted">Converted</option>
             <option value="expired">Expired</option>
             <option value="rejected">Rejected</option>
           </select>
@@ -974,31 +1055,146 @@ export const QuotationsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Quotations Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+      {/* Quotations List & Table */}
+      <div className="bg-white dark:bg-[#1A2634] border border-slate-100 dark:border-slate-800 rounded-2xl sm:rounded-3xl overflow-hidden sm:vy-card-surface">
         {filteredQuotations.length === 0 ? (
-          <div className="py-16 px-4 text-center space-y-3">
-            <FileSpreadsheet className="w-12 h-12 mx-auto text-slate-300 dark:text-slate-700" />
+          <div className="py-12 sm:py-16 px-4 text-center space-y-2.5 sm:space-y-3">
+            <FileSpreadsheet className="w-10 h-10 sm:w-12 sm:h-12 mx-auto text-slate-300 dark:text-slate-700" />
             <div>
-              <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
                 No Quotations or Estimates Found
               </p>
-              <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 max-w-md mx-auto">
                 Create a professional GST Quotation, Price Estimate, or Proforma Invoice to share with your customers.
               </p>
             </div>
             <button
               type="button"
               onClick={() => handleOpenNewQuotation('quotation')}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0984E3] to-[#00CEC9] text-white text-xs font-bold shadow-xs transition cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               <span>Create First Quotation</span>
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse min-w-[860px]">
+          <>
+            {/* Mobile View: Compact Touch Cards */}
+            <div className="sm:hidden p-2 space-y-1.5">
+              {filteredQuotations.map((qtn) => (
+                <div
+                  key={qtn.id}
+                  className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/5 space-y-1.5 shadow-2xs"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewQuotation(qtn)}
+                        className="font-mono font-bold text-xs text-[#0984E3] dark:text-[#00CEC9] hover:underline cursor-pointer truncate"
+                      >
+                        {qtn.quotationNo}
+                      </button>
+                      <span className="text-[8.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#0984E3]/10 dark:bg-[#00CEC9]/15 text-[#0984E3] dark:text-[#00CEC9] shrink-0">
+                        {qtn.documentType}
+                      </span>
+                    </div>
+                    {renderStatusBadge(qtn.effectiveStatus)}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-xs text-[#1E272E] dark:text-white truncate">
+                        {qtn.customerName || 'Walk-in Customer'}
+                      </p>
+                      {qtn.subject && (
+                        <p className="text-[10px] text-[#636E72] dark:text-[#B2BEC3] truncate">
+                          {qtn.subject}
+                        </p>
+                      )}
+                      <p className="text-[9.5px] text-[#636E72] dark:text-[#B2BEC3]">
+                        {formatDate(qtn.quotationDate)} • {qtn.items.length} items
+                      </p>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <p className="text-xs sm:text-sm font-black text-[#1E272E] dark:text-white font-mono">
+                        {formatCurrency(qtn.grandTotal)}
+                      </p>
+                      <span className="text-[8.5px] text-[#636E72] dark:text-[#B2BEC3]">
+                        GST included
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="pt-1.5 border-t border-black/5 dark:border-white/5 flex items-center justify-between gap-1">
+                    {qtn.status !== 'converted' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setConvertModalQuotation(qtn);
+                          setConvertPaymentMethod('upi');
+                          setConvertAmountPaid(qtn.grandTotal);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-bold text-[9.5px] flex items-center gap-1 shadow-2xs active:scale-95 transition cursor-pointer"
+                      >
+                        <FileCheck className="w-2.5 h-2.5" />
+                        <span>Convert to Bill</span>
+                      </button>
+                    ) : (
+                      <span className="text-[9.5px] font-mono font-bold text-[#0984E3]">
+                        #{qtn.convertedInvoiceNo}
+                      </span>
+                    )}
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewQuotation(qtn)}
+                        className="p-1 rounded-lg border border-black/5 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 text-[#636E72] dark:text-[#B2BEC3] cursor-pointer"
+                        title="View Preview"
+                      >
+                        <Eye className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintQuotationPdf(qtn)}
+                        className="p-1 rounded-lg border border-black/5 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 text-[#636E72] dark:text-[#B2BEC3] cursor-pointer"
+                        title="Print"
+                      >
+                        <Printer className="w-3 h-3" />
+                      </button>
+                      {qtn.status !== 'converted' && (
+                        <button
+                          type="button"
+                          onClick={() => handleEditQuotation(qtn)}
+                          className="p-1 rounded-lg border border-black/5 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 text-[#636E72] dark:text-[#B2BEC3] cursor-pointer"
+                          title="Edit"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteQuotation(qtn.id);
+                          celebrateTaskCompletion(`Quotation #${qtn.quotationNo} deleted.`);
+                        }}
+                        className="p-1 rounded-lg border border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 text-rose-600 cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop View: Full Responsive Table */}
+            <div className="hidden sm:block overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse min-w-[860px]">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                   <th className="py-3 px-4">Quote / Ref No</th>
@@ -1182,292 +1378,393 @@ export const QuotationsView: React.FC = () => {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
       {/* ========================================================================= */}
-      {/* FULL QUOTATION / ESTIMATE BUILDER MODAL                                   */}
+      {/* ========================================================================= */}
+      {/* FULL-PAGE OPEN QUOTATION / ESTIMATE BUILDER (2-STEP CUSTOMER FLOW)        */}
       {/* ========================================================================= */}
       {isBuilderOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-6xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 shrink-0">
-              <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <FileSpreadsheet className="w-5 h-5 text-[#0984E3]" />
-                  <span>
-                    {editingQuotationId ? 'Edit Quotation / Estimate' : 'Create New Quotation / Estimate'}
-                  </span>
-                </h2>
-                <p className="text-xs text-slate-500">
-                  No inventory stock will be deducted until you convert this quotation into a GST Invoice.
-                </p>
+        <div className="fixed inset-0 z-50 bg-[#F8FAFC] dark:bg-[#0B1118] overflow-y-auto">
+          <div className="bg-[#F8FAFC] dark:bg-[#0B1118] w-full min-h-screen flex flex-col">
+            {/* Full-Page Sticky Top Header */}
+            <div className="sticky top-0 z-30 flex items-center justify-between px-4 sm:px-8 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121922] shrink-0">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsBuilderOpen(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back</span>
+                </button>
+                <div>
+                  <h2 className="text-sm sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5 text-[#0984E3]" />
+                    <span>
+                      {editingQuotationId ? 'Edit Quotation / Estimate' : 'Create New Quotation / Estimate'}
+                    </span>
+                  </h2>
+                  <p className="text-[11px] sm:text-xs text-slate-500">
+                    {builderStep === 'select_customer_type'
+                      ? 'Step 1 of 3 • First Select Customer Type'
+                      : builderStep === 'customer_action'
+                      ? 'Step 2 of 3 • Select or Enter Customer Details'
+                      : 'Step 3 of 3 • Add Products & Generate Quotation'}
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsBuilderOpen(false)}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+
+              <div className="flex items-center gap-2">
+                {/* Step Indicator Pills */}
+                <div className="hidden md:flex items-center gap-1.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setBuilderStep('select_customer_type')}
+                    className={`px-3 py-1.5 rounded-xl cursor-pointer transition ${
+                      builderStep === 'select_customer_type'
+                        ? 'bg-[#0984E3] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    1. Customer Type
+                  </button>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <button
+                    type="button"
+                    onClick={() => setBuilderStep('customer_action')}
+                    className={`px-3 py-1.5 rounded-xl cursor-pointer transition ${
+                      builderStep === 'customer_action'
+                        ? 'bg-[#0984E3] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    2. Select Customer
+                  </button>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  <button
+                    type="button"
+                    onClick={() => setBuilderStep('quote_items')}
+                    className={`px-3 py-1.5 rounded-xl cursor-pointer transition ${
+                      builderStep === 'quote_items'
+                        ? 'bg-[#0984E3] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    3. Items &amp; Quote
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsBuilderOpen(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            {/* Modal Scrollable Body */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-              {/* Row 1: Document Type, Number, Dates & Validity Presets */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Document Type
-                  </label>
-                  <select
-                    value={documentType}
-                    onChange={(e) => {
-                      const nextType = e.target.value as QuotationDocumentType;
-                      setDocumentType(nextType);
-                      if (!editingQuotationId) {
-                        setQuotationNo(generateNextQuotationNo(nextType));
-                      }
-                    }}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold"
-                  >
-                    <option value="quotation">Formal Quotation (QTN)</option>
-                    <option value="estimate">Price Estimate / Kachha Quote (EST)</option>
-                    <option value="proforma">Proforma Invoice (PI)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Quotation / Ref No *
-                  </label>
-                  <input
-                    type="text"
-                    value={quotationNo}
-                    onChange={(e) => setQuotationNo(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono font-bold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Quotation Date
-                  </label>
-                  <input
-                    type="date"
-                    value={quotationDate}
-                    onChange={(e) => setQuotationDate(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-slate-700 dark:text-slate-300">
-                      Valid Until ({validityDays}d)
-                    </label>
-                    <div className="flex gap-1">
-                      {[7, 15, 30].map((d) => (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => handleSelectValidityDays(d)}
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                            validityDays === d
-                              ? 'bg-[#0984E3] text-white'
-                              : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {d}d
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <input
-                    type="date"
-                    value={validUntilDate}
-                    onChange={(e) => setValidUntilDate(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* Row 2: Customer Selection & Subject */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-7 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <User className="w-4 h-4 text-[#0984E3]" /> Customer / Party Selection
+            {/* Full-Page Body */}
+            <div className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+              {builderStep === 'select_customer_type' && (
+                /* ================================================================= */
+                /* PAGE 1: CHOOSE CUSTOMER TYPE FIRST (SIMPLE, OPEN & FULL PAGE)     */
+                /* ================================================================= */
+                <div className="space-y-6 py-2">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#0984E3]">
+                      <User className="w-4 h-4" /> Step 1 • Customer Type
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <h3 className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white">
+                      Select Customer Type
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      Choose the type of customer first to open the next screen.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+                    {/* Card 1: Select Registered Customer */}
+                    <div
+                      onClick={() => {
+                        playClickSound();
+                        setCustomerMode('existing');
+                        setBuilderStep('customer_action');
+                      }}
+                      className="group p-6 rounded-2xl bg-white dark:bg-[#16202C] border-2 border-slate-200 dark:border-slate-800 hover:border-[#0984E3] transition-all cursor-pointer flex flex-col justify-between min-h-[190px] sm:min-h-[230px] shadow-xs"
+                    >
+                      <div className="space-y-3.5">
+                        <div className="flex items-center justify-between">
+                          <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-[#0984E3] flex items-center justify-center">
+                            <User className="w-6 h-6" />
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold text-xs">
+                            {customers.length} Saved
+                          </span>
+                        </div>
+                        <div>
+                          <h4 className="text-lg font-black text-slate-900 dark:text-white group-hover:text-[#0984E3] transition-colors">
+                            1. Select Registered Customer
+                          </h4>
+                          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                            Select from your saved customers and parties directory with 1 click.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs sm:text-sm font-extrabold text-[#0984E3]">
+                        <span>Select Registered Customer</span>
+                        <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                      </div>
+                    </div>
+
+                    {/* Card 2: Add New Customer */}
+                    <div
+                      onClick={() => {
+                        playClickSound();
+                        setCustomerMode('new');
+                        setNewPartyError(null);
+                        setBuilderStep('customer_action');
+                      }}
+                      className="group p-6 rounded-2xl bg-white dark:bg-[#16202C] border-2 border-slate-200 dark:border-slate-800 hover:border-emerald-500 transition-all cursor-pointer flex flex-col justify-between min-h-[190px] sm:min-h-[230px] shadow-xs"
+                    >
+                      <div className="space-y-3.5">
+                        <div className="flex items-center justify-between">
+                          <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                            <UserPlus className="w-6 h-6" />
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold text-xs">
+                            New Party
+                          </span>
+                        </div>
+                        <div>
+                          <h4 className="text-lg font-black text-slate-900 dark:text-white group-hover:text-emerald-600 transition-colors">
+                            2. Add New Customer
+                          </h4>
+                          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                            Register a new customer with Name, Phone Number, GSTIN &amp; Address.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs sm:text-sm font-extrabold text-emerald-600">
+                        <span>Add New Customer</span>
+                        <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                      </div>
+                    </div>
+
+                    {/* Card 3: Walk-in Customer */}
+                    <div
+                      onClick={() => {
+                        playClickSound();
+                        setCustomerMode('walk_in');
+                        setBuilderStep('customer_action');
+                      }}
+                      className="group p-6 rounded-2xl bg-white dark:bg-[#16202C] border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 transition-all cursor-pointer flex flex-col justify-between min-h-[190px] sm:min-h-[230px] shadow-xs"
+                    >
+                      <div className="space-y-3.5">
+                        <div className="flex items-center justify-between">
+                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center">
+                            <Store className="w-6 h-6" />
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-xs">
+                            Quick Walk-in
+                          </span>
+                        </div>
+                        <div>
+                          <h4 className="text-lg font-black text-slate-900 dark:text-white group-hover:text-indigo-600 transition-colors">
+                            3. Walk-in Customer
+                          </h4>
+                          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                            Create a quick counter estimate or enter customer name manually without registration.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs sm:text-sm font-extrabold text-indigo-600">
+                        <span>Continue as Walk-in</span>
+                        <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {builderStep === 'customer_action' && (
+                /* ================================================================= */
+                /* PAGE 2: DEDICATED PAGE FOR THE CHOSEN CUSTOMER TYPE               */
+                /* ================================================================= */
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => setCustomerMode('existing')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                          customerMode === 'existing'
-                            ? 'bg-[#0984E3] text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                        }`}
+                        onClick={() => setBuilderStep('select_customer_type')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
                       >
-                        1. Select Registered Customer
+                        <ArrowLeft className="w-4 h-4" />
+                        <span>Change Customer Type</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setCustomerMode('walk_in')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                          customerMode === 'walk_in'
-                            ? 'bg-[#0984E3] text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        2. Enter Name Manually
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleOpenAddNewPartyModal}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer flex items-center gap-1"
-                      >
-                        <UserPlus className="w-3 h-3" />
-                        <span>+ Add New Party</span>
-                      </button>
+                      <div>
+                        <h3 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white">
+                          {customerMode === 'existing'
+                            ? 'Select Registered Customer'
+                            : customerMode === 'new'
+                            ? 'Add New Customer'
+                            : 'Walk-in Customer Details'}
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          {customerMode === 'existing'
+                            ? 'Tap a customer below to select and continue to products'
+                            : customerMode === 'new'
+                            ? 'Fill in basic details to save customer and continue'
+                            : 'Enter optional walk-in details or skip directly to products'}
+                        </p>
+                      </div>
                     </div>
                   </div>
 
-                  {customerMode === 'existing' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                          Search Customer (Name or Phone)
-                        </label>
-                        <div className="relative">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  {/* MODE 1: SELECT REGISTERED CUSTOMER */}
+                  {customerMode === 'existing' && (
+                    <div className="space-y-4">
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <div className="relative flex-1">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type="text"
-                            placeholder="Type name or phone..."
+                            placeholder="Search customer by name, mobile number, or GSTIN..."
                             value={registeredCustomerSearch}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setRegisteredCustomerSearch(val);
-                              const matches = customers.filter(
-                                (c) =>
-                                  c.name.toLowerCase().includes(val.toLowerCase()) ||
-                                  c.phone.includes(val)
-                              );
-                              if (matches.length > 0) {
-                                setSelectedCustomerId(matches[0].id);
-                              }
-                            }}
-                            className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+                            onChange={(e) => setRegisteredCustomerSearch(e.target.value)}
+                            className="w-full h-11 sm:h-12 pl-10 pr-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#16202C] text-sm text-slate-900 dark:text-white"
                           />
                         </div>
-                      </div>
-                      <div>
-                        <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                          Registered Customer ({filteredRegisteredCustomers.length})
-                        </label>
-                        <select
-                          value={selectedCustomerId}
-                          onChange={(e) => setSelectedCustomerId(e.target.value)}
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold"
+                        <button
+                          type="button"
+                          onClick={() => setCustomerMode('new')}
+                          className="h-11 sm:h-12 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
                         >
-                          {filteredRegisteredCustomers.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.phone}) {c.gstin ? `• GSTIN: ${c.gstin}` : ''}
-                            </option>
-                          ))}
-                        </select>
+                          <UserPlus className="w-4 h-4" />
+                          <span>+ Add New Customer</span>
+                        </button>
                       </div>
-                      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px]">
-                        <div className="space-x-2">
-                          <span>
-                            <strong>Name:</strong> {activeBuilderCustomer.name}
-                          </span>
-                          <span>•</span>
-                          <span>
-                            <strong>Phone:</strong> {activeBuilderCustomer.phone || 'N/A'}
-                          </span>
-                          {activeBuilderCustomer.gstin && (
-                            <>
-                              <span>•</span>
-                              <span>
-                                <strong>GSTIN:</strong> {activeBuilderCustomer.gstin}
-                              </span>
-                            </>
-                          )}
-                          {activeBuilderCustomer.address && (
-                            <>
-                              <span>•</span>
-                              <span>
-                                <strong>Address:</strong> {activeBuilderCustomer.address}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <span className="font-mono font-bold text-[#0984E3]">
-                          {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
-                        </span>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                        {filteredRegisteredCustomers.map((c) => {
+                          const isSelected = selectedCustomerId === c.id;
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => {
+                                playClickSound();
+                                setSelectedCustomerId(c.id);
+                              }}
+                              className={`p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between gap-3 ${
+                                isSelected
+                                  ? 'border-[#0984E3] bg-blue-50/40 dark:bg-blue-950/30'
+                                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#16202C] hover:border-[#0984E3]'
+                              }`}
+                            >
+                              <div>
+                                <p className="font-bold text-sm sm:text-base text-slate-900 dark:text-white">
+                                  {c.name}
+                                </p>
+                                <p className="text-xs font-mono text-slate-500 mt-0.5">{c.phone}</p>
+                                {c.gstin && (
+                                  <p className="text-[11px] font-mono text-slate-500 mt-1">
+                                    GSTIN: {c.gstin}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                                <span className="text-xs font-bold text-[#0984E3]">
+                                  {isSelected ? '✓ Selected' : 'Tap to select'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    playClickSound();
+                                    setSelectedCustomerId(c.id);
+                                    setBuilderStep('quote_items');
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
+                                >
+                                  <span>Select &amp; Continue</span>
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex justify-end pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setBuilderStep('quote_items')}
+                          className="px-6 py-3 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
+                        >
+                          <span>Continue with {activeBuilderCustomer.name}</span>
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                          Customer Name (Manual Entry) *
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Type customer or company name directly..."
-                          value={walkInName}
-                          onChange={(e) => setWalkInName(e.target.value)}
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                          Mobile Number (Optional)
-                        </label>
-                        <input
-                          type="tel"
-                          placeholder="98XXXXXXXX"
-                          value={walkInPhone}
-                          onChange={(e) => setWalkInPhone(e.target.value)}
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                          Billing Address (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Street, City"
-                          value={walkInAddress}
-                          onChange={(e) => setWalkInAddress(e.target.value)}
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
+                  )}
+
+                  {/* MODE 2: ADD NEW CUSTOMER */}
+                  {customerMode === 'new' && (
+                    <div className="p-5 sm:p-7 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 space-y-5">
+                      {newPartyError && (
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold text-xs">
+                          {newPartyError}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm">
                         <div>
-                          <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                            GSTIN (Opt.)
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            Customer / Party Name *
                           </label>
                           <input
                             type="text"
-                            placeholder="27ABCDE..."
-                            value={walkInGstin}
-                            onChange={(e) => setWalkInGstin(e.target.value.toUpperCase())}
-                            className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono uppercase"
+                            placeholder="e.g. Shree Ganesh Enterprises"
+                            value={newPartyName}
+                            onChange={(e) => setNewPartyName(e.target.value)}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
                           />
                         </div>
                         <div>
-                          <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            Mobile Number (10 digits) *
+                          </label>
+                          <input
+                            type="tel"
+                            placeholder="9876543210"
+                            value={newPartyPhone}
+                            onChange={(e) => setNewPartyPhone(e.target.value)}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            GSTIN (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="27ABCDE1234F1Z5"
+                            value={newPartyGstin}
+                            onChange={(e) => setNewPartyGstin(e.target.value.toUpperCase())}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-mono uppercase"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                             State
                           </label>
                           <select
-                            value={walkInStateCode}
-                            onChange={(e) => setWalkInStateCode(e.target.value)}
-                            className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                            value={newPartyStateCode}
+                            onChange={(e) => setNewPartyStateCode(e.target.value)}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
                           >
                             {INDIAN_STATES.map((st) => (
                               <option key={st.code} value={st.code}>
@@ -1476,47 +1773,193 @@ export const QuotationsView: React.FC = () => {
                             ))}
                           </select>
                         </div>
+                        <div className="sm:col-span-2">
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            Billing Address (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Shop/Office No, Street, City"
+                            value={newPartyAddress}
+                            onChange={(e) => setNewPartyAddress(e.target.value)}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            handleSaveNewParty(e as any);
+                            if (newPartyName.trim() && newPartyPhone.replace(/\D/g, '').length >= 10) {
+                              setBuilderStep('quote_items');
+                            }
+                          }}
+                          className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
+                        >
+                          <span>Save Customer &amp; Continue</span>
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* MODE 3: WALK-IN CUSTOMER */}
+                  {customerMode === 'walk_in' && (
+                    <div className="p-5 sm:p-7 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 space-y-5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm">
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            Walk-in Customer Name (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Leave blank for Walk-in Customer or enter name..."
+                            value={walkInName}
+                            onChange={(e) => setWalkInName(e.target.value)}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            Mobile Number (Optional)
+                          </label>
+                          <input
+                            type="tel"
+                            placeholder="98XXXXXXXX"
+                            value={walkInPhone}
+                            onChange={(e) => setWalkInPhone(e.target.value)}
+                            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setBuilderStep('quote_items')}
+                          className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
+                        >
+                          <span>Continue to Products &amp; Quote</span>
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
                   )}
                 </div>
+              )}
 
-                {/* Subject & Inquiry Reference */}
-                <div className="lg:col-span-5 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
-                  <span className="font-bold text-slate-900 dark:text-white block">
-                    Quotation Subject &amp; Inquiry Reference
-                  </span>
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                      Subject / Quotation Title
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Supply of Office Electronics & Accessories"
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 font-semibold mb-1">
-                      Customer Inquiry / PO Ref (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. RFQ-2026-19 or Verbal Inquiry"
-                      value={referenceNo}
-                      onChange={(e) => setReferenceNo(e.target.value)}
-                      className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
+              {builderStep === 'quote_items' && (
+                <>
+                  {/* Selected Customer Summary Bar with Quick Change Button */}
+                  <div className="p-4 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#0984E3] text-white flex items-center justify-center font-bold">
+                        <User className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-bold uppercase text-[#0984E3] block">
+                          Selected Customer ({customerMode === 'existing' ? 'Registered' : customerMode === 'new' ? 'New Party' : 'Walk-in'})
+                        </span>
+                        <p className="font-black text-sm sm:text-base text-slate-900 dark:text-white">
+                          {activeBuilderCustomer.name}{' '}
+                          {activeBuilderCustomer.phone ? `• ${activeBuilderCustomer.phone}` : ''}
+                        </p>
+                      </div>
+                    </div>
 
-              {/* Row 3: Add Products from Catalog OR Custom Item */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                {/* Catalog Picker (7 cols) */}
-                <div className="lg:col-span-7 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setBuilderStep('select_customer_type')}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Change Customer
+                    </button>
+                  </div>
+
+                  {/* Row 1: Document Type, Number, Dates & Validity Presets */}
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 rounded-2xl bg-white dark:bg-[#16202C] border border-slate-200 dark:border-slate-800 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Document Type
+                      </label>
+                      <select
+                        value={documentType}
+                        onChange={(e) => {
+                          const nextType = e.target.value as QuotationDocumentType;
+                          setDocumentType(nextType);
+                          if (!editingQuotationId) {
+                            setQuotationNo(generateNextQuotationNo(nextType));
+                          }
+                        }}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold"
+                      >
+                        <option value="quotation">Formal Quotation (QTN)</option>
+                        <option value="estimate">Price Estimate / Kachha Quote (EST)</option>
+                        <option value="proforma">Proforma Invoice (PI)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Quotation / Ref No *
+                      </label>
+                      <input
+                        type="text"
+                        value={quotationNo}
+                        onChange={(e) => setQuotationNo(e.target.value)}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono font-bold"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Quotation Date
+                      </label>
+                      <input
+                        type="date"
+                        value={quotationDate}
+                        onChange={(e) => setQuotationDate(e.target.value)}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-bold text-slate-700 dark:text-slate-300">
+                          Valid Until ({validityDays}d)
+                        </label>
+                        <div className="flex gap-1">
+                          {[7, 15, 30].map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => handleSelectValidityDays(d)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                validityDays === d
+                                  ? 'bg-[#0984E3] text-white'
+                                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {d}d
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <input
+                        type="date"
+                        value={validUntilDate}
+                        onChange={(e) => setValidUntilDate(e.target.value)}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Row 3: Add Products from Catalog OR Custom Item */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                    {/* Catalog Picker (7 cols) */}
+                    <div className="lg:col-span-7 p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <Package className="w-4 h-4 text-[#0984E3]" /> Add Items from Store Catalog
@@ -1861,40 +2304,45 @@ export const QuotationsView: React.FC = () => {
                   </div>
                 </div>
               </div>
+                </>
+              )}
             </div>
 
-            {/* Modal Footer */}
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsBuilderOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancel
-              </button>
+            {/* Full-Page Sticky Footer */}
+            {builderStep === 'quote_items' && (
+              <div className="sticky bottom-0 z-30 px-4 sm:px-8 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121922] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBuilderStep('customer_action')}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to Customer</span>
+                </button>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={items.length === 0}
-                  onClick={() => handleSaveQuotation('draft')}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                >
-                  Save as Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={items.length === 0}
-                  onClick={() => handleSaveQuotation('sent')}
-                  className="px-5 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-bold shadow-sm disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>
-                    {editingQuotationId ? 'Save Changes' : 'Generate & Preview Quotation'}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={items.length === 0}
+                    onClick={() => handleSaveQuotation('draft')}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    Save as Draft
+                  </button>
+                  <button
+                    type="button"
+                    disabled={items.length === 0}
+                    onClick={() => handleSaveQuotation('sent')}
+                    className="px-5 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs sm:text-sm font-bold shadow-sm disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {editingQuotationId ? 'Save Changes' : 'Generate & Preview Quotation'}
+                    </span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}

@@ -16,65 +16,270 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isSignedIn() && request.auth.token.email == 'gbdeveloper123@gmail.com';
+      return isSignedIn() && request.auth.token.email == 'gbdeveloper123@gmail.com' && request.auth.token.email_verified == true;
     }
 
-    // Test connection doc
+    function isCompanyPrimaryOwner(companyId) {
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/companies/$(companyId)) &&
+          get(/databases/$(database)/documents/companies/$(companyId)).data.primaryOwnerId == request.auth.uid) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId == companyId &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner') ||
+        isSuperAdmin()
+      );
+    }
+
+    function isMerchantOwnerOrMember(merchantId) {
+      return isSignedIn() && (
+        request.auth.uid == merchantId ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId == merchantId) ||
+        (exists(/databases/$(database)/documents/companies/$(merchantId)) &&
+          get(/databases/$(database)/documents/companies/$(merchantId)).data.primaryOwnerId == request.auth.uid) ||
+        isSuperAdmin()
+      );
+    }
+
+    // Authenticated connectivity probe document
     match /test/connection {
-      allow read: if true;
+      allow read: if isSignedIn();
     }
 
-    // Merchants multi-tenant profile
-    match /merchants/{merchantId} {
-      allow read: if isSignedIn();
-      allow create, update: if isOwner(merchantId) || isSuperAdmin();
+    // Strict Company & Branch Isolation
+    match /companies/{companyId} {
+      allow get: if isSignedIn() && (resource.data.primaryOwnerId == request.auth.uid || isSuperAdmin());
+      allow list: if isSignedIn() && (resource.data.primaryOwnerId == request.auth.uid || isSuperAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.companyId == companyId
+        && request.resource.data.primaryOwnerId == request.auth.uid;
+      allow update: if isSignedIn()
+        && (resource.data.primaryOwnerId == request.auth.uid || isSuperAdmin())
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.primaryOwnerId == resource.data.primaryOwnerId;
       allow delete: if false;
+
+      match /branches/{branchId} {
+        allow get, list: if isCompanyPrimaryOwner(companyId);
+        allow create, update: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.companyId == companyId
+          && request.resource.data.branchId == branchId
+          && request.resource.data.branchName is string
+          && request.resource.data.branchName.size() > 0
+          && request.resource.data.branchCode is string
+          && request.resource.data.branchCode.size() > 0;
+        allow delete: if false;
+      }
+
+      match /purchases/{purchaseId} {
+        allow get, list: if isCompanyPrimaryOwner(companyId);
+        allow create, update: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.companyId == companyId
+          && request.resource.data.branchId is string
+          && request.resource.data.branchId.size() > 0
+          && request.resource.data.branchNameSnapshot is string
+          && request.resource.data.branchCodeSnapshot is string;
+        allow delete: if false;
+      }
+
+      match /branchStock/{branchStockId} {
+        allow get, list: if isCompanyPrimaryOwner(companyId);
+        allow create, update: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.companyId == companyId
+          && request.resource.data.branchId is string
+          && request.resource.data.branchId.size() > 0
+          && request.resource.data.productId is string
+          && request.resource.data.availableQuantity >= 0;
+        allow delete: if false;
+      }
+
+      match /stockHistory/{movementId} {
+        allow get, list: if isCompanyPrimaryOwner(companyId);
+        allow create: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.companyId == companyId
+          && request.resource.data.branchId is string
+          && request.resource.data.branchId.size() > 0;
+        allow update, delete: if false;
+      }
+
+      match /stockTransfers/{transferId} {
+        allow get, list: if isCompanyPrimaryOwner(companyId);
+        allow create, update: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.companyId == companyId
+          && request.resource.data.sourceBranchId is string
+          && request.resource.data.destinationBranchId is string
+          && request.resource.data.sourceBranchId != request.resource.data.destinationBranchId;
+        allow delete: if false;
+      }
+
+      // Company-Scoped Firebase Storage File Metadata (Zero raw file bytes in Firestore)
+      match /files/{fileId} {
+        allow get, list: if isCompanyPrimaryOwner(companyId);
+        allow create: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.fileId == fileId
+          && request.resource.data.companyId == companyId
+          && request.resource.data.userId is string
+          && request.resource.data.userId.size() <= 128
+          && request.resource.data.storagePath is string
+          && request.resource.data.storagePath.size() > 5
+          && request.resource.data.storagePath.size() <= 400
+          && request.resource.data.originalFileName is string
+          && request.resource.data.originalFileName.size() <= 200
+          && request.resource.data.contentType is string
+          && request.resource.data.contentType.size() <= 120
+          && request.resource.data.fileSize is number
+          && request.resource.data.fileSize > 0
+          && request.resource.data.fileSize <= 26214400
+          && request.resource.data.status == 'active';
+        allow update: if isCompanyPrimaryOwner(companyId)
+          && request.resource.data.fileId == resource.data.fileId
+          && request.resource.data.companyId == resource.data.companyId
+          && request.resource.data.storagePath == resource.data.storagePath
+          && request.resource.data.status in ['active', 'replaced', 'archived', 'deleted'];
+        allow delete: if isSuperAdmin();
+      }
+    }
+
+    // Merchants multi-tenant profile & business collections (strictly tenant-isolated on biliing-app)
+    match /merchants/{merchantId} {
+      allow read: if isMerchantOwnerOrMember(merchantId);
+      allow create, update: if isMerchantOwnerOrMember(merchantId);
+      allow delete: if false;
+
+      // Full Store Cloud Snapshots
+      match /snapshots/{snapshotId} {
+        allow read, create, update: if isMerchantOwnerOrMember(merchantId);
+        allow delete: if false;
+      }
+
+      // Connection Diagnostics Ping
+      match /diagnostics/{diagId} {
+        allow read, create, update: if isMerchantOwnerOrMember(merchantId);
+        allow delete: if false;
+      }
 
       // Products subcollection
       match /products/{productId} {
-        allow read: if isSignedIn();
-        allow write: if isOwner(merchantId) || isSuperAdmin();
+        allow read, write: if isMerchantOwnerOrMember(merchantId);
+      }
+
+      // Customers subcollection
+      match /customers/{customerId} {
+        allow read, write: if isMerchantOwnerOrMember(merchantId);
+      }
+
+      // Suppliers subcollection
+      match /suppliers/{supplierId} {
+        allow read, write: if isMerchantOwnerOrMember(merchantId);
+      }
+
+      // Purchases subcollection
+      match /purchases/{purchaseId} {
+        allow read, create, update: if isMerchantOwnerOrMember(merchantId);
+        allow delete: if false;
+      }
+
+      // Khata / Udhaar Ledger subcollection
+      match /khata/{entryId} {
+        allow read, create, update: if isMerchantOwnerOrMember(merchantId);
+        allow delete: if false;
+      }
+
+      // Expenses subcollection
+      match /expenses/{expenseId} {
+        allow read, create, update: if isMerchantOwnerOrMember(merchantId);
+        allow delete: if false;
+      }
+
+      // GOLDNIFI AI Conversations subcollection
+      match /goldnifiConversations/{sessionId} {
+        allow read, write: if isMerchantOwnerOrMember(merchantId);
       }
 
       // Invoices subcollection
       match /invoices/{invoiceId} {
-        allow read: if isOwner(merchantId) || isSuperAdmin();
-        allow create, update: if isOwner(merchantId) || isSuperAdmin();
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId);
         allow delete: if false;
       }
 
       // Barcode History subcollection
       match /barcodeHistory/{barcodeId} {
-        allow read: if isSignedIn();
-        allow create, update: if isOwner(merchantId) || isSuperAdmin();
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId);
         allow delete: if false;
       }
 
       // Template Entitlements: Merchant can only read their own verified status; ONLY Super Admin or server write
       match /templateEntitlements/{entitlementId} {
-        allow read: if isOwner(merchantId) || isSuperAdmin();
+        allow read: if isMerchantOwnerOrMember(merchantId);
         allow write: if isSuperAdmin();
       }
 
       // Template Orders: Merchant can initiate orders; only Super Admin or server can update/settle
       match /templateOrders/{orderId} {
-        allow read: if isOwner(merchantId) || isSuperAdmin();
-        allow create: if isOwner(merchantId);
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create: if isMerchantOwnerOrMember(merchantId);
         allow update, delete: if isSuperAdmin();
       }
 
-      // Staff Members & Multi-Role RBAC Records: Tenant isolated; only Business Owner or Super Admin can write
+      // Staff Members & Multi-Role RBAC Records: Tenant isolated; mandatory assignedBranchIds required
       match /staffMembers/{staffId} {
-        allow read: if isOwner(merchantId) || isSuperAdmin();
-        allow create, update: if (isOwner(merchantId) || isSuperAdmin())
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId)
+          && request.resource.data.businessId == merchantId
+          && request.resource.data.assignedBranchIds is list
+          && request.resource.data.assignedBranchIds.size() > 0;
+        allow delete: if false;
+      }
+
+      // Tenant-Specific Configurable Role Definitions (Owner, Manager, Cashier, Inventory Manager, Accountant)
+      match /roleDefinitions/{roleId} {
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId)
+          && request.resource.data.businessId == merchantId
+          && request.resource.data.roleId == roleId;
+        allow delete: if false;
+      }
+
+      // Tenant-Specific Role Assignments (Mapping Staff to Roles, Branch Scopes, and Overrides)
+      match /roleAssignments/{assignmentId} {
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId)
           && request.resource.data.businessId == merchantId;
         allow delete: if false;
       }
 
       // Protected Staff Security & Activity Audit Logs: Append-only, immutable
       match /staffAuditLogs/{auditId} {
-        allow read: if isOwner(merchantId) || isSuperAdmin();
-        allow create: if isOwner(merchantId) || isSuperAdmin();
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create: if isMerchantOwnerOrMember(merchantId);
+        allow update, delete: if false;
+      }
+
+      // Business Data Migration Jobs: Strictly tenant-isolated, no hard deletion of audit history
+      match /migrationJobs/{jobId} {
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId)
+          && request.resource.data.businessId == merchantId
+          && request.resource.data.jobId == jobId;
+        allow delete: if false;
+      }
+
+      // Opening Balance Ledger Entries: Tenant-isolated
+      match /openingBalances/{entryId} {
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create, update: if isMerchantOwnerOrMember(merchantId)
+          && request.resource.data.businessId == merchantId
+          && request.resource.data.amount >= 0;
+        allow delete: if isMerchantOwnerOrMember(merchantId);
+      }
+
+      // Migration Audit Trail: Append-only, immutable
+      match /migrationAuditLogs/{logId} {
+        allow read: if isMerchantOwnerOrMember(merchantId);
+        allow create: if isMerchantOwnerOrMember(merchantId)
+          && request.resource.data.businessId == merchantId;
         allow update, delete: if false;
       }
     }
@@ -83,5 +288,104 @@ service cloud.firestore {
     match /superadmin_audit_logs/{logId} {
       allow read, write: if isSuperAdmin();
     }
+
+    // Legal Policies & Version Management: Public can only read Published or Archived policy versions; Drafts are restricted to Super Admin
+    match /legal_policies/{policyId} {
+      allow read: if resource.data.status == 'Published' || resource.data.status == 'Archived' || isSuperAdmin();
+      allow write: if isSuperAdmin();
+
+      match /versions/{versionId} {
+        allow read: if resource.data.status == 'Published' || resource.data.status == 'Archived' || isSuperAdmin();
+        allow write: if isSuperAdmin();
+      }
+    }
+
+    // Legal Consents & Policy Acceptance Records: Append-only immutable acceptance logs
+    match /legal_consents/{consentId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.acceptedTermsAndPrivacy == true;
+      allow update, delete: if false;
+    }
+
+    // Authenticated User Profile & Company Membership Mapping
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isSuperAdmin();
+      allow create, update: if (isOwner(userId) || isSuperAdmin())
+        && request.resource.data.uid == userId;
+      allow delete: if false;
+
+      // User-Scoped Profile File Metadata
+      match /files/{fileId} {
+        allow get, list: if isOwner(userId) || isSuperAdmin();
+        allow create: if (isOwner(userId) || isSuperAdmin())
+          && request.resource.data.fileId == fileId
+          && request.resource.data.userId == userId
+          && request.resource.data.storagePath is string
+          && request.resource.data.storagePath.size() <= 400
+          && request.resource.data.fileSize is number
+          && request.resource.data.fileSize > 0
+          && request.resource.data.fileSize <= 5242880;
+        allow update: if (isOwner(userId) || isSuperAdmin())
+          && request.resource.data.fileId == resource.data.fileId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.status in ['active', 'replaced', 'deleted'];
+        allow delete: if isSuperAdmin();
+      }
+    }
+
+    // Platform Asset File Metadata (Super Admin Write, Signed-In Read)
+    match /platform_files/{fileId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // =========================================================================
+    // ONE-TIME REFERRAL COMMISSION COLLECTIONS (Strict RBAC & Anti-Tampering)
+    // =========================================================================
+
+    // Global Referral Configuration: Signed-in users can read active rates; ONLY Super Admin writes
+    match /referral_config/{configId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.commissionPercentage is number
+        && request.resource.data.commissionPercentage >= 0
+        && request.resource.data.commissionPercentage <= 100
+        && request.resource.data.fixedBonusAmount is number
+        && request.resource.data.fixedBonusAmount >= 0;
+      allow delete: if false;
+    }
+
+    // Referral Relationships: Referrer can read ONLY their own referrals; client users CANNOT forge/modify
+    match /referral_relationships/{referralId} {
+      allow get, list: if isSuperAdmin()
+        || (isSignedIn() && resource.data.referrerUserId == request.auth.uid);
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.referralId == referralId
+        && request.resource.data.lockedAfterRegistration == true;
+      allow delete: if false;
+    }
+
+    // Referral Rewards: Referrer can read ONLY their own rewards; normal users can NEVER mutate commissions or payouts
+    match /referral_rewards/{rewardId} {
+      allow get, list: if isSuperAdmin()
+        || (isSignedIn() && resource.data.referrerUserId == request.auth.uid);
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.rewardId == rewardId
+        && request.resource.data.finalCommissionAmount is number
+        && request.resource.data.finalCommissionAmount >= 0;
+      allow delete: if false;
+    }
+
+    // Immutable Referral Audit Logs: Append-only, Super Admin read/create only, zero update/delete
+    match /referral_audit_logs/{auditId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        && request.resource.data.auditId == auditId
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 4
+        && request.resource.data.reason.size() <= 500;
+      allow update, delete: if false;
+    }
   }
 }
+

@@ -1,0 +1,284 @@
+rules_version = '2';
+
+// ============================================================================
+// VYAPARRISE — PRODUCTION FIREBASE STORAGE SECURITY RULES
+// ============================================================================
+// Zero public read/write. Strict authentication, company tenant isolation,
+// staff & branch authorization, Super Admin verified email gate, content-type
+// allowlists, dangerous file blocking, and category-specific size limits.
+// ============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // Authentication & Role Helpers
+    // ------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'gbdeveloper123@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isCompanyOwner(companyId) {
+      return isSignedIn() && (
+        request.auth.uid == companyId ||
+        (
+          firestore.exists(/databases/(default)/documents/companies/$(companyId)) &&
+          firestore.get(/databases/(default)/documents/companies/$(companyId)).data.primaryOwnerId == request.auth.uid
+        ) ||
+        (
+          firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.companyId == companyId &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'owner'
+        )
+      );
+    }
+
+    function isActiveCompanyStaff(companyId) {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/merchants/$(companyId)/staffMembers/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/merchants/$(companyId)/staffMembers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isAuthorizedCompanyMember(companyId) {
+      return isCompanyOwner(companyId) || isActiveCompanyStaff(companyId) || isSuperAdmin();
+    }
+
+    function isAuthorizedForBranch(companyId, branchId) {
+      return isCompanyOwner(companyId) || isSuperAdmin() || (
+        isActiveCompanyStaff(companyId) &&
+        branchId in firestore.get(/databases/(default)/documents/merchants/$(companyId)/staffMembers/$(request.auth.uid)).data.assignedBranchIds
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // Safe Filename, Content-Type & Size Validators
+    // ------------------------------------------------------------------------
+    function hasSafeFileName(fileName) {
+      return fileName is string
+        && fileName.size() > 3
+        && fileName.size() <= 180
+        && !fileName.matches('.*\\.\\..*')
+        && !fileName.matches('(?i).*\\.(html|htm|js|mjs|cjs|exe|dll|msi|bat|cmd|sh|apk|php|svg|svgz|vbs|scr)$');
+    }
+
+    function isAllowedImage() {
+      return request.resource != null
+        && request.resource.contentType != null
+        && request.resource.contentType.matches('^image/(jpeg|jpg|png|webp|heic|heif)$');
+    }
+
+    function isAllowedPdf() {
+      return request.resource != null
+        && request.resource.contentType == 'application/pdf';
+    }
+
+    function isAllowedSpreadsheet() {
+      return request.resource != null
+        && request.resource.contentType in [
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-excel',
+          'text/csv',
+          'application/csv'
+        ];
+    }
+
+    function isUnderSize(maxBytes) {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= maxBytes;
+    }
+
+    // ------------------------------------------------------------------------
+    // 1. User Profile Photos (Max 5 MB, Images only)
+    // ------------------------------------------------------------------------
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
+      allow create, update: if isSignedIn()
+        && (request.auth.uid == userId || isSuperAdmin())
+        && hasSafeFileName(fileName)
+        && isAllowedImage()
+        && isUnderSize(5 * 1024 * 1024);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. Company Logos & Digital Signatures (Max 5 MB, Images only)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/logos/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && isAllowedImage()
+        && isUnderSize(5 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. Product Images (Max 10 MB per image, Images only)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/products/{productId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && isAllowedImage()
+        && isUnderSize(10 * 1024 * 1024);
+      allow delete: if isAuthorizedCompanyMember(companyId);
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. Sales Invoices PDFs / Attachments (Max 20 MB, Audit-Protected Delete)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/invoices/{invoiceId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      // Historical GST invoices cannot be silently deleted by regular staff
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. Purchase Bills (Max 20 MB, Audit-Protected Delete)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/purchase-bills/{purchaseId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. Sales Returns & Credit Notes (Max 20 MB, Audit-Protected Delete)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/sales-returns/{returnId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 7. Expense Receipts (Max 20 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/expenses/{expenseId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 8. Customer KYC / Documents (Max 20 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/customers/{customerId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isAuthorizedCompanyMember(companyId);
+    }
+
+    // ------------------------------------------------------------------------
+    // 9. Supplier KYC / Documents (Max 20 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/suppliers/{supplierId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isAuthorizedCompanyMember(companyId);
+    }
+
+    // ------------------------------------------------------------------------
+    // 10. General Company Documents (Max 20 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/documents/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage() || isAllowedSpreadsheet())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 11. Business Data Migration Excel / CSV Imports (Max 25 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/imports/{importJobId}/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && isAllowedSpreadsheet()
+        && isUnderSize(25 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 12. Branch-Scoped Documents (Strict Branch Access Check, Max 20 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/branches/{branchId}/{fileName} {
+      allow read: if isAuthorizedForBranch(companyId, branchId);
+      allow create, update: if isAuthorizedForBranch(companyId, branchId)
+        && hasSafeFileName(fileName)
+        && (isAllowedPdf() || isAllowedImage())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 13. Support Attachments (Company Member + Super Admin, Max 20 MB)
+    // ------------------------------------------------------------------------
+    match /companies/{companyId}/support/{fileName} {
+      allow read: if isAuthorizedCompanyMember(companyId);
+      allow create, update: if isAuthorizedCompanyMember(companyId)
+        && hasSafeFileName(fileName)
+        && (isAllowedImage() || isAllowedPdf() || isAllowedSpreadsheet())
+        && isUnderSize(20 * 1024 * 1024);
+      allow delete: if isCompanyOwner(companyId) || isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 14. Platform Referrals Assets (Authenticated Read, Super Admin Write)
+    // ------------------------------------------------------------------------
+    match /platform/referrals/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSuperAdmin()
+        && hasSafeFileName(fileName)
+        && (isAllowedImage() || isAllowedPdf())
+        && isUnderSize(10 * 1024 * 1024);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 15. Platform Announcements Assets (Authenticated Read, Super Admin Write)
+    // ------------------------------------------------------------------------
+    match /platform/announcements/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSuperAdmin()
+        && hasSafeFileName(fileName)
+        && (isAllowedImage() || isAllowedPdf())
+        && isUnderSize(10 * 1024 * 1024);
+      allow delete: if isSuperAdmin();
+    }
+  }
+}

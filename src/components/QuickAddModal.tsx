@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Plus,
   Trash2,
+  LifeBuoy,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
 import { INDIAN_STATES, formatCurrency } from '../utils/formatters';
@@ -421,7 +422,7 @@ export const QuickAddModal: React.FC<Props> = ({ isOpen, onClose, onOpenAddProdu
 
               <button
                 onClick={() => setModalType('stock_adj')}
-                className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-300 bg-slate-50 dark:bg-slate-800/60 hover:bg-indigo-50/30 text-left transition group active:scale-95 cursor-pointer col-span-2"
+                className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-300 bg-slate-50 dark:bg-slate-800/60 hover:bg-indigo-50/30 text-left transition group active:scale-95 cursor-pointer"
               >
                 <div className="p-2.5 rounded-lg bg-teal-600 text-white shadow-sm">
                   <Boxes className="w-5 h-5" />
@@ -430,7 +431,26 @@ export const QuickAddModal: React.FC<Props> = ({ isOpen, onClose, onOpenAddProdu
                   <p className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-teal-600">
                     Stock Adjustment
                   </p>
-                  <p className="text-[11px] text-slate-500">Damaged, expired or physical stock count</p>
+                  <p className="text-[11px] text-slate-500">Damaged or physical count</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => {
+                  playClickSound();
+                  setActiveView('support');
+                  onClose();
+                }}
+                className="flex items-center gap-3 p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-900/40 text-left transition group active:scale-95 cursor-pointer"
+              >
+                <div className="p-2.5 rounded-lg bg-[#0984E3] text-white shadow-sm">
+                  <LifeBuoy className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-[#0984E3]">
+                    Support &amp; Raise Ticket
+                  </p>
+                  <p className="text-[11px] text-slate-500">24×7 Help Desk &amp; Alerts</p>
                 </div>
               </button>
             </div>

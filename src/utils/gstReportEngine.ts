@@ -92,6 +92,7 @@ export interface Gstr1CdnrRow {
   customerName: string;
   customerGstin: string;
   originalInvoiceNo: string;
+  originalInvoiceDate?: string;
   taxRate: number;
   taxableValue: number;
   cgstAmount: number;
@@ -236,6 +237,7 @@ export interface HsnSacSummaryRow {
   cessAmount: number;
   totalTax: number;
   transactionCount: number;
+  supplyCategory?: 'B2B' | 'B2C' | 'Combined' | 'Inward';
 }
 
 export interface TaxRateSummaryRow {
@@ -266,6 +268,8 @@ export interface TaxRateSummaryRow {
 export interface ComprehensiveGstReportPack {
   fromDate: string;
   toDate: string;
+  branchId?: string;
+  b2cLargeThreshold: number;
   generatedAt: string;
   filteredInvoices: Invoice[];
   filteredCancelledInvoices: Invoice[];
@@ -275,6 +279,8 @@ export interface ComprehensiveGstReportPack {
   gstr1: Gstr1SummaryReport;
   gstr3b: Gstr3BSummaryReport;
   outwardHsnSummary: HsnSacSummaryRow[];
+  outwardHsnB2B: HsnSacSummaryRow[];
+  outwardHsnB2C: HsnSacSummaryRow[];
   inwardHsnSummary: HsnSacSummaryRow[];
   taxRateSummary: TaxRateSummaryRow[];
 }
@@ -325,6 +331,7 @@ export function generateComprehensiveGstReport(params: {
   purchaseReturns?: PurchaseReturn[];
   fromDate: string;
   toDate: string;
+  branchId?: string;
   itcStatuses?: Record<string, ItcEligibilityStatus>;
 }): ComprehensiveGstReportPack {
   const {
@@ -335,16 +342,26 @@ export function generateComprehensiveGstReport(params: {
     purchaseReturns = [],
     fromDate,
     toDate,
+    branchId = 'all',
     itcStatuses = {},
   } = params;
 
   const businessStateCode = business.stateCode || '27';
   const defaultPos = resolveStateDisplay(businessStateCode, business.state);
 
-  // 1. Filter records by date range
+  // Statutory B2C Large threshold: ₹1,00,000 from August 2024 onwards; ₹2,50,000 for earlier periods
+  const b2cLargeThreshold = fromDate >= '2024-08-01' ? 100000 : 250000;
+
+  const matchesBranch = (rec: any) => {
+    if (!branchId || branchId === 'all') return true;
+    const recBranch = rec.branchId || 'br_01_main';
+    return recBranch === branchId;
+  };
+
+  // 1. Filter records by date range & optional branchId
   const allInvoicesInRange = invoices.filter((inv) => {
     const d = extractDateYMD(inv.invoiceDate || inv.createdAt);
-    return d >= fromDate && d <= toDate;
+    return d >= fromDate && d <= toDate && matchesBranch(inv);
   });
 
   const filteredInvoices = allInvoicesInRange.filter(
@@ -356,17 +373,17 @@ export function generateComprehensiveGstReport(params: {
 
   const filteredPurchases = purchases.filter((pur) => {
     const d = extractDateYMD(pur.date || pur.createdAt);
-    return d >= fromDate && d <= toDate;
+    return d >= fromDate && d <= toDate && matchesBranch(pur);
   });
 
   const filteredSalesReturns = salesReturns.filter((ret) => {
     const d = extractDateYMD(ret.date || ret.createdAt);
-    return d >= fromDate && d <= toDate;
+    return d >= fromDate && d <= toDate && matchesBranch(ret);
   });
 
   const filteredPurchaseReturns = purchaseReturns.filter((ret) => {
     const d = extractDateYMD(ret.date || ret.createdAt);
-    return d >= fromDate && d <= toDate;
+    return d >= fromDate && d <= toDate && matchesBranch(ret);
   });
 
   // 2. Build GSTR-1 Sections
@@ -430,7 +447,7 @@ export function generateComprehensiveGstReport(params: {
         totalTax,
         invoiceValue: roundMoney(inv.grandTotal),
       });
-    } else if (isInterState && inv.grandTotal > 250000) {
+    } else if (isInterState && inv.grandTotal > b2cLargeThreshold) {
       b2cLarge.push({
         invoiceId: inv.id,
         invoiceNo: inv.invoiceNo,
@@ -509,33 +526,64 @@ export function generateComprehensiveGstReport(params: {
 
   const b2cSmall = Object.values(b2cSmallMap).sort((a, b) => b.taxRate - a.taxRate);
 
-  // Credit / Debit Notes (Table 9B)
+  // Credit / Debit Notes (Table 9B — strictly using exact stored return GST breakdown when available)
   const creditDebitNotes: Gstr1CdnrRow[] = filteredSalesReturns.map((ret, idx) => {
     const origInv = invoices.find(
       (i) => i.id === ret.invoiceId || i.invoiceNo === ret.invoiceNo
     );
-    const isInter = Boolean(origInv?.isInterState);
-    const hasGstin = Boolean(origInv?.customerGstin && origInv.customerGstin.trim().length >= 10);
-    const avgRate =
-      ret.items && ret.items.length > 0
-        ? ret.items[0].taxRate || 18
-        : 18;
-    const taxableVal = roundMoney(ret.totalRefund / (1 + avgRate / 100));
-    const totalTaxVal = roundMoney(ret.totalRefund - taxableVal);
-    const cgst = isInter ? 0 : roundMoney(totalTaxVal / 2);
-    const sgst = isInter ? 0 : roundMoney(totalTaxVal - cgst);
-    const igst = isInter ? totalTaxVal : 0;
+    const isInter =
+      typeof ret.isInterState === 'boolean' ? ret.isInterState : Boolean(origInv?.isInterState);
+    const resolvedGstin = ret.customerGstin || origInv?.customerGstin || '';
+    const hasGstin = Boolean(resolvedGstin && resolvedGstin.trim().length >= 10);
+
+    const hasExactBreakdown =
+      typeof ret.totalTaxableAmount === 'number' &&
+      (typeof ret.cgstAmount === 'number' ||
+        typeof ret.sgstAmount === 'number' ||
+        typeof ret.igstAmount === 'number');
+
+    let taxableVal: number;
+    let cgst: number;
+    let sgst: number;
+    let igst: number;
+    let totalTaxVal: number;
+    let effectiveRate: number;
+
+    if (hasExactBreakdown) {
+      taxableVal = roundMoney(ret.totalTaxableAmount || 0);
+      cgst = roundMoney(ret.cgstAmount || 0);
+      sgst = roundMoney(ret.sgstAmount || 0);
+      igst = roundMoney(ret.igstAmount || 0);
+      totalTaxVal = roundMoney(
+        typeof ret.totalTaxAmount === 'number' ? ret.totalTaxAmount : cgst + sgst + igst
+      );
+      effectiveRate =
+        taxableVal > 0 ? roundMoney((totalTaxVal / taxableVal) * 100) : ret.items?.[0]?.taxRate || 0;
+    } else {
+      // Legacy fallback for older returns saved before exact breakdown fields existed
+      const avgRate =
+        ret.items && ret.items.length > 0 && typeof ret.items[0].taxRate === 'number'
+          ? ret.items[0].taxRate
+          : 0;
+      taxableVal = avgRate > 0 ? roundMoney(ret.totalRefund / (1 + avgRate / 100)) : roundMoney(ret.totalRefund);
+      totalTaxVal = roundMoney(ret.totalRefund - taxableVal);
+      cgst = isInter ? 0 : roundMoney(totalTaxVal / 2);
+      sgst = isInter ? 0 : roundMoney(totalTaxVal - cgst);
+      igst = isInter ? totalTaxVal : 0;
+      effectiveRate = avgRate;
+    }
 
     return {
       noteId: ret.id,
-      noteNumber: `CN-${String(idx + 1).padStart(3, '0')}-${ret.id.slice(-4).toUpperCase()}`,
+      noteNumber: ret.returnNumber || `CN-${String(idx + 1).padStart(3, '0')}-${ret.id.slice(-4).toUpperCase()}`,
       noteDate: ret.date || ret.createdAt,
       noteType: 'C',
       partyType: hasGstin ? 'Registered (CDNR)' : 'Unregistered (CDNUR)',
       customerName: ret.customerName,
-      customerGstin: origInv?.customerGstin || 'URP',
+      customerGstin: resolvedGstin || 'URP',
       originalInvoiceNo: ret.invoiceNo || 'N/A',
-      taxRate: avgRate,
+      originalInvoiceDate: ret.originalInvoiceDate || origInv?.invoiceDate,
+      taxRate: effectiveRate,
       taxableValue: taxableVal,
       cgstAmount: cgst,
       sgstAmount: sgst,
@@ -660,14 +708,24 @@ export function generateComprehensiveGstReport(params: {
     },
   };
 
-  // 3. HSN/SAC Summary (Table 12) - Outward & Inward
+  // 3. HSN/SAC Summary (Table 12) - Outward (Combined + May 2025+ B2B & B2C split) & Inward
   const outwardHsnMap: Record<string, HsnSacSummaryRow> = {};
+  const outwardHsnB2BMap: Record<string, HsnSacSummaryRow> = {};
+  const outwardHsnB2CMap: Record<string, HsnSacSummaryRow> = {};
+
   filteredInvoices.forEach((inv) => {
+    const hasGstin = Boolean(inv.customerGstin && inv.customerGstin.trim().length >= 10);
     inv.items.forEach((item) => {
       const hsn = (item.hsn || '9983').trim();
-      const uqc = UQC_MAP[(item.unit || 'PCS').toUpperCase()] || `${(item.unit || 'PCS').toUpperCase()}-UNITS`;
+      const uqc =
+        UQC_MAP[(item.unit || 'PCS').toUpperCase()] ||
+        `${(item.unit || 'PCS').toUpperCase()}-UNITS`;
       const rate = Number(item.gstRate ?? 18);
       const key = `${hsn}__${rate}__${uqc}`;
+      const itemTax = (item.cgstAmount || 0) + (item.sgstAmount || 0) + (item.igstAmount || 0);
+      const itemTotal = item.total || (item.taxableAmount || 0) + itemTax;
+
+      // Combined Outward
       if (!outwardHsnMap[key]) {
         outwardHsnMap[key] = {
           key,
@@ -684,9 +742,9 @@ export function generateComprehensiveGstReport(params: {
           cessAmount: 0,
           totalTax: 0,
           transactionCount: 0,
+          supplyCategory: 'Combined',
         };
       }
-      const itemTax = (item.cgstAmount || 0) + (item.sgstAmount || 0) + (item.igstAmount || 0);
       outwardHsnMap[key].totalQuantity += item.quantity || 0;
       outwardHsnMap[key].taxableValue = roundMoney(
         outwardHsnMap[key].taxableValue + (item.taxableAmount || 0)
@@ -701,10 +759,47 @@ export function generateComprehensiveGstReport(params: {
         outwardHsnMap[key].igstAmount + (item.igstAmount || 0)
       );
       outwardHsnMap[key].totalTax = roundMoney(outwardHsnMap[key].totalTax + itemTax);
-      outwardHsnMap[key].totalValue = roundMoney(
-        outwardHsnMap[key].totalValue + (item.total || (item.taxableAmount || 0) + itemTax)
-      );
+      outwardHsnMap[key].totalValue = roundMoney(outwardHsnMap[key].totalValue + itemTotal);
       outwardHsnMap[key].transactionCount += 1;
+
+      // May 2025+ Table 12 B2B vs B2C Split
+      const targetSplitMap = hasGstin ? outwardHsnB2BMap : outwardHsnB2CMap;
+      const splitCategory = hasGstin ? 'B2B' : 'B2C';
+      if (!targetSplitMap[key]) {
+        targetSplitMap[key] = {
+          key: `${splitCategory}_${key}`,
+          hsnCode: hsn,
+          description: item.productName || 'Taxable Goods',
+          uqc,
+          gstRate: rate,
+          totalQuantity: 0,
+          totalValue: 0,
+          taxableValue: 0,
+          igstAmount: 0,
+          cgstAmount: 0,
+          sgstAmount: 0,
+          cessAmount: 0,
+          totalTax: 0,
+          transactionCount: 0,
+          supplyCategory: splitCategory,
+        };
+      }
+      targetSplitMap[key].totalQuantity += item.quantity || 0;
+      targetSplitMap[key].taxableValue = roundMoney(
+        targetSplitMap[key].taxableValue + (item.taxableAmount || 0)
+      );
+      targetSplitMap[key].cgstAmount = roundMoney(
+        targetSplitMap[key].cgstAmount + (item.cgstAmount || 0)
+      );
+      targetSplitMap[key].sgstAmount = roundMoney(
+        targetSplitMap[key].sgstAmount + (item.sgstAmount || 0)
+      );
+      targetSplitMap[key].igstAmount = roundMoney(
+        targetSplitMap[key].igstAmount + (item.igstAmount || 0)
+      );
+      targetSplitMap[key].totalTax = roundMoney(targetSplitMap[key].totalTax + itemTax);
+      targetSplitMap[key].totalValue = roundMoney(targetSplitMap[key].totalValue + itemTotal);
+      targetSplitMap[key].transactionCount += 1;
     });
   });
 
@@ -717,7 +812,9 @@ export function generateComprehensiveGstReport(params: {
     );
     pur.items.forEach((item, idx) => {
       const hsn = `PUR-${item.productId || idx + 1}`;
-      const uqc = UQC_MAP[(item.unit || 'PCS').toUpperCase()] || `${(item.unit || 'PCS').toUpperCase()}-UNITS`;
+      const uqc =
+        UQC_MAP[(item.unit || 'PCS').toUpperCase()] ||
+        `${(item.unit || 'PCS').toUpperCase()}-UNITS`;
       const rate = Number(item.gstRate ?? 18);
       const key = `${item.productName}__${rate}`;
       const itemTaxable =
@@ -745,6 +842,7 @@ export function generateComprehensiveGstReport(params: {
           cessAmount: 0,
           totalTax: 0,
           transactionCount: 0,
+          supplyCategory: 'Inward',
         };
       }
       inwardHsnMap[key].totalQuantity += item.quantity || 0;
@@ -761,6 +859,12 @@ export function generateComprehensiveGstReport(params: {
   });
 
   const outwardHsnSummary = Object.values(outwardHsnMap).sort(
+    (a, b) => b.taxableValue - a.taxableValue
+  );
+  const outwardHsnB2B = Object.values(outwardHsnB2BMap).sort(
+    (a, b) => b.taxableValue - a.taxableValue
+  );
+  const outwardHsnB2C = Object.values(outwardHsnB2CMap).sort(
     (a, b) => b.taxableValue - a.taxableValue
   );
   const inwardHsnSummary = Object.values(inwardHsnMap).sort(
@@ -1148,6 +1252,8 @@ export function generateComprehensiveGstReport(params: {
   });
 
   filteredPurchases.forEach((pur) => {
+    const status: ItcEligibilityStatus = itcStatuses[pur.id] || 'Available';
+    const isEligibleItc = status === 'Available' || status === 'Not Marked';
     const isInterPurchase = Boolean(
       pur.supplierGstin &&
         pur.supplierGstin.trim().length >= 2 &&
@@ -1193,10 +1299,12 @@ export function generateComprehensiveGstReport(params: {
       const sgst = isInterPurchase ? 0 : roundMoney(totTax - cgst);
 
       slabMap[rate].inwardTaxableValue = roundMoney(slabMap[rate].inwardTaxableValue + txVal);
-      slabMap[rate].inwardCgst = roundMoney(slabMap[rate].inwardCgst + cgst);
-      slabMap[rate].inwardSgst = roundMoney(slabMap[rate].inwardSgst + sgst);
-      slabMap[rate].inwardIgst = roundMoney(slabMap[rate].inwardIgst + igst);
-      slabMap[rate].inwardTotalItc = roundMoney(slabMap[rate].inwardTotalItc + totTax);
+      if (isEligibleItc) {
+        slabMap[rate].inwardCgst = roundMoney(slabMap[rate].inwardCgst + cgst);
+        slabMap[rate].inwardSgst = roundMoney(slabMap[rate].inwardSgst + sgst);
+        slabMap[rate].inwardIgst = roundMoney(slabMap[rate].inwardIgst + igst);
+        slabMap[rate].inwardTotalItc = roundMoney(slabMap[rate].inwardTotalItc + totTax);
+      }
       slabMap[rate].inwardTotalValue = roundMoney(
         slabMap[rate].inwardTotalValue + txVal + totTax
       );
@@ -1213,6 +1321,8 @@ export function generateComprehensiveGstReport(params: {
   return {
     fromDate,
     toDate,
+    branchId,
+    b2cLargeThreshold,
     generatedAt: new Date().toISOString(),
     filteredInvoices,
     filteredCancelledInvoices,
@@ -1222,6 +1332,8 @@ export function generateComprehensiveGstReport(params: {
     gstr1,
     gstr3b,
     outwardHsnSummary,
+    outwardHsnB2B,
+    outwardHsnB2C,
     inwardHsnSummary,
     taxRateSummary,
   };

@@ -16,6 +16,11 @@ import { GoldnifiAiTab } from './superAdmin/tabs/GoldnifiAiTab';
 import { AnalyticsTabs } from './superAdmin/tabs/AnalyticsTabs';
 import { SystemTabs } from './superAdmin/tabs/SystemTabs';
 import { SettingsSecurityTabs } from './superAdmin/tabs/SettingsSecurityTabs';
+import { WhatsAppAdminTab } from './superAdmin/tabs/WhatsAppAdminTab';
+import { OrdersAdminTab } from './superAdmin/tabs/OrdersAdminTab';
+import { AddOnsAdminTab } from './superAdmin/tabs/AddOnsAdminTab';
+import { LegalComplianceAdminTab } from './superAdmin/tabs/LegalComplianceAdminTab';
+import { ReferralManagementTab } from './superAdmin/tabs/ReferralManagementTab';
 import {
   SuperAdminTab,
   SuperAdminProfile,
@@ -23,6 +28,7 @@ import {
   PlatformUser,
   SubscriptionRecord,
   PlanPricingConfig,
+  PlatformAddOnsConfig,
   PaymentRecord,
   CouponOffer,
   SupportTicket,
@@ -38,6 +44,10 @@ import {
   AdminSession,
   BusinessAccountStatus,
 } from '../types/superAdmin';
+import {
+  getStoredPlatformCoupons,
+  saveStoredPlatformCoupons,
+} from '../utils/ordersAndOffersEngine';
 
 // Initial Seed Data for immediate responsive render
 const DEFAULT_BUSINESSES: TenantBusiness[] = [
@@ -748,7 +758,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
   const [payments, setPayments] = useState<PaymentRecord[]>(DEFAULT_PAYMENTS);
   const [tickets, setTickets] = useState<SupportTicket[]>(DEFAULT_TICKETS);
   const [plans, setPlans] = useState<PlanPricingConfig[]>(DEFAULT_PLANS);
-  const [coupons, setCoupons] = useState<CouponOffer[]>(DEFAULT_COUPONS);
+  const [addOnsConfig, setAddOnsConfig] = useState<PlatformAddOnsConfig | null>(null);
+  const [coupons, setCoupons] = useState<CouponOffer[]>(() => getStoredPlatformCoupons());
   const [featureFlags, setFeatureFlags] = useState<FeatureFlag[]>(DEFAULT_FEATURE_FLAGS);
   const [systemHealth, setSystemHealth] = useState<ServiceHealth[]>(DEFAULT_HEALTH);
   const [fraudAlerts, setFraudAlerts] = useState<FraudRiskAlert[]>([
@@ -851,7 +862,24 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
         if (data.payments) setPayments(data.payments);
         if (data.tickets) setTickets(data.tickets);
         if (data.plans) setPlans(data.plans);
-        if (data.coupons) setCoupons(data.coupons);
+        if (data.addOnsConfig) setAddOnsConfig(data.addOnsConfig);
+        if (Array.isArray(data.coupons) && data.coupons.length > 0) {
+          const local = getStoredPlatformCoupons();
+          const map = new Map<string, CouponOffer>();
+          for (const c of local) map.set(c.code.toUpperCase(), c);
+          for (const s of data.coupons) {
+            const ex = map.get(String(s.code).toUpperCase());
+            map.set(String(s.code).toUpperCase(), {
+              ...s,
+              bannerTitle: s.bannerTitle || ex?.bannerTitle,
+              bannerSubtitle: s.bannerSubtitle || ex?.bannerSubtitle,
+              badgeText: s.badgeText || ex?.badgeText,
+            });
+          }
+          const merged = Array.from(map.values());
+          setCoupons(merged);
+          saveStoredPlatformCoupons(merged);
+        }
         if (data.campaigns) setCampaigns(data.campaigns);
         if (data.referrals) setReferrals(data.referrals);
         if (data.announcements) setAnnouncements(data.announcements);
@@ -938,22 +966,67 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
       body: JSON.stringify(couponData),
     }).catch(() => {});
 
+    const existing = coupons.find((c) => c.id === couponData.id || c.code === couponData.code);
     const newC: CouponOffer = {
-      id: 'cpn_' + Date.now(),
+      id: couponData.id || existing?.id || 'cpn_' + Date.now(),
       code: couponData.code,
+      bannerTitle: couponData.bannerTitle,
+      bannerSubtitle: couponData.bannerSubtitle,
+      badgeText: couponData.badgeText,
+      bannerImageUrl: couponData.bannerImageUrl,
+      ctaButtonText: couponData.ctaButtonText || 'Apply Coupon Now',
+      destinationPage: couponData.destinationPage || 'cart',
+      applicableItem: couponData.applicableItem || 'all',
+      targetAudience: couponData.targetAudience || 'all',
+      startDate: couponData.startDate || '2026-01-01',
       discountType: couponData.discountType,
       discountValue: couponData.discountValue,
-      targetPlan: 'all',
-      minAmount: 199,
+      targetPlan: couponData.applicableItem || 'all',
+      minAmount: Number(couponData.minAmount) || 0,
+      maxDiscount: couponData.maxDiscount ? Number(couponData.maxDiscount) : undefined,
       totalIssued: couponData.totalIssued,
-      usedCount: 0,
-      remainingCount: couponData.totalIssued,
+      usedCount: existing?.usedCount || 0,
+      remainingCount: Math.max(0, Number(couponData.totalIssued || 100) - (existing?.usedCount || 0)),
+      clicksCount: existing?.clicksCount || 0,
       expiryDate: couponData.expiryDate,
-      active: true,
-      firstPaymentOnly: true,
-      revenueImpact: 0,
+      active: existing ? existing.active : true,
+      archived: false,
+      firstPaymentOnly: false,
+      revenueImpact: existing?.revenueImpact || 0,
     };
-    setCoupons([newC, ...coupons]);
+    const updated = [newC, ...coupons.filter((c) => c.id !== newC.id && c.code !== newC.code)];
+    setCoupons(updated);
+    saveStoredPlatformCoupons(updated);
+  };
+
+  const handleToggleCoupon = (id: string, active: boolean) => {
+    fetch('/api/super-admin/coupons/toggle', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ id, active }),
+    }).catch(() => {});
+
+    const updated = coupons.map((c) => (c.id === id ? { ...c, active } : c));
+    setCoupons(updated);
+    saveStoredPlatformCoupons(updated);
+  };
+
+  const handleDeleteCoupon = (id: string) => {
+    fetch('/api/super-admin/coupons/delete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ id }),
+    }).catch(() => {});
+
+    const updated = coupons.filter((c) => c.id !== id);
+    setCoupons(updated);
+    saveStoredPlatformCoupons(updated);
   };
 
   const handleReplyTicket = (ticketId: string, text: string, isInternalNote: boolean) => {
@@ -1138,6 +1211,19 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
       case 'users':
         return <UsersTab users={users} />;
 
+      case 'orders_admin':
+        return (
+          <OrdersAdminTab
+            payments={payments}
+            businesses={businesses}
+            onRefundOrder={(paymentId) => {
+              setPayments((prev) =>
+                prev.map((p) => (p.id === paymentId ? { ...p, status: 'refunded' } : p))
+              );
+            }}
+          />
+        );
+
       case 'business_360':
         return (
           <Business360Tab
@@ -1154,11 +1240,57 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
       case 'plans_pricing':
         return <PlansPricingTab plans={plans} onUpdatePlan={handleUpdatePlan} />;
 
+      case 'addons_admin':
+        return (
+          <AddOnsAdminTab
+            businesses={businesses}
+            addOnsConfig={addOnsConfig}
+            onSaveAddOnsConfig={async (updated, reason) => {
+              try {
+                const res = await fetch('/api/super-admin/addons/update', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${authToken}`,
+                  },
+                  body: JSON.stringify({ ...updated, reason }),
+                });
+                const json = await res.json();
+                if (json.addOnsConfig) setAddOnsConfig(json.addOnsConfig);
+              } catch {
+                // fallback local update
+              }
+            }}
+            onRecordAuditLog={(action, targetName, newValue) => {
+              const newLog: AdminAuditLog = {
+                id: `log_${Date.now()}`,
+                adminId: profile?.id || 'sa_01',
+                adminName: profile?.name || 'Platform Owner',
+                action,
+                targetType: 'subscription',
+                targetId: `grant_${Date.now()}`,
+                targetName,
+                newValue,
+                timestamp: new Date().toISOString(),
+                ipAddress: '103.21.244.18',
+              };
+              setAuditLogs((prev) => [newLog, ...prev]);
+            }}
+          />
+        );
+
       case 'payments_revenue':
         return <PaymentsRevenueTab payments={payments} />;
 
       case 'coupons_offers':
-        return <CouponsOffersTab coupons={coupons} onCreateCoupon={handleCreateCoupon} />;
+        return (
+          <CouponsOffersTab
+            coupons={coupons}
+            onCreateCoupon={handleCreateCoupon}
+            onToggleCoupon={handleToggleCoupon}
+            onDeleteCoupon={handleDeleteCoupon}
+          />
+        );
 
       case 'customer_support':
         return (
@@ -1171,6 +1303,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
 
       case 'goldnifi_ai':
         return <GoldnifiAiTab businesses={businesses} />;
+
+      case 'whatsapp_admin':
+        return <WhatsAppAdminTab businesses={businesses} />;
 
       case 'usage_analytics':
         return (
@@ -1203,14 +1338,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
         );
 
       case 'referrals':
-        return (
-          <AnalyticsTabs
-            viewType="referrals"
-            businesses={businesses}
-            campaigns={campaigns}
-            referrals={referrals}
-          />
-        );
+        return <ReferralManagementTab authToken={authToken} />;
 
       case 'notifications_announcements':
         return (
@@ -1353,6 +1481,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
           />
         );
 
+      case 'legal_compliance':
+        return <LegalComplianceAdminTab />;
+
       default:
         return (
           <DashboardTab
@@ -1368,7 +1499,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#0F161E] text-slate-100 font-sans">
+    <div className="vy-super-admin-light flex h-screen w-screen overflow-hidden bg-[#F8FAFC] text-slate-900 font-sans">
       {/* 1. Super Admin 23-Module Sidebar */}
       <SuperAdminSidebar
         activeTab={activeTab}
@@ -1385,7 +1516,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
       />
 
       {/* 2. Main Content Body */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#0F161E]">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#F8FAFC]">
         {/* Top Header */}
         <SuperAdminHeader
           profile={profile}

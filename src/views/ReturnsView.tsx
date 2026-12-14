@@ -626,84 +626,129 @@ export const ReturnsView: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Credit Note / Date</th>
-                      <th className="py-3 px-4">Invoice #</th>
-                      <th className="py-3 px-4">Customer</th>
-                      <th className="py-3 px-4">Returned Products</th>
-                      <th className="py-3 px-4 text-center">Return Qty</th>
-                      <th className="py-3 px-4 text-right">Refund Amount</th>
-                      <th className="py-3 px-4 text-center">Refund Mode</th>
-                      <th className="py-3 px-4">Reason</th>
-                      <th className="py-3 px-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {filteredSalesReturns.map((ret) => {
-                      const totalUnits = ret.items.reduce((s, i) => s + i.returnQty, 0);
-                      return (
-                        <tr
-                          key={ret.id}
-                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition"
-                        >
-                          <td className="py-3 px-4">
-                            <span className="font-mono font-bold text-slate-900 dark:text-white block">
+              <>
+                {/* Mobile Sales Returns List (sm:hidden) */}
+                <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800 p-2 space-y-2">
+                  {filteredSalesReturns.map((ret) => {
+                    const totalUnits = ret.items.reduce((s, i) => s + i.returnQty, 0);
+                    return (
+                      <div key={ret.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
                               CN-{ret.id.slice(-6).toUpperCase()}
                             </span>
-                            <span className="text-[10px] text-slate-400">
-                              {formatDate(ret.date)}
+                            <span className="text-[10px] text-slate-400 block font-mono">
+                              Inv: {ret.invoiceNo} • {formatDate(ret.date)}
                             </span>
-                          </td>
-                          <td className="py-3 px-4 font-mono font-bold text-[#0984E3]">
-                            {ret.invoiceNo}
-                          </td>
-                          <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
+                          </div>
+                          <div className="text-right">
+                            <span className="font-mono font-black text-sm text-rose-600 block">
+                              {formatCurrency(ret.totalRefund)}
+                            </span>
+                            <span className="text-[10px] text-emerald-600 font-bold">
+                              +{totalUnits} returned
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-800 text-[11px]">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[160px]">
                             {ret.customerName}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="space-y-0.5">
-                              {ret.items.map((item, idx) => (
-                                <p key={idx} className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                                  {item.productName}{' '}
-                                  <span className="text-[10px] text-slate-400">
-                                    (x{item.returnQty})
-                                  </span>
-                                </p>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-center font-bold text-emerald-600">
-                            +{totalUnits} units
-                          </td>
-                          <td className="py-3 px-4 text-right font-black text-rose-600 font-mono">
-                            {formatCurrency(ret.totalRefund)}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                              {ret.refundMethod.replace('_', ' ')}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-slate-600 dark:text-slate-400 max-w-[180px] truncate">
-                            {ret.reason}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setViewingNote({ type: 'sales', data: ret })}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#0984E3] hover:text-white text-slate-700 dark:text-slate-300 font-bold text-[11px] transition cursor-pointer"
-                            >
-                              Credit Note
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setViewingNote({ type: 'sales', data: ret })}
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#0984E3] font-bold text-[10.5px] cursor-pointer"
+                          >
+                            Credit Note →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Sales Returns Table */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4">Credit Note / Date</th>
+                        <th className="py-3 px-4">Invoice #</th>
+                        <th className="py-3 px-4">Customer</th>
+                        <th className="py-3 px-4">Returned Products</th>
+                        <th className="py-3 px-4 text-center">Return Qty</th>
+                        <th className="py-3 px-4 text-right">Refund Amount</th>
+                        <th className="py-3 px-4 text-center">Refund Mode</th>
+                        <th className="py-3 px-4">Reason</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredSalesReturns.map((ret) => {
+                        const totalUnits = ret.items.reduce((s, i) => s + i.returnQty, 0);
+                        return (
+                          <tr
+                            key={ret.id}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition"
+                          >
+                            <td className="py-3 px-4">
+                              <span className="font-mono font-bold text-slate-900 dark:text-white block">
+                                CN-{ret.id.slice(-6).toUpperCase()}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {formatDate(ret.date)}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-mono font-bold text-[#0984E3]">
+                              {ret.invoiceNo}
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
+                              {ret.customerName}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="space-y-0.5">
+                                {ret.items.map((item, idx) => (
+                                  <p key={idx} className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                    {item.productName}{' '}
+                                    <span className="text-[10px] text-slate-400">
+                                      (x{item.returnQty})
+                                    </span>
+                                  </p>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-center font-bold text-emerald-600">
+                              +{totalUnits} units
+                            </td>
+                            <td className="py-3 px-4 text-right font-black text-rose-600 font-mono">
+                              {formatCurrency(ret.totalRefund)}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                {ret.refundMethod.replace('_', ' ')}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-slate-600 dark:text-slate-400 max-w-[180px] truncate">
+                              {ret.reason}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setViewingNote({ type: 'sales', data: ret })}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#0984E3] hover:text-white text-slate-700 dark:text-slate-300 font-bold text-[11px] transition cursor-pointer"
+                              >
+                                Credit Note
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )
           ) : filteredPurchaseReturns.length === 0 ? (
             <div className="py-14 text-center space-y-3">
@@ -728,73 +773,118 @@ export const ReturnsView: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">Debit Note / Date</th>
-                    <th className="py-3 px-4">Purchase Bill #</th>
-                    <th className="py-3 px-4">Supplier</th>
-                    <th className="py-3 px-4">Returned Products</th>
-                    <th className="py-3 px-4 text-center">Return Qty</th>
-                    <th className="py-3 px-4 text-right">Debit Amount</th>
-                    <th className="py-3 px-4">Reason &amp; Mode</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <>
+                {/* Mobile Purchase Returns List (sm:hidden) */}
+                <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800 p-2 space-y-2">
                   {filteredPurchaseReturns.map((ret) => {
                     const totalUnits = ret.items.reduce((s, i) => s + i.returnQty, 0);
                     return (
-                      <tr
-                        key={ret.id}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition"
-                      >
-                        <td className="py-3 px-4">
-                          <span className="font-mono font-bold text-slate-900 dark:text-white block">
-                            DN-{ret.id.slice(-6).toUpperCase()}
+                      <div key={ret.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="font-mono font-bold text-xs text-slate-900 dark:text-white">
+                              DN-{ret.id.slice(-6).toUpperCase()}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block font-mono">
+                              Bill: {ret.purchaseNo} • {formatDate(ret.date)}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span className="font-mono font-black text-sm text-emerald-600 block">
+                              {formatCurrency(ret.totalRefund)}
+                            </span>
+                            <span className="text-[10px] text-amber-600 font-bold">
+                              -{totalUnits} returned
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-800 text-[11px]">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[160px]">
+                            {ret.supplierName}
                           </span>
-                          <span className="text-[10px] text-slate-400">
-                            {formatDate(ret.date)}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 font-mono font-bold text-[#0984E3]">
-                          {ret.purchaseNo}
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
-                          {ret.supplierName}
-                        </td>
-                        <td className="py-3 px-4">
-                          {ret.items.map((item, idx) => (
-                            <p key={idx} className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                              {item.productName} (x{item.returnQty})
-                            </p>
-                          ))}
-                        </td>
-                        <td className="py-3 px-4 text-center font-bold text-amber-600">
-                          -{totalUnits} units
-                        </td>
-                        <td className="py-3 px-4 text-right font-black text-emerald-600 font-mono">
-                          {formatCurrency(ret.totalRefund)}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600 dark:text-slate-400">
-                          {ret.reason}
-                        </td>
-                        <td className="py-3 px-4 text-right">
                           <button
                             type="button"
                             onClick={() => setViewingNote({ type: 'purchase', data: ret })}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#0984E3] hover:text-white text-slate-700 dark:text-slate-300 font-bold text-[11px] transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 font-bold text-[10.5px] cursor-pointer"
                           >
-                            Debit Note
+                            Debit Note →
                           </button>
-                        </td>
-                      </tr>
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
+
+                {/* Desktop Purchase Returns Table */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4">Debit Note / Date</th>
+                        <th className="py-3 px-4">Purchase Bill #</th>
+                        <th className="py-3 px-4">Supplier</th>
+                        <th className="py-3 px-4">Returned Products</th>
+                        <th className="py-3 px-4 text-center">Return Qty</th>
+                        <th className="py-3 px-4 text-right">Debit Amount</th>
+                        <th className="py-3 px-4">Reason &amp; Mode</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredPurchaseReturns.map((ret) => {
+                        const totalUnits = ret.items.reduce((s, i) => s + i.returnQty, 0);
+                        return (
+                          <tr
+                            key={ret.id}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition"
+                          >
+                            <td className="py-3 px-4">
+                              <span className="font-mono font-bold text-slate-900 dark:text-white block">
+                                DN-{ret.id.slice(-6).toUpperCase()}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {formatDate(ret.date)}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-mono font-bold text-[#0984E3]">
+                              {ret.purchaseNo}
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
+                              {ret.supplierName}
+                            </td>
+                            <td className="py-3 px-4">
+                              {ret.items.map((item, idx) => (
+                                <p key={idx} className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                  {item.productName} (x{item.returnQty})
+                                </p>
+                              ))}
+                            </td>
+                            <td className="py-3 px-4 text-center font-bold text-amber-600">
+                              -{totalUnits} units
+                            </td>
+                            <td className="py-3 px-4 text-right font-black text-emerald-600 font-mono">
+                              {formatCurrency(ret.totalRefund)}
+                            </td>
+                            <td className="py-3 px-4 text-slate-600 dark:text-slate-400">
+                              {ret.reason}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setViewingNote({ type: 'purchase', data: ret })}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#0984E3] hover:text-white text-slate-700 dark:text-slate-300 font-bold text-[11px] transition cursor-pointer"
+                              >
+                                Debit Note
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
           )}
         </div>
       </div>

@@ -1,13 +1,39 @@
-import { Product, Customer, Supplier, Invoice, Expense } from '../types';
 import { formatCurrency } from '../utils/formatters';
+import { FirebaseSyncService } from './firebaseSyncService';
+
+export interface FocusedInvoiceContext {
+  id: string;
+  invoiceNo: string;
+  customerName: string;
+  customerPhone?: string;
+  grandTotal: number;
+  amountPaid: number;
+  balanceDue: number;
+  paymentStatus: string;
+  paymentMethod: string;
+  invoiceDate: string;
+  dueDate: string;
+  itemsCount: number;
+}
 
 export interface BusinessContextSummary {
   businessName: string;
+  currentView?: string;
+  focusedInvoice?: FocusedInvoiceContext | null;
+  recentInvoices?: FocusedInvoiceContext[];
   totalSalesToday: number;
   totalSalesThisMonth: number;
   ordersCountToday: number;
   lowStockCount: number;
-  lowStockProducts: { name: string; stock: number; min: number; sku: string }[];
+  lowStockProducts: {
+    id?: string;
+    name: string;
+    stock: number;
+    min: number;
+    sku: string;
+    purchasePrice?: number;
+    unit?: string;
+  }[];
   customerDuesTotal: number;
   customersWithDues: { name: string; phone: string; dues: number }[];
   supplierDuesTotal: number;
@@ -15,6 +41,489 @@ export interface BusinessContextSummary {
   expensesThisMonth: number;
   estimatedProfitThisMonth: number;
   topSellingProducts: { name: string; unitsSold: number; revenue: number }[];
+}
+
+export interface GoldnifiAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  previewUrl?: string;
+  base64Data?: string;
+  textContent?: string;
+  status: 'uploading' | 'ready' | 'error';
+  progress: number;
+  errorMessage?: string;
+}
+
+export interface GoldnifiCitation {
+  title: string;
+  uri: string;
+}
+
+export interface GoldnifiMessage {
+  id: string;
+  sender: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+  attachments?: GoldnifiAttachment[];
+  citations?: GoldnifiCitation[];
+  followUps?: string[];
+  feedback?: 'liked' | 'disliked' | null;
+  saved?: boolean;
+  reported?: boolean;
+  isStreaming?: boolean;
+  isStopped?: boolean;
+  isError?: boolean;
+  modelUsed?: string;
+}
+
+export interface GoldnifiConversation {
+  id: string;
+  userId: string;
+  businessId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  pinned: boolean;
+  saved: boolean;
+  modelId: string;
+  messages: GoldnifiMessage[];
+}
+
+export interface GoldnifiWorkspaceSettings {
+  enterToSend: boolean;
+  fontSize: 'compact' | 'comfortable' | 'large';
+  autoSaveHistory: boolean;
+  voiceRate: number;
+  voicePitch: number;
+  showFollowUpSuggestions: boolean;
+}
+
+export const DEFAULT_GOLDNIFI_SETTINGS: GoldnifiWorkspaceSettings = {
+  enterToSend: true,
+  fontSize: 'comfortable',
+  autoSaveHistory: true,
+  voiceRate: 1.0,
+  voicePitch: 1.0,
+  showFollowUpSuggestions: true,
+};
+
+const SUPPORTED_EXTENSIONS = ['pdf', 'docx', 'xlsx', 'csv', 'txt', 'png', 'jpg', 'jpeg', 'webp'];
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export function generateConversationTitleFromMessage(prompt: string): string {
+  const cleaned = (prompt || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[#*-]+\s*/, '')
+    .trim();
+  if (!cleaned) return 'New Conversation';
+  if (cleaned.length <= 46) return cleaned;
+  return `${cleaned.slice(0, 44).trim()}…`;
+}
+
+export async function processFileAttachment(
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<GoldnifiAttachment> {
+  const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const isImage = file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext);
+  const isSupported = isImage || SUPPORTED_EXTENSIONS.includes(ext);
+
+  if (!isSupported) {
+    return {
+      id,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      status: 'error',
+      progress: 0,
+      errorMessage: `Unsupported file format (.${ext || 'unknown'}). Supported formats: PDF, DOCX, XLSX, CSV, TXT, PNG, JPG, WEBP.`,
+    };
+  }
+
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      id,
+      name: file.name,
+      mimeType: file.type,
+      size: file.size,
+      status: 'error',
+      progress: 0,
+      errorMessage: `File exceeds the 10 MB limit (${(file.size / (1024 * 1024)).toFixed(1)} MB).`,
+    };
+  }
+
+  onProgress?.(25);
+
+  // 1. Text / CSV / Spreadsheet / Document extraction
+  if (['csv', 'txt'].includes(ext) || file.type.startsWith('text/')) {
+    const textContent = await file.text();
+    onProgress?.(100);
+    return {
+      id,
+      name: file.name,
+      mimeType: file.type || (ext === 'csv' ? 'text/csv' : 'text/plain'),
+      size: file.size,
+      textContent: textContent.slice(0, 35000),
+      status: 'ready',
+      progress: 100,
+    };
+  }
+
+  // 2. Image or PDF -> Read Data URL + Base64 for multimodal Gemini analysis
+  if (isImage || ext === 'pdf' || file.type === 'application/pdf') {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onprogress = (ev) => {
+        if (ev.lengthComputable) {
+          onProgress?.(Math.min(95, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read file'));
+      reader.readAsDataURL(file);
+    });
+    const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+    onProgress?.(100);
+    return {
+      id,
+      name: file.name,
+      mimeType: file.type || (ext === 'pdf' ? 'application/pdf' : `image/${ext}`),
+      size: file.size,
+      previewUrl: isImage ? dataUrl : undefined,
+      base64Data,
+      status: 'ready',
+      progress: 100,
+    };
+  }
+
+  // 3. DOCX / XLSX binary container -> extract readable ASCII/UTF-8 text segments safely
+  const buffer = await file.arrayBuffer();
+  onProgress?.(75);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const rawString = decoder.decode(new Uint8Array(buffer));
+  const xmlTextMatches = rawString.match(/>([^<]{2,200})</g) || [];
+  const extractedReadable = xmlTextMatches
+    .map((m) => m.slice(1, -1).trim())
+    .filter((s) => /[a-zA-Z0-9₹]{2,}/.test(s) && !/^[0-9a-fA-F-]{16,}$/.test(s))
+    .slice(0, 400)
+    .join(' ');
+
+  onProgress?.(100);
+  return {
+    id,
+    name: file.name,
+    mimeType:
+      file.type ||
+      (ext === 'xlsx'
+        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    size: file.size,
+    textContent:
+      extractedReadable.length > 20
+        ? `File: ${file.name} (${(file.size / 1024).toFixed(1)} KB)\nExtracted Document Text:\n${extractedReadable}`
+        : `Document File: ${file.name} (${ext.toUpperCase()}, ${(file.size / 1024).toFixed(1)} KB)`,
+    status: 'ready',
+    progress: 100,
+  };
+}
+
+function getLocalConversationStorageKey(businessId: string, userId: string): string {
+  const safeBiz = String(businessId || 'biz_01').replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeUser = String(userId || 'usr_default').replace(/[^a-zA-Z0-9_-]/g, '');
+  return `vyaparrise_goldnifi_chats_v1_${safeBiz}_${safeUser}`;
+}
+
+export async function loadUserConversations(
+  businessId: string,
+  userId: string
+): Promise<GoldnifiConversation[]> {
+  const key = getLocalConversationStorageKey(businessId, userId);
+  let localList: GoldnifiConversation[] = [];
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        localList = parsed.filter((c) => c && c.id && c.userId === userId && c.businessId === businessId);
+      }
+    }
+  } catch {}
+
+  // Merge with server & Firebase cloud conversations for this strictly isolated user
+  try {
+    const [serverRes, cloudList] = await Promise.all([
+      fetch(
+        `/api/ai/conversations?businessId=${encodeURIComponent(businessId)}&userId=${encodeURIComponent(userId)}`
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      FirebaseSyncService.fetchGoldnifiConversations(businessId, userId).catch(() => []),
+    ]);
+
+    const mergedMap = new Map<string, GoldnifiConversation>();
+    for (const c of localList) {
+      mergedMap.set(c.id, c);
+    }
+    if (Array.isArray(serverRes?.conversations)) {
+      for (const sc of serverRes.conversations) {
+        if (sc && sc.id && sc.userId === userId) {
+          const existing = mergedMap.get(sc.id);
+          if (!existing || new Date(sc.updatedAt).getTime() > new Date(existing.updatedAt).getTime()) {
+            mergedMap.set(sc.id, sc);
+          }
+        }
+      }
+    }
+    if (Array.isArray(cloudList)) {
+      for (const cc of cloudList) {
+        if (cc && cc.id) {
+          const existing = mergedMap.get(cc.id);
+          if (!existing || new Date(cc.updatedAt).getTime() > new Date(existing.updatedAt).getTime()) {
+            mergedMap.set(cc.id, { ...cc, userId, businessId });
+          }
+        }
+      }
+    }
+
+    const finalSorted = Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+    try {
+      localStorage.setItem(key, JSON.stringify(finalSorted));
+    } catch {}
+    return finalSorted;
+  } catch {
+    return localList;
+  }
+}
+
+export async function saveUserConversation(
+  businessId: string,
+  userId: string,
+  conversation: GoldnifiConversation
+): Promise<void> {
+  const key = getLocalConversationStorageKey(businessId, userId);
+  try {
+    const raw = localStorage.getItem(key);
+    const list: GoldnifiConversation[] = raw ? JSON.parse(raw) : [];
+    // strip large base64 strings before localStorage/Firebase persistence to keep storage lightweight
+    const sanitizedMessages = conversation.messages.map((m) => ({
+      ...m,
+      isStreaming: false,
+      attachments: m.attachments?.map((att) => ({
+        id: att.id,
+        name: att.name,
+        mimeType: att.mimeType,
+        size: att.size,
+        status: att.status,
+        progress: 100,
+      })),
+    }));
+    const cleanConv: GoldnifiConversation = {
+      ...conversation,
+      userId,
+      businessId,
+      messages: sanitizedMessages,
+    };
+
+    const idx = list.findIndex((c) => c.id === cleanConv.id);
+    if (idx >= 0) {
+      list[idx] = cleanConv;
+    } else {
+      list.unshift(cleanConv);
+    }
+    list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    localStorage.setItem(key, JSON.stringify(list));
+
+    // Sync to server & Firebase in background
+    fetch('/api/ai/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ businessId, userId, conversation: cleanConv }),
+    }).catch(() => {});
+
+    FirebaseSyncService.syncGoldnifiConversation(businessId, userId, cleanConv).catch(() => {});
+  } catch {}
+}
+
+export async function deleteUserConversation(
+  businessId: string,
+  userId: string,
+  conversationId: string
+): Promise<void> {
+  const key = getLocalConversationStorageKey(businessId, userId);
+  try {
+    const raw = localStorage.getItem(key);
+    const list: GoldnifiConversation[] = raw ? JSON.parse(raw) : [];
+    const next = list.filter((c) => c.id !== conversationId);
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {}
+
+  fetch(
+    `/api/ai/conversations/${encodeURIComponent(conversationId)}?businessId=${encodeURIComponent(
+      businessId
+    )}&userId=${encodeURIComponent(userId)}`,
+    { method: 'DELETE' }
+  ).catch(() => {});
+
+  FirebaseSyncService.deleteGoldnifiConversation(businessId, userId, conversationId).catch(() => {});
+}
+
+export async function clearAllUserConversations(
+  businessId: string,
+  userId: string
+): Promise<void> {
+  const key = getLocalConversationStorageKey(businessId, userId);
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+  fetch(
+    `/api/ai/conversations?businessId=${encodeURIComponent(businessId)}&userId=${encodeURIComponent(
+      userId
+    )}`,
+    { method: 'DELETE' }
+  ).catch(() => {});
+}
+
+export async function streamGoldnifiResponse(params: {
+  prompt: string;
+  conversationHistory: GoldnifiMessage[];
+  businessContext: BusinessContextSummary;
+  attachments?: GoldnifiAttachment[];
+  webSearchEnabled?: boolean;
+  userId: string;
+  businessId: string;
+  signal?: AbortSignal;
+  onChunk: (chunkText: string, accumulatedText: string) => void;
+  onComplete: (result: {
+    fullText: string;
+    followUps: string[];
+    citations: GoldnifiCitation[];
+    model: string;
+  }) => void;
+  onError: (errorMsg: string) => void;
+}): Promise<void> {
+  const token =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('vyaprix_auth_token') || sessionStorage.getItem('vyaprix_auth_token')
+      : null;
+
+  try {
+    const res = await fetch('/api/ai/goldnifi-stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-business-id': params.businessId,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        prompt: params.prompt,
+        conversationHistory: params.conversationHistory.slice(-8).map((m) => ({
+          sender: m.sender,
+          text: m.text,
+        })),
+        businessContext: params.businessContext,
+        attachments: (params.attachments || []).map((a) => ({
+          name: a.name,
+          mimeType: a.mimeType,
+          size: a.size,
+          base64Data: a.base64Data,
+          textContent: a.textContent,
+        })),
+        webSearchEnabled: Boolean(params.webSearchEnabled),
+        userId: params.userId,
+        businessId: params.businessId,
+      }),
+      signal: params.signal,
+    });
+
+    if (!res.ok) {
+      let errText = 'Failed to connect to GOLDNIFI AI service.';
+      try {
+        const errData = await res.json();
+        errText = errData.message || errData.error || errText;
+      } catch {}
+      params.onError(errText);
+      return;
+    }
+
+    if (!res.body) {
+      const fallbackText = analyzeLocally(params.prompt, params.businessContext);
+      params.onChunk(fallbackText, fallbackText);
+      params.onComplete({
+        fullText: fallbackText,
+        followUps: [
+          'Show a breakdown of my monthly sales and profit',
+          'Which inventory items are low in stock?',
+          'Help me find GST rates and HSN codes',
+        ],
+        citations: [],
+        model: 'GOLDNIFI Business Intelligence Engine',
+      });
+      return;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulated = '';
+    let completed = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const events = buffer.split('\n\n');
+      buffer = events.pop() || '';
+
+      for (const evt of events) {
+        const line = evt.trim();
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.replace(/^data:\s*/, '').trim();
+        if (!jsonStr) continue;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          if (parsed.type === 'chunk' && typeof parsed.text === 'string') {
+            accumulated += parsed.text;
+            params.onChunk(parsed.text, accumulated);
+          } else if (parsed.type === 'done') {
+            completed = true;
+            const finalFull = parsed.fullText || accumulated;
+            params.onComplete({
+              fullText: finalFull,
+              followUps: Array.isArray(parsed.followUps) ? parsed.followUps : [],
+              citations: Array.isArray(parsed.citations) ? parsed.citations : [],
+              model: parsed.model || 'gemini-4-hydrogen',
+            });
+          }
+        } catch {}
+      }
+    }
+
+    if (!completed) {
+      params.onComplete({
+        fullText: accumulated || analyzeLocally(params.prompt, params.businessContext),
+        followUps: [
+          'Show a breakdown of my monthly sales and profit',
+          'Which inventory items are low in stock?',
+          'Help me find GST rates and HSN codes',
+        ],
+        citations: [],
+        model: 'gemini-4-hydrogen',
+      });
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return;
+    }
+    params.onError(
+      err?.message || 'Network connection interrupted while communicating with GOLDNIFI AI.'
+    );
+  }
 }
 
 export async function askAiAssistant(
@@ -49,7 +558,6 @@ export async function askAiAssistant(
     console.warn('API assistant error, using local business analytics engine fallback', err);
   }
 
-  // Local intelligent business data analyzer fallback
   return analyzeLocally(prompt, context);
 }
 
@@ -79,7 +587,6 @@ export async function getProductAiSuggestions(productName: string, category?: st
     console.warn('AI suggest product API call error, using local heuristic', err);
   }
 
-  // Local catalog heuristics
   const lower = productName.toLowerCase();
   if (lower.includes('shirt') || lower.includes('t-shirt') || lower.includes('top') || lower.includes('cloth')) {
     return {
@@ -128,22 +635,55 @@ export async function getProductAiSuggestions(productName: string, category?: st
 
 function analyzeLocally(prompt: string, ctx: BusinessContextSummary): string {
   const p = prompt.toLowerCase();
+  const activeInv = ctx.focusedInvoice || (ctx.recentInvoices && ctx.recentInvoices[0]) || null;
+
+  if (
+    p.includes('this invoice') ||
+    p.includes('status of this invoice') ||
+    p.includes('customer for this invoice') ||
+    p.includes('invoice status')
+  ) {
+    if (!activeInv) {
+      return `No active invoice was found in your records yet. Create a bill in POS Billing to inspect invoice details.`;
+    }
+    const statusBadge = activeInv.paymentStatus.toUpperCase().replace('_', ' ');
+    return (
+      `## Active Invoice Context (#${activeInv.invoiceNo})\n\n` +
+      `- **Customer Name:** ${activeInv.customerName}${activeInv.customerPhone ? ` (+91 ${activeInv.customerPhone})` : ''}\n` +
+      `- **Invoice Status:** **${statusBadge}** (${activeInv.paymentMethod.toUpperCase()})\n` +
+      `- **Grand Total:** ${formatCurrency(activeInv.grandTotal)} (${activeInv.itemsCount} items)\n` +
+      `- **Amount Paid:** ${formatCurrency(activeInv.amountPaid)}\n` +
+      `- **Balance Due:** **${formatCurrency(activeInv.balanceDue)}**\n` +
+      `- **Invoice Date:** ${new Date(activeInv.invoiceDate).toLocaleDateString('en-IN')}`
+    );
+  }
+
+  if (p.includes('purchase order') || p.includes('reorder') || p.includes('low') || p.includes('stock')) {
+    if (ctx.lowStockCount === 0) {
+      return `Good news! None of your products are currently below their minimum stock threshold. Your inventory is healthy.`;
+    }
+    let estTotalCost = 0;
+    const items = ctx.lowStockProducts
+      .slice(0, 8)
+      .map((item) => {
+        const reorderQty = Math.max(10, item.min * 2 - item.stock);
+        const unitCost = item.purchasePrice || 150;
+        const lineCost = reorderQty * unitCost;
+        estTotalCost += lineCost;
+        return `- **${item.name}** (SKU: \`${item.sku}\`) — Stock: ${item.stock}/${item.min} ${item.unit || 'PCS'} → **Suggested Reorder: +${reorderQty} ${item.unit || 'PCS'}** (~${formatCurrency(lineCost)})`;
+      })
+      .join('\n');
+    return (
+      `## Low Stock Reorder & Purchase Order Plan (${ctx.lowStockCount} items)\n\n` +
+      `${items}\n\n` +
+      `- **Estimated Purchase Order Total:** **${formatCurrency(estTotalCost)}**`
+    );
+  }
 
   if (p.includes('sell') || p.includes('sales today') || p.includes('today sales')) {
     return `Today's total sales stand at **${formatCurrency(ctx.totalSalesToday)}** across **${
       ctx.ordersCountToday
     } orders**. Total sales for this month are **${formatCurrency(ctx.totalSalesThisMonth)}**.`;
-  }
-
-  if (p.includes('low') || p.includes('stock') || p.includes('inventory') || p.includes('reorder')) {
-    if (ctx.lowStockCount === 0) {
-      return `Good news! None of your products are currently below their minimum threshold. Your inventory is healthy.`;
-    }
-    const items = ctx.lowStockProducts
-      .slice(0, 5)
-      .map((item) => `• **${item.name}** (Current Stock: ${item.stock}, Min Required: ${item.min})`)
-      .join('\n');
-    return `You have **${ctx.lowStockCount} items** running low on stock:\n\n${items}\n\n💡 **Reorder Suggestion:** Consider raising a purchase order to avoid lost retail sales.`;
   }
 
   if (p.includes('owe') || p.includes('khata') || p.includes('udhaar') || p.includes('dues') || p.includes('pending')) {
@@ -152,9 +692,9 @@ function analyzeLocally(prompt: string, ctx: BusinessContextSummary): string {
     }
     const debtors = ctx.customersWithDues
       .slice(0, 5)
-      .map((c) => `• **${c.name}** owes **${formatCurrency(c.dues)}** (${c.phone || 'No phone'})`)
+      .map((c) => `- **${c.name}** owes **${formatCurrency(c.dues)}** (${c.phone || 'No phone'})`)
       .join('\n');
-    return `Total customer dues (Udhaar) amount to **${formatCurrency(ctx.customerDuesTotal)}**.\n\nTop pending accounts:\n${debtors}\n\n📲 *Tip: You can send instant polite WhatsApp reminders with 1-click in the Khata section.*`;
+    return `Total customer dues (Udhaar) amount to **${formatCurrency(ctx.customerDuesTotal)}**.\n\nTop pending accounts:\n${debtors}`;
   }
 
   if (p.includes('spend') || p.includes('expense')) {
@@ -186,13 +726,13 @@ function analyzeLocally(prompt: string, ctx: BusinessContextSummary): string {
     )}** in pending supplier dues. Check the Suppliers module to review purchase bills.`;
   }
 
-  return `Here is a summary for **${ctx.businessName}**:\n• Today's Sales: **${formatCurrency(
+  return `## Business Overview — ${ctx.businessName}\n\n- **Today's Sales:** **${formatCurrency(
     ctx.totalSalesToday
-  )}** (${ctx.ordersCountToday} bills)\n• Monthly Sales: **${formatCurrency(
+  )}** (${ctx.ordersCountToday} bills)\n- **Monthly Sales:** **${formatCurrency(
     ctx.totalSalesThisMonth
-  )}**\n• Customer Dues (Khata): **${formatCurrency(
+  )}**\n- **Customer Dues (Khata):** **${formatCurrency(
     ctx.customerDuesTotal
-  )}**\n• Low Stock Alert: **${ctx.lowStockCount} items**\n• Estimated Monthly Profit: **${formatCurrency(
+  )}**\n- **Low Stock Alert:** **${ctx.lowStockCount} items**\n- **Estimated Monthly Profit:** **${formatCurrency(
     ctx.estimatedProfitThisMonth
-  )}**.\n\nFeel free to ask specific questions about sales, inventory, or customers!`;
+  )}**`;
 }

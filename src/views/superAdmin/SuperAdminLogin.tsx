@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ShieldAlert,
   ShieldCheck,
   Lock,
   Mail,
@@ -15,6 +14,7 @@ import {
   Fingerprint,
 } from 'lucide-react';
 import { safeApiJsonFetch } from '../../utils/clientAuthEngine';
+import { LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../../components/VyapariseLogo';
 
 interface SuperAdminLoginProps {
   onLoginSuccess: (token: string, profile: any) => void;
@@ -151,73 +151,62 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#0D131A] text-slate-100 flex flex-col justify-between p-4 sm:p-6 lg:p-10 relative overflow-hidden font-sans">
-      {/* Background Ambience Glow */}
-      <div className="absolute -top-32 -left-32 w-96 h-96 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-sky-500/5 rounded-full blur-[120px] pointer-events-none" />
-
+    <div className="min-h-screen w-full bg-[#F8FAFC] text-slate-900 flex flex-col justify-between p-4 sm:p-6 lg:p-10 relative overflow-hidden font-sans">
       {/* Top Bar: Return to Merchant App */}
       <div className="w-full max-w-5xl mx-auto flex items-center justify-between z-10">
         <div className="flex items-center gap-2.5">
-          <div className="h-9 rounded-xl bg-white p-0.5 border border-slate-700 flex items-center justify-center shrink-0">
+          <div className="h-11 bg-white px-2 py-1 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-center shrink-0">
             <img
-              src="/vyaparise-logo.jpg"
+              src={LOGO_IMAGE_PATH}
               onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+                (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
               }}
               alt="VYAPARRISE"
-              className="h-full w-auto object-contain rounded-lg"
+              className="h-full w-auto object-contain"
             />
           </div>
-          <div>
-            <span className="font-extrabold text-sm tracking-wider text-white">VYAPARRISE</span>
-            <span className="text-[11px] font-semibold text-sky-400 ml-1.5 px-2 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/20">
-              SUPER ADMIN
-            </span>
-          </div>
+          <span className="text-[11px] font-extrabold text-[#0984E3] px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200">
+            SUPER ADMIN
+          </span>
         </div>
 
         <button
           onClick={onExit}
-          className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 transition shadow-xs"
+          className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 transition shadow-2xs cursor-pointer"
         >
-          <Store className="w-4 h-4 text-emerald-400" />
+          <Store className="w-4 h-4 text-emerald-600" />
           <span>Exit to Merchant Store</span>
         </button>
       </div>
 
-      {/* Center Auth Card */}
+      {/* Center Auth Card - Crisp White Theme */}
       <div className="w-full max-w-md mx-auto my-auto z-10 py-8">
-        <div className="bg-[#151D26]/90 backdrop-blur-xl border border-slate-800/80 rounded-2xl p-6 sm:p-8 shadow-2xl shadow-black/60 relative">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xl relative">
           {/* Brand & Badge Header */}
-          <div className="text-center space-y-2 mb-6">
-            <div className="h-14 rounded-2xl bg-white p-1 border border-slate-700 shadow-xs flex items-center justify-center mx-auto w-fit">
+          <div className="text-center space-y-2.5 mb-6">
+            <div className="h-16 bg-white px-3 py-1 rounded-2xl flex items-center justify-center mx-auto w-fit">
               <img
-                src="/vyaparise-logo.jpg"
+                src={LOGO_IMAGE_PATH}
                 onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
+                  (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
                 }}
                 alt="VYAPARRISE Logo"
-                className="h-full w-auto object-contain rounded-xl"
+                className="h-full w-auto object-contain"
               />
             </div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-400 text-xs font-semibold">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-blue-50 border border-blue-200 text-[#0984E3] text-xs font-bold">
               <Lock className="w-3.5 h-3.5" />
               <span>Platform Owner Access Only</span>
             </div>
-            <h1 className="text-2xl font-black text-white tracking-tight">
-              VYAPARRISE SUPER ADMIN
+            <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+              SUPER ADMIN PORTAL
             </h1>
-            <p className="text-xs text-slate-400">
-              Powered by <span className="font-bold text-amber-400">GOLDEN BAZAAR</span>
-            </p>
           </div>
 
           {/* Error Message */}
           {error && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2 animate-shake">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>{error}</span>
             </div>
           )}
@@ -226,7 +215,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
             /* Step 1: Email & Password */
             <form onSubmit={handleInitialLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Super Admin Email
                 </label>
                 <div className="relative">
@@ -237,17 +226,17 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="admin@vyaprix.com"
-                    className="w-full pl-10 pr-3 py-2.5 bg-slate-900/90 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition"
+                    className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0984E3] focus:bg-white transition"
                   />
                 </div>
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">
+                  <label className="text-xs font-bold text-slate-700">
                     Master Password
                   </label>
-                  <span className="text-[11px] text-slate-500">SHA-256 Protected</span>
+                  <span className="text-[11px] text-slate-400 font-semibold">SHA-256 Protected</span>
                 </div>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -257,12 +246,12 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••••••••••"
-                    className="w-full pl-10 pr-10 py-2.5 bg-slate-900/90 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition font-mono text-sm"
+                    className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0984E3] focus:bg-white transition font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -272,7 +261,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 transition disabled:opacity-50"
+                className="w-full mt-2 py-3 px-4 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition disabled:opacity-50 cursor-pointer"
               >
                 {loading ? (
                   <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -287,18 +276,18 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
           ) : (
             /* Step 2: 2-Factor Authentication */
             <form onSubmit={handleVerify2fa} className="space-y-4">
-              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/25 text-blue-300 text-xs flex items-start gap-2.5">
-                <Fingerprint className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-slate-800 text-xs flex items-start gap-2.5">
+                <Fingerprint className="w-5 h-5 text-[#0984E3] shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-bold">Two-Factor Authentication Active</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="font-bold text-slate-900">Two-Factor Authentication Active</p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">
                     Enter the 6-digit verification code from your Authenticator app.
                   </p>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   6-Digit Authenticator Code
                 </label>
                 <input
@@ -309,10 +298,10 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
                   value={twoFactorCode}
                   onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
                   placeholder="849201"
-                  className="w-full text-center tracking-[0.5em] text-2xl font-mono py-3 bg-slate-900/90 border border-slate-700/80 rounded-xl text-white placeholder-slate-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition"
+                  className="w-full text-center tracking-[0.5em] text-2xl font-mono py-3 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder-slate-300 focus:outline-none focus:border-[#0984E3] focus:bg-white transition font-bold"
                 />
                 <p className="text-[11px] text-slate-500 mt-1 text-center">
-                  Default 2FA Verification Code: <span className="font-mono text-sky-400 font-bold">849201</span>
+                  Default 2FA Verification Code: <span className="font-mono text-[#0984E3] font-bold">849201</span>
                 </p>
               </div>
 
@@ -320,21 +309,21 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
                 <button
                   type="button"
                   onClick={() => setRequires2fa(false)}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer"
                 >
                   Back
                 </button>
                 <button
                   type="submit"
                   disabled={loading || twoFactorCode.length < 6}
-                  className="flex-[2] py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-blue-600/30 transition disabled:opacity-50"
+                  className="flex-[2] py-2.5 px-4 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md transition disabled:opacity-50 cursor-pointer"
                 >
                   {loading ? (
                     <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <>
                       <ShieldCheck className="w-4 h-4" />
-                      <span>Verify & Enter</span>
+                      <span>Verify &amp; Enter</span>
                     </>
                   )}
                 </button>
@@ -343,18 +332,18 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
           )}
 
           {/* Quick Demo Credentials Assistant */}
-          <div className="mt-6 pt-5 border-t border-slate-800/80 flex flex-col gap-2.5">
+          <div className="mt-6 pt-5 border-t border-slate-100 flex flex-col gap-2.5">
             <button
               onClick={handleQuickDemoUnlock}
               type="button"
-              className="w-full py-2 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+              className="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
               <span>One-Click Super Admin Unlock (Platform Owner)</span>
             </button>
 
             <div className="text-[11px] text-slate-500 text-center flex items-center justify-center gap-2">
-              <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               <span>Hardened RBAC • Zero Frontend Secrets Stored</span>
             </div>
           </div>
@@ -362,7 +351,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
       </div>
 
       {/* Footer Info */}
-      <div className="w-full max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2 z-10 border-t border-slate-800/50 pt-4">
+      <div className="w-full max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-2 z-10 border-t border-slate-200 pt-4">
         <span>© 2026 VYAPARRISE Platform. All rights reserved.</span>
         <span>Secured by GOLDEN BAZAAR Infrastructure</span>
       </div>

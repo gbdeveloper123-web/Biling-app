@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ShoppingCart,
   Plus,
@@ -23,6 +23,8 @@ import {
   Clock,
   ArrowRight,
   Upload,
+  GitBranch,
+  Building2,
 } from 'lucide-react';
 import { Purchase, PurchaseItem, Supplier, Product, DiscountMode } from '../types';
 import { useShop } from '../context/ShopContext';
@@ -30,6 +32,7 @@ import { formatCurrency, formatDate } from '../utils/formatters';
 import { DateRangeFilter, INITIAL_DATE_RANGE, DateRangeState, matchesDateRange } from '../components/DateRangeFilter';
 import { DiscountModeSelector } from '../components/DiscountModeSelector';
 import { roundMoney } from '../utils/billingCalculator';
+import { validatePurchaseInput, validateSupplierInput } from '../shared/validation';
 
 type PurchaseStep = 1 | 2 | 3 | 4;
 
@@ -42,25 +45,60 @@ export const PurchasesView: React.FC = () => {
     addSupplier,
     addProduct,
     business,
+    setActiveView,
+    branches,
+    activeBranch,
+    accessibleBranches,
+    canAccessBranch,
+    getBranchStock,
+    setHasUnsavedBranchWork,
   } = useShop();
 
   // Mode: 'history' (Default list) | 'create_workflow' (4-step entry)
   const [viewMode, setViewMode] = useState<'history' | 'create_workflow'>('history');
   const [currentStep, setCurrentStep] = useState<PurchaseStep>(1);
 
-  // Filters for History Page
+  // Filters for History Page (Defaults to active selected branch)
   const [dateFilter, setDateFilter] = useState<DateRangeState>(INITIAL_DATE_RANGE);
   const [searchTerm, setSearchTerm] = useState('');
   const [supplierFilter, setSupplierFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [historyBranchFilter, setHistoryBranchFilter] = useState<string>(
+    activeBranch?.branchId || 'br_01_main'
+  );
+  const branchFilter = historyBranchFilter;
+  const setBranchFilter = setHistoryBranchFilter;
+
+  // Sync historyBranchFilter and default form branch when global activeBranch changes
+  useEffect(() => {
+    if (activeBranch?.branchId) {
+      setHistoryBranchFilter(activeBranch.branchId);
+      if (viewMode === 'history' || purchaseItems.length === 0) {
+        setPurchaseBranchId(activeBranch.branchId);
+      }
+    }
+  }, [activeBranch?.branchId]);
 
   // Purchase Form State
-  const [purchaseNo, setPurchaseNo] = useState(() => `PUR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [purchaseBranchId, setPurchaseBranchId] = useState<string>(
+    activeBranch?.branchId || 'br_01_main'
+  );
+  const [branchSearchQuery, setBranchSearchQuery] = useState<string>('');
+  const [purchaseNo, setPurchaseNo] = useState(
+    () => `PUR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`
+  );
+  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState<string>(
+    () => `SUP-INV-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`
+  );
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [paymentStatus, setPaymentStatus] = useState<'paid' | 'pending' | 'partially_paid'>('paid');
   const [amountPaid, setAmountPaid] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<'bank_transfer' | 'cash' | 'upi' | 'credit'>('bank_transfer');
   const [notes, setNotes] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(
+    () => `idem_pur_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+  );
 
   // Step 1: Supplier Selection State
   const [supplierMode, setSupplierMode] = useState<'existing' | 'new'>('existing');
@@ -80,6 +118,12 @@ export const PurchasesView: React.FC = () => {
   const [purchaseItems, setPurchaseItems] = useState<PurchaseItem[]>([]);
   const [productCatalogSearch, setProductCatalogSearch] = useState('');
 
+  // Track unsaved purchase work so global branch switcher warns before discarding
+  useEffect(() => {
+    setHasUnsavedBranchWork(viewMode === 'create_workflow' && purchaseItems.length > 0);
+    return () => setHasUnsavedBranchWork(false);
+  }, [viewMode, purchaseItems.length, setHasUnsavedBranchWork]);
+
   // Inline "Create New Product from Purchase" modal state
   const [isNewProdModalOpen, setIsNewProdModalOpen] = useState(false);
   const [newProdName, setNewProdName] = useState('');
@@ -94,9 +138,17 @@ export const PurchasesView: React.FC = () => {
   const [newProdGstRate, setNewProdGstRate] = useState<number>(18);
   const [newProdHsn, setNewProdHsn] = useState('9983');
 
-  // Success State
+  // Success State & Detail Print Modal State
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [lastSavedPurchase, setLastSavedPurchase] = useState<any>(null);
+  const [viewingPurchase, setViewingPurchase] = useState<Purchase | null>(null);
+
+  const selectedPurchaseBranch = useMemo(() => {
+    return (
+      branches.find((b) => b.branchId === purchaseBranchId) ||
+      activeBranch
+    );
+  }, [branches, purchaseBranchId, activeBranch]);
 
   // Active Supplier
   const activeSupplier = useMemo(() => {
@@ -123,10 +175,16 @@ export const PurchasesView: React.FC = () => {
   const [tradeDiscount, setTradeDiscount] = useState<number | ''>(0); // Supplier provided trade discount
   const [freightCharges, setFreightCharges] = useState<number | ''>(0);
 
-  // Accurate, Decimal-Safe Purchase Calculation Engine (Section 3.C & Section 1)
+  // Accurate, Decimal-Safe Purchase Calculation Engine with Intra-State (CGST+SGST) vs Inter-State (IGST)
   const purchaseCalc = useMemo(() => {
+    const branchStateCode = selectedPurchaseBranch?.address?.stateCode || '09';
+    const supGstinPrefix = (activeSupplier?.gstin || '').trim().slice(0, 2);
+    const isInterState =
+      /^\d{2}$/.test(supGstinPrefix) && supGstinPrefix !== branchStateCode;
+
     // 1. Line items with item-level discount (Fixed ₹ or Percentage %)
     const computedItems = purchaseItems.map((item) => {
+      const prod = products.find((p) => p.id === item.productId);
       const gross = roundMoney(item.purchasePrice * item.quantity);
       const discMode = item.discountMode || 'percentage';
       const discVal = Math.max(0, item.discountValue || 0);
@@ -141,15 +199,23 @@ export const PurchasesView: React.FC = () => {
       const taxable = Math.max(0, roundMoney(gross - discAmt));
       const gstRate = Math.max(0, item.gstRate || 0);
       const tax = roundMoney((taxable * gstRate) / 100);
+      const lineCgst = isInterState ? 0 : roundMoney(tax / 2);
+      const lineSgst = isInterState ? 0 : roundMoney(tax - lineCgst);
+      const lineIgst = isInterState ? tax : 0;
       const total = roundMoney(taxable + tax);
 
       return {
         ...item,
+        hsnCode: item.hsnCode || prod?.hsnCode || '9983',
         grossAmount: gross,
         discountMode: discMode,
         discountValue: discVal,
         discountAmount: discAmt,
         taxableAmount: taxable,
+        cgstAmount: lineCgst,
+        sgstAmount: lineSgst,
+        igstAmount: lineIgst,
+        taxAmount: tax,
         total,
       };
     });
@@ -174,7 +240,7 @@ export const PurchasesView: React.FC = () => {
     const totalDiscount = roundMoney(itemDiscountsTotal + billDiscAmount + tradeDiscAmount);
     const taxableAmount = Math.max(0, roundMoney(grossSubtotal - totalDiscount));
 
-    // 4. Inward GST (ITC)
+    // 4. Inward GST (ITC) split into CGST + SGST or IGST
     const taxAmount = roundMoney(
       computedItems.reduce((acc, i) => {
         const ratio = eligibleBaseForBillDisc > 0 ? (i.taxableAmount || 0) / eligibleBaseForBillDisc : 0;
@@ -182,6 +248,10 @@ export const PurchasesView: React.FC = () => {
         return acc + (netLine * (i.gstRate || 0)) / 100;
       }, 0)
     );
+
+    const cgstAmount = isInterState ? 0 : roundMoney(taxAmount / 2);
+    const sgstAmount = isInterState ? 0 : roundMoney(taxAmount - cgstAmount);
+    const igstAmount = isInterState ? taxAmount : 0;
 
     const extraCharges = Math.max(0, roundMoney(Number(freightCharges) || 0));
     const exactGrandTotal = roundMoney(taxableAmount + taxAmount + extraCharges);
@@ -209,13 +279,28 @@ export const PurchasesView: React.FC = () => {
       totalDiscount,
       taxableAmount,
       taxAmount,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      isInterState,
       freightCharges: extraCharges,
       roundOff,
       grandTotal,
       effectivePaid,
       balanceDue,
     };
-  }, [purchaseItems, purchaseDiscountMode, purchaseDiscountValue, tradeDiscount, freightCharges, paymentStatus, amountPaid]);
+  }, [
+    purchaseItems,
+    products,
+    selectedPurchaseBranch,
+    activeSupplier,
+    purchaseDiscountMode,
+    purchaseDiscountValue,
+    tradeDiscount,
+    freightCharges,
+    paymentStatus,
+    amountPaid,
+  ]);
 
   const subtotal = purchaseCalc.grossSubtotal;
   const taxAmount = purchaseCalc.taxAmount;
@@ -223,38 +308,60 @@ export const PurchasesView: React.FC = () => {
   const effectivePaid = purchaseCalc.effectivePaid;
   const balanceDue = purchaseCalc.balanceDue;
 
-  // Filtered History
+  // Filtered History (Strict Branch-Wise Isolation + Authorized All-Branches Option)
   const filteredPurchases = useMemo(() => {
     return purchases.filter((p: Purchase) => {
+      const pBranchId = p.branchId || 'br_01_main';
+      if (!canAccessBranch(pBranchId)) return false;
+      const matchesBranch =
+        historyBranchFilter === 'all' || pBranchId === historyBranchFilter;
+
       const q = searchTerm.toLowerCase();
       const matchesSearch =
         !q ||
         p.purchaseNo.toLowerCase().includes(q) ||
+        (p.supplierInvoiceNumber && p.supplierInvoiceNumber.toLowerCase().includes(q)) ||
         p.supplierName.toLowerCase().includes(q) ||
+        (p.branchCodeSnapshot && p.branchCodeSnapshot.toLowerCase().includes(q)) ||
+        (p.branchNameSnapshot && p.branchNameSnapshot.toLowerCase().includes(q)) ||
         (p.supplierGstin && p.supplierGstin.toLowerCase().includes(q));
 
       const matchesDate = matchesDateRange(p.date, dateFilter);
       const matchesSupplier = supplierFilter === 'all' || p.supplierId === supplierFilter;
       const matchesStatus = statusFilter === 'all' || p.paymentStatus === statusFilter;
 
-      return matchesSearch && matchesDate && matchesSupplier && matchesStatus;
+      return matchesBranch && matchesSearch && matchesDate && matchesSupplier && matchesStatus;
     });
-  }, [purchases, searchTerm, dateFilter, supplierFilter, statusFilter]);
+  }, [purchases, historyBranchFilter, canAccessBranch, searchTerm, dateFilter, supplierFilter, statusFilter]);
 
-  // History KPIs
+  // History KPIs scoped to the selected branch filter
   const todayStr = new Date().toISOString().split('T')[0];
   const currentMonthStr = todayStr.substring(0, 7);
 
-  const todayPurchasesTotal = purchases
+  const branchScopedPurchases = useMemo(() => {
+    return purchases.filter((p: Purchase) => {
+      const pBranchId = p.branchId || 'br_01_main';
+      if (!canAccessBranch(pBranchId)) return false;
+      return historyBranchFilter === 'all' || pBranchId === historyBranchFilter;
+    });
+  }, [purchases, historyBranchFilter, canAccessBranch]);
+
+  const todayPurchasesTotal = branchScopedPurchases
     .filter((p: Purchase) => p.date.startsWith(todayStr))
     .reduce((s: number, p: Purchase) => s + p.grandTotal, 0);
 
-  const monthPurchasesTotal = purchases
+  const monthPurchasesTotal = branchScopedPurchases
     .filter((p: Purchase) => p.date.startsWith(currentMonthStr))
     .reduce((s: number, p: Purchase) => s + p.grandTotal, 0);
 
-  const pendingSupplierPayments = suppliers.reduce((s: number, sup: Supplier) => s + (sup.outstandingBalance || 0), 0);
-  const totalPurchaseValueAllTime = purchases.reduce((s: number, p: Purchase) => s + p.grandTotal, 0);
+  const pendingSupplierPayments = branchScopedPurchases.reduce(
+    (s: number, p: Purchase) => s + (p.balanceDue || 0),
+    0
+  );
+  const totalPurchaseValueAllTime = branchScopedPurchases.reduce(
+    (s: number, p: Purchase) => s + p.grandTotal,
+    0
+  );
 
   // Cart operations
   const addExistingProductToPurchase = (prod: Product) => {
@@ -437,10 +544,19 @@ export const PurchasesView: React.FC = () => {
     setNewProdSellingPrice('');
   };
 
-  // Save Purchase Final Process
+  // Save Purchase Final Process (Strict Branch-Wise Isolation + Idempotency)
   const handleSaveFinalPurchase = () => {
+    setPurchaseError(null);
+    if (!purchaseBranchId || !selectedPurchaseBranch) {
+      setPurchaseError('Branch selection is mandatory ("In Which Branch?"). Please select a valid branch before saving.');
+      return;
+    }
+    if (!canAccessBranch(selectedPurchaseBranch.branchId)) {
+      setPurchaseError(`Access Denied: You are not authorized to record purchases for ${selectedPurchaseBranch.branchCode} – ${selectedPurchaseBranch.branchName}.`);
+      return;
+    }
     if (purchaseItems.length === 0) {
-      alert('Please add at least one purchased product.');
+      setPurchaseError('Please add at least one purchased product.');
       return;
     }
 
@@ -449,8 +565,18 @@ export const PurchasesView: React.FC = () => {
     let supGstin = activeSupplier?.gstin || '';
 
     if (supplierMode === 'new') {
-      if (!newSupName.trim() || !newSupPhone.trim()) {
-        alert('Please complete supplier information.');
+      const supCheck = validateSupplierInput({
+        businessName: newSupName.trim(),
+        ownerName: newSupOwner.trim() || undefined,
+        phone: newSupPhone.trim(),
+        email: newSupEmail.trim() || undefined,
+        gstin: newSupGstin.trim().toUpperCase() || undefined,
+        address: newSupAddress.trim() || undefined,
+        paymentTerms: newSupTerms || '15 Days',
+        outstandingBalance: 0,
+      });
+      if (!supCheck.valid) {
+        setPurchaseError(Object.values(supCheck.errors)[0] || 'Please complete valid supplier information.');
         return;
       }
       const createdSup = addSupplier({
@@ -469,13 +595,51 @@ export const PurchasesView: React.FC = () => {
       supGstin = createdSup.gstin || '';
     }
 
+    const purchaseValidation = validatePurchaseInput({
+      supplierId: supId,
+      supplierName: supName,
+      items: purchaseCalc.computedItems,
+      grandTotal: purchaseCalc.grandTotal,
+      amountPaid: purchaseCalc.effectivePaid,
+      paymentStatus,
+    });
+    if (!purchaseValidation.valid) {
+      setPurchaseError(Object.values(purchaseValidation.errors)[0] || 'Please fix purchase validation errors.');
+      return;
+    }
+
     try {
+      const targetBr = selectedPurchaseBranch;
+      const stockChanges = purchaseCalc.computedItems.map((item) => {
+        const prod = products.find((p) => p.id === item.productId);
+        const stockBefore = getBranchStock(item.productId, targetBr.branchId);
+        const quantityAdded = Number(item.quantity) || 0;
+        return {
+          productId: item.productId,
+          productName: item.productName,
+          unit: item.unit || prod?.unit || 'PCS',
+          branchCode: targetBr.branchCode,
+          branchName: targetBr.branchName,
+          stockBefore,
+          quantityAdded,
+          stockAfter: stockBefore + quantityAdded,
+        };
+      });
+
+      const branchAddrSnapshot = `${targetBr.address.street}, ${targetBr.address.city}, ${targetBr.address.state} - ${targetBr.address.pinCode}`;
+
       const saved = addPurchase({
         purchaseNo,
+        supplierInvoiceNumber: supplierInvoiceNumber.trim() || purchaseNo,
+        branchId: targetBr.branchId,
+        branchNameSnapshot: targetBr.branchName,
+        branchCodeSnapshot: targetBr.branchCode,
+        branchAddressSnapshot: branchAddrSnapshot,
         supplierId: supId,
         supplierName: supName,
         supplierGstin: supGstin,
         date: new Date(purchaseDate).toISOString(),
+        purchaseDate: new Date(purchaseDate).toISOString(),
         items: purchaseCalc.computedItems,
         subtotal: purchaseCalc.grossSubtotal,
         itemDiscountTotal: purchaseCalc.itemDiscountsTotal,
@@ -484,21 +648,55 @@ export const PurchasesView: React.FC = () => {
         billDiscountAmount: purchaseCalc.billDiscAmount,
         discount: purchaseCalc.totalDiscount,
         taxableAmount: purchaseCalc.taxableAmount,
+        cgstAmount: purchaseCalc.cgstAmount,
+        sgstAmount: purchaseCalc.sgstAmount,
+        igstAmount: purchaseCalc.igstAmount,
         taxAmount: purchaseCalc.taxAmount,
         otherCharges: purchaseCalc.freightCharges,
         roundOff: purchaseCalc.roundOff,
         grandTotal: purchaseCalc.grandTotal,
         paymentStatus,
+        purchaseStatus: 'received',
         paymentMethod,
         amountPaid: purchaseCalc.effectivePaid,
         balanceDue: purchaseCalc.balanceDue,
         notes,
+        idempotencyKey,
       });
 
-      setLastSavedPurchase(saved);
+      // Also notify backend branch stock service (non-blocking)
+      fetch('/api/company-branch/purchases/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyId: targetBr.companyId || 'biz_01',
+          branchId: targetBr.branchId,
+          purchaseNo: saved.purchaseNo,
+          supplierInvoiceNumber: saved.supplierInvoiceNumber,
+          supplierName: supName,
+          idempotencyKey,
+          items: purchaseCalc.computedItems.map((it) => {
+            const pr = products.find((p) => p.id === it.productId);
+            return {
+              productId: it.productId,
+              productName: it.productName,
+              sku: pr?.sku || 'SKU',
+              hsnCode: it.hsnCode || pr?.hsnCode || '9983',
+              unit: it.unit || pr?.unit || 'PCS',
+              quantity: it.quantity,
+              purchasePrice: it.purchasePrice,
+              sellingPrice: pr?.sellingPrice || Math.round(it.purchasePrice * 1.25),
+              gstRate: it.gstRate,
+            };
+          }),
+        }),
+      }).catch(() => {});
+
+      setHasUnsavedBranchWork(false);
+      setLastSavedPurchase({ ...saved, stockChanges });
       setIsSuccessModalOpen(true);
     } catch (err: any) {
-      alert('Failed to save purchase bill: ' + (err.message || 'Unknown error'));
+      setPurchaseError('Failed to save purchase bill: ' + (err.message || 'Unknown error'));
     }
   };
 
@@ -512,7 +710,10 @@ export const PurchasesView: React.FC = () => {
     setPaymentStatus('paid');
     setAmountPaid('');
     setNotes('');
+    setPurchaseBranchId(activeBranch?.branchId || 'br_01_main');
     setPurchaseNo(`PUR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`);
+    setSupplierInvoiceNumber(`SUP-INV-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`);
+    setIdempotencyKey(`idem_pur_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
     setCurrentStep(1);
     setIsSuccessModalOpen(false);
     setLastSavedPurchase(null);
@@ -532,25 +733,35 @@ export const PurchasesView: React.FC = () => {
       {/* 1. PURCHASE BILLS MAIN PAGE (HISTORY & TELEMETRY) */}
       {/* ========================================================================= */}
       {viewMode === 'history' && (
-        <div className="space-y-5">
+        <div className="space-y-4 sm:space-y-4.5">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#1E272E] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 vy-card-surface p-3.5 sm:p-4 rounded-2xl">
             <div>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <ShoppingCart className="w-5 sm:w-6 h-5 sm:h-6 text-blue-600 dark:text-blue-400" />
-                <span>Purchases & Vendor Bills</span>
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShoppingCart className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                  <span>Purchases &amp; Vendor Bills</span>
+                </h1>
+                {activeBranch && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span className="font-mono">{activeBranch.branchCode}</span>
+                    <span>– {activeBranch.branchName}</span>
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Manage inward inventory procurement, supplier ledger payables, and GSTR-2B purchase input tax.
+                Branch-isolated inward procurement, supplier ledger payables, and GSTR-2B purchase input tax.
               </p>
             </div>
 
             <button
               onClick={() => {
+                setPurchaseBranchId(activeBranch?.branchId || 'br_01_main');
                 setViewMode('create_workflow');
                 setCurrentStep(1);
               }}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-600/20 transition cursor-pointer self-start sm:self-auto"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-600/20 transition cursor-pointer self-start sm:self-auto"
             >
               <Plus className="w-4 h-4" />
               <span>New Purchase Bill</span>
@@ -558,54 +769,77 @@ export const PurchasesView: React.FC = () => {
           </div>
 
           {/* KPI Summary Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+            <div className="p-3 sm:p-3.5 rounded-2xl vy-card-surface">
+              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
                 Today's Purchases
               </span>
-              <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-lg sm:text-xl font-black text-slate-900 dark:text-white mt-0.5 font-mono">
                 {formatCurrency(todayPurchasesTotal)}
               </p>
-              <p className="text-[10px] text-slate-400 mt-0.5">Inward stock value today</p>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                {branchFilter === 'active_branch'
+                  ? `In ${activeBranch?.branchCode || 'Active Branch'}`
+                  : 'Selected branch filter'}
+              </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+            <div className="p-3 sm:p-3.5 rounded-2xl vy-card-surface">
+              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
                 This Month's Inward
               </span>
-              <p className="text-xl sm:text-2xl font-black text-blue-600 dark:text-blue-400 mt-1">
+              <p className="text-lg sm:text-xl font-black text-blue-600 dark:text-blue-400 mt-0.5 font-mono">
                 {formatCurrency(monthPurchasesTotal)}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Current fiscal cycle</p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] shadow-xs">
-              <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">
+            <div className="p-3 sm:p-3.5 rounded-2xl vy-card-surface">
+              <span className="text-[10.5px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider">
                 Pending Supplier Dues
               </span>
-              <p className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
+              <p className="text-lg sm:text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5 font-mono">
                 {formatCurrency(pendingSupplierPayments)}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Accounts payable balance</p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+            <div className="p-3 sm:p-3.5 rounded-2xl vy-card-surface">
+              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
                 Total Purchase Value
               </span>
-              <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-lg sm:text-xl font-black text-slate-900 dark:text-white mt-0.5 font-mono">
                 {formatCurrency(totalPurchaseValueAllTime)}
               </p>
-              <p className="text-[10px] text-slate-400 mt-0.5">All-time procurement</p>
+              <p className="text-[10px] text-slate-400 mt-0.5">Branch procurement value</p>
             </div>
           </div>
 
-          {/* Filter Bar with DateRangeFilter */}
-          <div className="p-4 rounded-2xl bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-3">
+          {/* Filter Bar with DateRangeFilter & Branch Filter */}
+          <div className="p-3 sm:p-3.5 rounded-2xl vy-card-surface space-y-2.5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <DateRangeFilter value={dateFilter} onChange={setDateFilter} />
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={branchFilter}
+                  onChange={(e) => setBranchFilter(e.target.value)}
+                  className="py-1.5 px-3 bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60 rounded-xl text-xs text-blue-900 dark:text-blue-200 font-bold"
+                  title="Filter Purchase Bills by Branch"
+                >
+                  <option value="active_branch">
+                    Active Branch ({activeBranch?.branchCode} – {activeBranch?.branchName})
+                  </option>
+                  {accessibleBranches.length > 1 && (
+                    <option value="all">All Authorized Branches ({accessibleBranches.length})</option>
+                  )}
+                  {accessibleBranches.map((b) => (
+                    <option key={b.branchId} value={b.branchId}>
+                      {b.branchCode} – {b.branchName}
+                    </option>
+                  ))}
+                </select>
+
                 <select
                   value={supplierFilter}
                   onChange={(e) => setSupplierFilter(e.target.value)}
@@ -644,32 +878,98 @@ export const PurchasesView: React.FC = () => {
             </div>
           </div>
 
-          {/* Purchases History Table */}
-          <div className="bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-2xl overflow-hidden shadow-xs">
+          {/* Mobile Card List (sm:hidden) - Zero horizontal scroll, compact and clean */}
+          <div className="sm:hidden space-y-2">
+            {filteredPurchases.length === 0 ? (
+              <div className="vy-card-surface p-6 rounded-2xl text-center text-slate-400 text-xs">
+                No purchase bills found matching current filters.
+              </div>
+            ) : (
+              filteredPurchases.map((pur: Purchase) => (
+                <div
+                  key={pur.id}
+                  onClick={() => setViewingPurchase(pur)}
+                  className="vy-card-surface p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold font-mono text-xs text-slate-900 dark:text-white">
+                          {pur.purchaseNo}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[9.5px] font-mono font-bold">
+                          {pur.branchCodeSnapshot || 'KAN-001'} – {pur.branchNameSnapshot || 'Kanpur Main'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                        {formatDate(pur.date)}
+                        {pur.supplierInvoiceNumber ? ` • Vendor Inv: ${pur.supplierInvoiceNumber}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="font-black font-mono text-sm text-slate-900 dark:text-white block">
+                        {formatCurrency(pur.grandTotal)}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        {pur.items.length} {pur.items.length === 1 ? 'Item' : 'Items'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+                    <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[170px]">
+                      {pur.supplierName}
+                    </span>
+
+                    {pur.paymentStatus === 'paid' && (
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle className="w-2.5 h-2.5" /> Paid
+                      </span>
+                    )}
+                    {pur.paymentStatus === 'pending' && (
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                        Pending (₹{pur.balanceDue})
+                      </span>
+                    )}
+                    {pur.paymentStatus === 'partially_paid' && (
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                        Partial (Due: ₹{pur.balanceDue})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Purchases History Table */}
+          <div className="hidden sm:block vy-card-surface rounded-2xl overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 dark:bg-[#12181F] text-slate-500 uppercase font-semibold text-[10px] border-b border-slate-200 dark:border-[#2A3642]">
+                <thead className="bg-slate-50/90 dark:bg-[#12181F]/90 text-slate-500 uppercase font-semibold text-[10px] border-b border-slate-200 dark:border-[#2A3642]">
                   <tr>
-                    <th className="py-3 px-3.5">Bill No. & Date</th>
-                    <th className="py-3 px-3.5">Supplier & GSTIN</th>
-                    <th className="py-3 px-3.5 text-center">Items Count</th>
-                    <th className="py-3 px-3.5 text-right">Taxable</th>
-                    <th className="py-3 px-3.5 text-right">Grand Total</th>
-                    <th className="py-3 px-3.5">Payment Status</th>
-                    <th className="py-3 px-3.5 text-center">Actions</th>
+                    <th className="py-2.5 px-3">Bill No. &amp; Date</th>
+                    <th className="py-2.5 px-3">Branch (Code &amp; Name)</th>
+                    <th className="py-2.5 px-3">Supplier &amp; Vendor Inv</th>
+                    <th className="py-2.5 px-3 text-center">Items</th>
+                    <th className="py-2.5 px-3 text-right">Taxable</th>
+                    <th className="py-2.5 px-3 text-right">Grand Total</th>
+                    <th className="py-2.5 px-3">Payment Status</th>
+                    <th className="py-2.5 px-3 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
                   {filteredPurchases.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                      <td colSpan={8} className="py-8 text-center text-slate-400">
                         No purchase bills found matching current filters.
                       </td>
                     </tr>
                   ) : (
                     filteredPurchases.map((pur: Purchase) => (
-                      <tr key={pur.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
-                        <td className="py-3 px-3.5">
+                      <tr key={pur.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
+                        <td className="py-2 px-3">
                           <span className="font-bold font-mono text-slate-900 dark:text-white">
                             {pur.purchaseNo}
                           </span>
@@ -678,28 +978,36 @@ export const PurchasesView: React.FC = () => {
                           </div>
                         </td>
 
-                        <td className="py-3 px-3.5">
+                        <td className="py-2 px-3">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 font-bold text-[10.5px]">
+                            <span className="font-mono">{pur.branchCodeSnapshot || 'KAN-001'}</span>
+                            <span>– {pur.branchNameSnapshot || 'Kanpur Main'}</span>
+                          </span>
+                        </td>
+
+                        <td className="py-2 px-3">
                           <span className="font-semibold text-slate-900 dark:text-white">
                             {pur.supplierName}
                           </span>
                           <div className="text-[10px] text-slate-400 font-mono">
                             {pur.supplierGstin || 'Unregistered'}
+                            {pur.supplierInvoiceNumber ? ` • Inv: ${pur.supplierInvoiceNumber}` : ''}
                           </div>
                         </td>
 
-                        <td className="py-3 px-3.5 text-center font-bold font-mono text-slate-600 dark:text-slate-400">
+                        <td className="py-2 px-3 text-center font-bold font-mono text-slate-600 dark:text-slate-400">
                           {pur.items.length} Items
                         </td>
 
-                        <td className="py-3 px-3.5 text-right font-mono text-slate-600 dark:text-slate-400">
-                          {formatCurrency(pur.subtotal)}
+                        <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
+                          {formatCurrency(pur.taxableAmount ?? pur.subtotal)}
                         </td>
 
-                        <td className="py-3 px-3.5 text-right font-mono font-black text-slate-900 dark:text-white">
+                        <td className="py-2 px-3 text-right font-mono font-black text-slate-900 dark:text-white">
                           {formatCurrency(pur.grandTotal)}
                         </td>
 
-                        <td className="py-3 px-3.5">
+                        <td className="py-2 px-3">
                           {pur.paymentStatus === 'paid' && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                               <CheckCircle className="w-3 h-3" /> Paid
@@ -717,11 +1025,11 @@ export const PurchasesView: React.FC = () => {
                           )}
                         </td>
 
-                        <td className="py-3 px-3.5 text-center">
+                        <td className="py-2 px-3 text-center">
                           <button
-                            onClick={() => alert(`Viewing purchase bill ${pur.purchaseNo}`)}
-                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                            title="View Inward Bill"
+                            onClick={() => setViewingPurchase(pur)}
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                            title="View Branch Purchase Bill & GST Details"
                           >
                             <FileText className="w-4 h-4" />
                           </button>
@@ -761,12 +1069,12 @@ export const PurchasesView: React.FC = () => {
             </button>
           </div>
 
-          {/* HORIZONTAL STEPPER */}
-          <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs">
+          {/* HORIZONTAL STEPPER (Ultra-compact open white row on mobile, boxed on desktop) */}
+          <div className="bg-white dark:bg-[#1E272E] py-0.5 px-1 sm:p-4 rounded-none sm:rounded-2xl border-0 sm:border sm:border-slate-200 dark:sm:border-[#2A3642] shadow-none sm:shadow-xs">
             <div className="grid grid-cols-4 items-center relative">
-              <div className="absolute left-[12.5%] right-[12.5%] top-1/2 -translate-y-1/2 h-1 bg-slate-200 dark:bg-slate-800 -z-0" />
+              <div className="absolute left-[12.5%] right-[12.5%] top-2.5 sm:top-1/2 sm:-translate-y-1/2 h-0.5 sm:h-1 bg-slate-200 dark:bg-slate-800 -z-0" />
               <div
-                className="absolute left-[12.5%] top-1/2 -translate-y-1/2 h-1 bg-blue-600 transition-all duration-300 ease-in-out -z-0"
+                className="absolute left-[12.5%] top-2.5 sm:top-1/2 sm:-translate-y-1/2 h-0.5 sm:h-1 bg-blue-600 transition-all duration-300 ease-in-out -z-0"
                 style={{
                   width:
                     currentStep === 1
@@ -795,19 +1103,19 @@ export const PurchasesView: React.FC = () => {
                     }`}
                   >
                     <div
-                      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center font-bold text-xs sm:text-sm transition-all duration-300 ${
+                      className={`w-5 h-5 sm:w-10 sm:h-10 rounded-full flex items-center justify-center font-bold text-[9px] sm:text-sm transition-all duration-300 ${
                         isCompleted
-                          ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
+                          ? 'bg-emerald-600 text-white shadow-xs sm:shadow-md shadow-emerald-500/20'
                           : isCurrent
-                          ? 'bg-blue-600 text-white ring-4 ring-blue-100 dark:ring-blue-900/40 shadow-md shadow-blue-500/20 scale-105'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700'
+                          ? 'bg-blue-600 text-white ring-1 sm:ring-4 ring-blue-100 dark:ring-blue-900/40 shadow-xs sm:shadow-md shadow-blue-500/20'
+                          : 'bg-white sm:bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700'
                       }`}
                     >
-                      {isCompleted ? <Check className="w-5 h-5 stroke-[2.5]" /> : <Icon className="w-4 h-4" />}
+                      {isCompleted ? <Check className="w-2.5 h-2.5 sm:w-5 sm:h-5 stroke-[2.5]" /> : <Icon className="w-2.5 h-2.5 sm:w-4 sm:h-4" />}
                     </div>
 
                     <span
-                      className={`text-[11px] sm:text-xs font-bold mt-1.5 text-center ${
+                      className={`text-[8px] sm:text-xs font-bold mt-0.5 sm:mt-1.5 text-center leading-tight ${
                         isCurrent
                           ? 'text-blue-600 dark:text-blue-400 font-extrabold'
                           : isCompleted
@@ -823,9 +1131,118 @@ export const PurchasesView: React.FC = () => {
             </div>
           </div>
 
-          {/* STEP 1: SELECT SUPPLIER */}
+          {purchaseError && (
+            <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+              <span>{purchaseError}</span>
+              <button
+                type="button"
+                onClick={() => setPurchaseError(null)}
+                className="text-rose-500 hover:text-rose-700 font-bold text-xs cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* STEP 1: SELECT BRANCH & SUPPLIER */}
           {currentStep === 1 && (
             <div className="bg-white dark:bg-[#1E272E] p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-5">
+              {/* MANDATORY BRANCH SELECTOR: "In Which Branch?" */}
+              <div className="p-4 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border-2 border-blue-500/40 dark:border-blue-700/50 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs sm:text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Building2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>In Which Branch? (Mandatory Branch Selection) *</span>
+                    </label>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      Stock received from this purchase bill will be added <strong>strictly</strong> to the selected branch's inventory only.
+                    </p>
+                  </div>
+                  {selectedPurchaseBranch && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-600 text-white text-xs font-bold self-start sm:self-auto shadow-xs">
+                      <span className="font-mono">{selectedPurchaseBranch.branchCode}</span>
+                      <span>– {selectedPurchaseBranch.branchName}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Searchable Branch Picker + Supplier Invoice Number + Purchase Date */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                      Select Receiving Branch (Code – Name) *
+                    </label>
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        value={branchSearchQuery}
+                        onChange={(e) => setBranchSearchQuery(e.target.value)}
+                        placeholder="Filter branch by code or name (e.g. KAN-001)..."
+                        className="w-full px-2.5 py-1.5 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] text-slate-900 dark:text-white"
+                      />
+                      <select
+                        value={purchaseBranchId}
+                        onChange={(e) => setPurchaseBranchId(e.target.value)}
+                        className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border-2 border-blue-500/60 dark:border-blue-600 rounded-xl text-xs font-bold text-slate-900 dark:text-white"
+                      >
+                        <option value="" disabled>
+                          -- Select Receiving Branch --
+                        </option>
+                        {accessibleBranches
+                          .filter((b) => {
+                            const q = branchSearchQuery.trim().toLowerCase();
+                            return (
+                              !q ||
+                              b.branchCode.toLowerCase().includes(q) ||
+                              b.branchName.toLowerCase().includes(q) ||
+                              (b.city || b.address.city || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map((b) => (
+                            <option key={b.branchId} value={b.branchId}>
+                              {b.branchCode} – {b.branchName} ({b.city || b.address.city})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                      Supplier Original Invoice Number *
+                    </label>
+                    <input
+                      type="text"
+                      value={supplierInvoiceNumber}
+                      onChange={(e) => setSupplierInvoiceNumber(e.target.value)}
+                      placeholder="e.g. VENDOR/2025-26/0841"
+                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white"
+                    />
+                    <span className="block text-[10px] text-slate-500">
+                      Internal Voucher No: <strong className="font-mono">{purchaseNo}</strong>
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                      Purchase Invoice Date *
+                    </label>
+                    <input
+                      type="date"
+                      value={purchaseDate}
+                      onChange={(e) => setPurchaseDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white"
+                    />
+                    {selectedPurchaseBranch && (
+                      <span className="block text-[10px] text-slate-500 truncate">
+                        Receiving Location: {selectedPurchaseBranch.address.street || selectedPurchaseBranch.address.fullAddress}, {selectedPurchaseBranch.address.city}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
                 <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Building className="w-5 h-5 text-blue-600" />
@@ -1025,18 +1442,27 @@ export const PurchasesView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!purchaseBranchId || !selectedPurchaseBranch) {
+                      setPurchaseError('Please select a valid receiving branch in "In Which Branch?" before continuing.');
+                      return;
+                    }
+                    if (!canAccessBranch(purchaseBranchId)) {
+                      setPurchaseError('You are not authorized to record purchases for the selected branch.');
+                      return;
+                    }
                     if (supplierMode === 'new') {
                       if (!newSupName.trim() || !newSupPhone.trim()) {
-                        alert('Please fill supplier name and phone.');
+                        setPurchaseError('Please fill supplier name and phone.');
                         return;
                       }
                       handleCreateSupplierInline();
                     }
+                    setPurchaseError(null);
                     setCurrentStep(2);
                   }}
                   className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer shadow-md shadow-blue-600/20"
                 >
-                  <span>Continue to Add Products</span>
+                  <span>Continue to Add Products ({selectedPurchaseBranch?.branchCode})</span>
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
@@ -1098,8 +1524,8 @@ export const PurchasesView: React.FC = () => {
                             <span className="font-black text-slate-900 dark:text-white">
                               Cost: ₹{p.purchasePrice}
                             </span>
-                            <span className="text-[10px] text-slate-500 font-semibold">
-                              Stock: {p.stock}
+                            <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold font-mono">
+                              {selectedPurchaseBranch?.branchCode} Stock: {getBranchStock(p.id, selectedPurchaseBranch?.branchId)}
                             </span>
                           </div>
                         </div>
@@ -1155,6 +1581,15 @@ export const PurchasesView: React.FC = () => {
                                   <p className="text-[10px] text-slate-500 font-mono mt-0.5">
                                     Base Cost: {formatCurrency(item.purchasePrice)} • GST: {item.gstRate}%
                                   </p>
+                                  {(() => {
+                                    const curStock = getBranchStock(item.productId, selectedPurchaseBranch?.branchId);
+                                    const nextStock = curStock + (Number(item.quantity) || 0);
+                                    return (
+                                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-[10px] font-mono font-bold">
+                                        {selectedPurchaseBranch?.branchCode} Stock: {curStock} → +{item.quantity} = {nextStock} {item.unit || 'PCS'}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                                 <div className="text-right">
                                   <span className="font-black text-sm text-slate-900 dark:text-white font-mono block">
@@ -1458,10 +1893,31 @@ export const PurchasesView: React.FC = () => {
                       <span className="font-mono">{formatCurrency(purchaseCalc.taxableAmount)}</span>
                     </div>
 
-                    <div className="flex justify-between py-1 text-blue-600 dark:text-blue-400">
-                      <span>6. Inward Input GST (ITC):</span>
+                    <div className="flex justify-between py-1 text-blue-600 dark:text-blue-400 font-semibold">
+                      <span>
+                        6. Inward Input GST ({purchaseCalc.isInterState ? 'Inter-State IGST' : 'Intra-State CGST + SGST'}):
+                      </span>
                       <span className="font-mono">+{formatCurrency(purchaseCalc.taxAmount)}</span>
                     </div>
+                    {!purchaseCalc.isInterState ? (
+                      <div className="pl-3 space-y-0.5 text-[11px] text-slate-500 font-mono">
+                        <div className="flex justify-between">
+                          <span>• Central GST (CGST Input):</span>
+                          <span>{formatCurrency(purchaseCalc.cgstAmount)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>• State GST (SGST Input):</span>
+                          <span>{formatCurrency(purchaseCalc.sgstAmount)}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="pl-3 space-y-0.5 text-[11px] text-slate-500 font-mono">
+                        <div className="flex justify-between">
+                          <span>• Integrated GST (IGST Input):</span>
+                          <span>{formatCurrency(purchaseCalc.igstAmount)}</span>
+                        </div>
+                      </div>
+                    )}
 
                     {purchaseCalc.freightCharges > 0 && (
                       <div className="flex justify-between py-1 text-slate-500">
@@ -1609,11 +2065,23 @@ export const PurchasesView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60">
+                  <span className="text-blue-600 dark:text-blue-400 font-bold block mb-1">Receiving Branch</span>
+                  <p className="font-black text-slate-900 dark:text-white text-sm font-mono">
+                    {selectedPurchaseBranch?.branchCode} – {selectedPurchaseBranch?.branchName}
+                  </p>
+                  <p className="text-slate-500 text-[11px] mt-0.5">
+                    {selectedPurchaseBranch?.address.street || selectedPurchaseBranch?.address.fullAddress}, {selectedPurchaseBranch?.address.city}
+                  </p>
+                </div>
+
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 font-semibold block mb-1">Supplier</span>
+                  <span className="text-slate-500 font-semibold block mb-1">Supplier &amp; Invoice</span>
                   <p className="font-bold text-slate-900 dark:text-white text-sm">{activeSupplier?.businessName}</p>
-                  <p className="text-slate-500 font-mono mt-0.5">{activeSupplier?.phone}</p>
+                  <p className="text-slate-500 font-mono mt-0.5 text-[11px]">
+                    Vendor Inv: {supplierInvoiceNumber || purchaseNo}
+                  </p>
                   {activeSupplier?.gstin && <p className="text-slate-400 font-mono text-[10px]">GSTIN: {activeSupplier.gstin}</p>}
                 </div>
 
@@ -1640,13 +2108,16 @@ export const PurchasesView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Items Table with Discounts & Taxable Base */}
+              {/* Items Table with Discounts, Branch Stock Impact & Taxable Base */}
               <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-50 dark:bg-[#12181F] text-slate-500 uppercase text-[10px] font-semibold border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="py-2.5 px-3">Product</th>
-                      <th className="py-2.5 px-3 text-right">Qty</th>
+                      <th className="py-2.5 px-3 text-right">Qty Added</th>
+                      <th className="py-2.5 px-3 text-center">
+                        {selectedPurchaseBranch?.branchCode} Branch Stock Impact
+                      </th>
                       <th className="py-2.5 px-3 text-right">Cost Rate</th>
                       <th className="py-2.5 px-3 text-right">Disc</th>
                       <th className="py-2.5 px-3 text-right">Taxable</th>
@@ -1655,30 +2126,39 @@ export const PurchasesView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-                    {purchaseCalc.computedItems.map((item) => (
-                      <tr key={item.id}>
-                        <td className="py-2.5 px-3 font-semibold">{item.productName}</td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold">
-                          +{item.quantity} {item.unit}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.purchasePrice)}</td>
-                        <td className="py-2.5 px-3 text-right text-emerald-600 font-mono">
-                          {item.discountAmount > 0 ? (
-                            <span>
-                              −{formatCurrency(item.discountAmount)}
-                              <span className="block text-[9px] text-slate-400">
-                                ({item.discountMode === 'fixed' ? 'Fixed' : `${item.discountValue}%`})
-                              </span>
+                    {purchaseCalc.computedItems.map((item) => {
+                      const curStock = getBranchStock(item.productId, selectedPurchaseBranch?.branchId);
+                      const afterStock = curStock + (Number(item.quantity) || 0);
+                      return (
+                        <tr key={item.id}>
+                          <td className="py-2.5 px-3 font-semibold">{item.productName}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-600">
+                            +{item.quantity} {item.unit}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono text-[11px]">
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50 font-bold">
+                              {selectedPurchaseBranch?.branchCode}: {curStock} → {afterStock} {item.unit}
                             </span>
-                          ) : (
-                            '-'
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.taxableAmount)}</td>
-                        <td className="py-2.5 px-3 text-right font-mono text-slate-500">{item.gstRate}%</td>
-                        <td className="py-2.5 px-3 text-right font-bold font-mono">{formatCurrency(item.total)}</td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.purchasePrice)}</td>
+                          <td className="py-2.5 px-3 text-right text-emerald-600 font-mono">
+                            {item.discountAmount > 0 ? (
+                              <span>
+                                −{formatCurrency(item.discountAmount)}
+                                <span className="block text-[9px] text-slate-400">
+                                  ({item.discountMode === 'fixed' ? 'Fixed' : `${item.discountValue}%`})
+                                </span>
+                              </span>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono">{formatCurrency(item.taxableAmount)}</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-slate-500">{item.gstRate}%</td>
+                          <td className="py-2.5 px-3 text-right font-bold font-mono">{formatCurrency(item.total)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1711,27 +2191,41 @@ export const PurchasesView: React.FC = () => {
       {/* ========================================================================= */}
       {isSuccessModalOpen && lastSavedPurchase && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 text-center text-xs animate-in zoom-in-95">
+          <div className="bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 text-center text-xs animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
             <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 mx-auto flex items-center justify-center">
               <Check className="w-8 h-8 stroke-[3]" />
             </div>
 
             <div className="space-y-1">
               <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                ✓ Purchase Saved Successfully
+                ✓ Purchase Saved &amp; Stock Increased
               </h3>
               <p className="text-slate-500">
-                Inventory stock increased, vendor payable recorded, and GST inputs updated.
+                Inventory stock automatically increased, vendor payable recorded, and GST inputs updated.
               </p>
             </div>
 
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-2 text-left">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Receiving Branch:</span>
+                <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                  {lastSavedPurchase.branchCodeSnapshot} – {lastSavedPurchase.branchNameSnapshot}
+                </span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Purchase Bill No:</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">
                   {lastSavedPurchase.purchaseNo}
                 </span>
               </div>
+              {lastSavedPurchase.supplierInvoiceNumber && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Vendor Invoice No:</span>
+                  <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                    {lastSavedPurchase.supplierInvoiceNumber}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-slate-500">Supplier:</span>
                 <span className="font-semibold text-slate-900 dark:text-white">
@@ -1746,21 +2240,58 @@ export const PurchasesView: React.FC = () => {
               </div>
             </div>
 
+            {Array.isArray(lastSavedPurchase.stockChanges) && lastSavedPurchase.stockChanges.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-left space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                    Automatic Inventory Stock Increase (+Stock)
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                    {lastSavedPurchase.stockChanges.length} Item(s)
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {lastSavedPurchase.stockChanges.map((sc: any, idx: number) => (
+                    <div
+                      key={`${sc.productId}_${idx}`}
+                      className="flex items-center justify-between text-[11px] bg-white dark:bg-[#182026] px-2.5 py-1.5 rounded-lg border border-emerald-200/60 dark:border-emerald-800/40"
+                    >
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 truncate mr-2">
+                        {sc.productName}
+                      </span>
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        {sc.stockBefore} + {sc.quantityAdded} = {sc.stockAfter} {sc.unit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
-                onClick={() => setViewMode('history')}
-                className="py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold"
+                onClick={() => {
+                  setIsSuccessModalOpen(false);
+                  setActiveView('inventory');
+                }}
+                className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
               >
-                View History
+                View Inventory Stock
               </button>
 
               <button
                 onClick={handleResetForNewPurchase}
-                className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
               >
                 New Purchase
               </button>
             </div>
+            <button
+              onClick={() => setViewMode('history')}
+              className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+            >
+              Back to Purchase History
+            </button>
           </div>
         </div>
       )}
@@ -1862,13 +2393,50 @@ export const PurchasesView: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">HSN Code</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-semibold">HSN Code</label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!newProdName.trim()) return;
+                        try {
+                          const res = await fetch('/api/ai/hsn-lookup', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              productName: newProdName.trim(),
+                              category: newProdCategory,
+                              sellingPrice: Number(newProdSellingPrice) || 0,
+                            }),
+                          });
+                          if (res.ok) {
+                            const data = await res.json();
+                            if (data?.result) {
+                              if (data.result.hsnCode) setNewProdHsn(data.result.hsnCode);
+                              if (typeof data.result.gstRate === 'number') {
+                                setNewProdGstRate(data.result.gstRate);
+                              }
+                              if (data.result.category) setNewProdCategory(data.result.category);
+                              if (data.result.unitSuggestion) {
+                                setNewProdUnit(data.result.unitSuggestion);
+                              }
+                            }
+                          }
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded bg-purple-100 hover:bg-purple-200 text-purple-700 text-[10px] font-extrabold transition cursor-pointer"
+                    >
+                      ✨ AI Find HSN
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={newProdHsn}
                     onChange={(e) => setNewProdHsn(e.target.value)}
-                    placeholder="8504"
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 rounded-xl"
+                    placeholder="85044030"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 rounded-xl font-mono"
                   />
                 </div>
               </div>
@@ -1887,7 +2455,153 @@ export const PurchasesView: React.FC = () => {
                 onClick={handleCreateProductFromPurchase}
                 className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold"
               >
-                Create & Add to Bill
+                Create &amp; Add to Bill
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* BRANCH PURCHASE BILL DETAIL & GST PRINT PREVIEW MODAL */}
+      {/* ========================================================================= */}
+      {viewingPurchase && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#1E272E] border border-slate-200 dark:border-[#2A3642] rounded-2xl p-5 sm:p-6 max-w-2xl w-full shadow-2xl space-y-4 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md bg-blue-600 text-white font-mono font-bold text-[11px]">
+                    {viewingPurchase.branchCodeSnapshot || 'KAN-001'}
+                  </span>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    {viewingPurchase.branchNameSnapshot || 'Kanpur Main'} — Purchase Bill Record
+                  </h3>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Branch Location: {viewingPurchase.branchAddressSnapshot || '128/45 Kidwai Nagar, Kanpur, UP'}
+                </p>
+              </div>
+              <button
+                onClick={() => setViewingPurchase(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800">
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Supplier Details</span>
+                <p className="font-bold text-sm text-slate-900 dark:text-white">{viewingPurchase.supplierName}</p>
+                <p className="font-mono text-[11px] text-slate-500">
+                  GSTIN: {viewingPurchase.supplierGstin || 'Unregistered Vendor'}
+                </p>
+                <p className="font-mono text-[11px] text-blue-600 dark:text-blue-400 font-bold">
+                  Supplier Original Invoice No: {viewingPurchase.supplierInvoiceNumber || viewingPurchase.purchaseNo}
+                </p>
+              </div>
+
+              <div className="space-y-1 sm:text-right">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Branch Inward Voucher</span>
+                <p className="font-mono font-bold text-sm text-slate-900 dark:text-white">
+                  Voucher No: {viewingPurchase.purchaseNo}
+                </p>
+                <p className="font-mono text-[11px] text-slate-500">
+                  Purchase Date: {formatDate(viewingPurchase.purchaseDate || viewingPurchase.date)}
+                </p>
+                <p className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
+                  Branch: {viewingPurchase.branchCodeSnapshot || 'KAN-001'} – {viewingPurchase.branchNameSnapshot || 'Kanpur Main'}
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50 dark:bg-[#12181F] text-slate-500 uppercase text-[10px] font-semibold border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2 px-3">Item &amp; HSN</th>
+                    <th className="py-2 px-3 text-right">Qty</th>
+                    <th className="py-2 px-3 text-right">Cost</th>
+                    <th className="py-2 px-3 text-right">Taxable</th>
+                    <th className="py-2 px-3 text-right">GST</th>
+                    <th className="py-2 px-3 text-right">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {viewingPurchase.items.map((it) => (
+                    <tr key={it.id}>
+                      <td className="py-2 px-3">
+                        <span className="font-semibold text-slate-900 dark:text-white block">{it.productName}</span>
+                        {it.hsnCode && <span className="text-[10px] font-mono text-slate-400">HSN: {it.hsnCode}</span>}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-bold">
+                        {it.quantity} {it.unit || 'PCS'}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono">{formatCurrency(it.purchasePrice)}</td>
+                      <td className="py-2 px-3 text-right font-mono">{formatCurrency(it.taxableAmount ?? it.total)}</td>
+                      <td className="py-2 px-3 text-right font-mono text-slate-500">
+                        {it.gstRate}% ({formatCurrency(it.taxAmount ?? ((it.cgstAmount || 0) + (it.sgstAmount || 0) + (it.igstAmount || 0)))})
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-bold">{formatCurrency(it.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 space-y-1">
+                <span className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-300">
+                  Branch Stock Isolation Audit
+                </span>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  All inward quantities on this bill were credited exclusively to{' '}
+                  <strong className="font-mono">{viewingPurchase.branchCodeSnapshot || 'KAN-001'}</strong> (
+                  {viewingPurchase.branchNameSnapshot || 'Kanpur Main'}).
+                </p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-1 font-mono text-xs">
+                <div className="flex justify-between text-slate-500">
+                  <span>Taxable Amount:</span>
+                  <span>{formatCurrency(viewingPurchase.taxableAmount ?? viewingPurchase.subtotal)}</span>
+                </div>
+                {(viewingPurchase.cgstAmount || 0) > 0 && (
+                  <div className="flex justify-between text-slate-500">
+                    <span>CGST + SGST Input:</span>
+                    <span>
+                      {formatCurrency(viewingPurchase.cgstAmount || 0)} + {formatCurrency(viewingPurchase.sgstAmount || 0)}
+                    </span>
+                  </div>
+                )}
+                {(viewingPurchase.igstAmount || 0) > 0 && (
+                  <div className="flex justify-between text-slate-500">
+                    <span>IGST Input:</span>
+                    <span>{formatCurrency(viewingPurchase.igstAmount || 0)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between font-black text-slate-900 dark:text-white pt-1 border-t border-slate-200 dark:border-slate-700 text-sm">
+                  <span>Grand Total:</span>
+                  <span>{formatCurrency(viewingPurchase.grandTotal)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold cursor-pointer"
+              >
+                Print Branch Purchase Voucher
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingPurchase(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Close
               </button>
             </div>
           </div>

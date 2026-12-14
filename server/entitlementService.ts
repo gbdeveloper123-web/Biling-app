@@ -19,6 +19,7 @@ export const PLAN_ENTITLEMENTS: Record<SubscriptionPlanId, EntitlementFeature[]>
   pro: [
     'barcode_scan',
     'whatsapp_reminders',
+    'whatsapp_automation',
     'ai_usage',
     'gst_filing',
     'advanced_reports',
@@ -28,6 +29,7 @@ export const PLAN_ENTITLEMENTS: Record<SubscriptionPlanId, EntitlementFeature[]>
   business: [
     'barcode_scan',
     'whatsapp_reminders',
+    'whatsapp_automation',
     'ai_usage',
     'gst_filing',
     'multi_branch',
@@ -38,6 +40,7 @@ export const PLAN_ENTITLEMENTS: Record<SubscriptionPlanId, EntitlementFeature[]>
   enterprise: [
     'barcode_scan',
     'whatsapp_reminders',
+    'whatsapp_automation',
     'ai_usage',
     'gst_filing',
     'multi_branch',
@@ -60,51 +63,61 @@ export const PLAN_LIMITS: Record<
     maxWarehouses: number;
     planAiRequestsPerMonth: number;
     aiUnlimited: boolean;
+    planWhatsAppPerDay: number;
+    whatsappUnlimited: boolean;
   }
 > = {
   free: {
     ownerCount: 1,
     includedStaff: 0,
-    baseProducts: 1200,
-    maxInvoicesPerMonth: 1000,
-    maxPurchasesPerMonth: 1000,
+    baseProducts: 600,
+    maxInvoicesPerMonth: 200,
+    maxPurchasesPerMonth: 200,
     maxBranches: 1,
     maxWarehouses: 1,
     planAiRequestsPerMonth: 0,
     aiUnlimited: false,
+    planWhatsAppPerDay: 0,
+    whatsappUnlimited: false,
   },
   starter: {
     ownerCount: 1,
     includedStaff: 0,
-    baseProducts: 1200,
-    maxInvoicesPerMonth: 1000,
-    maxPurchasesPerMonth: 1000,
+    baseProducts: 600,
+    maxInvoicesPerMonth: 200,
+    maxPurchasesPerMonth: 200,
     maxBranches: 1,
     maxWarehouses: 1,
     planAiRequestsPerMonth: 0,
     aiUnlimited: false,
+    planWhatsAppPerDay: 0,
+    whatsappUnlimited: false,
   },
   pro: {
     ownerCount: 1,
     includedStaff: 2,
-    baseProducts: 2500,
-    maxInvoicesPerMonth: 5000,
-    maxPurchasesPerMonth: 5000,
-    maxBranches: 1,
-    maxWarehouses: 1,
+    baseProducts: 1500,
+    maxInvoicesPerMonth: 300,
+    maxPurchasesPerMonth: 300,
+    maxBranches: 3,
+    maxWarehouses: 3,
     planAiRequestsPerMonth: 100,
     aiUnlimited: false,
+    planWhatsAppPerDay: 10,
+    whatsappUnlimited: false,
   },
   business: {
     ownerCount: 1,
     includedStaff: 9,
-    baseProducts: 10000,
-    maxInvoicesPerMonth: 25000,
-    maxPurchasesPerMonth: 10000,
-    maxBranches: 3,
-    maxWarehouses: 3,
+    baseProducts: 4000,
+    maxInvoicesPerMonth: 2500,
+    maxPurchasesPerMonth: 2500,
+    maxBranches: 5,
+    maxWarehouses: 5,
     planAiRequestsPerMonth: 0,
     aiUnlimited: true,
+    planWhatsAppPerDay: -1,
+    whatsappUnlimited: true,
   },
   enterprise: {
     ownerCount: 1,
@@ -116,24 +129,41 @@ export const PLAN_LIMITS: Record<
     maxWarehouses: 25,
     planAiRequestsPerMonth: 0,
     aiUnlimited: true,
+    planWhatsAppPerDay: -1,
+    whatsappUnlimited: true,
   },
 };
 
-// In-memory usage tracker per business ID (invoices, purchases, AI requests, etc.)
+// In-memory usage tracker per business ID (invoices, purchases, AI requests, WhatsApp daily/monthly, etc.)
 const businessUsageMap: Map<
   string,
   {
     invoicesThisMonth: number;
     purchasesThisMonth: number;
     aiRequestsThisMonth: number;
+    whatsappMessagesToday: number;
+    whatsappMessagesThisMonth: number;
     monthKey: string;
+    dayKey: string;
     processedAiRequestIds: Set<string>;
+    processedWhatsAppMessageIds: Set<string>;
   }
 > = new Map();
 
 function getCurrentMonthKey(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getCurrentDayKeyIST(): string {
+  // Timezone-safe daily reset in Asia/Kolkata (IST)
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return formatter.format(new Date());
 }
 
 function getNextMonthlyResetDate(): string {
@@ -144,6 +174,7 @@ function getNextMonthlyResetDate(): string {
 
 export function getBusinessUsage(businessId: string) {
   const currentMonth = getCurrentMonthKey();
+  const currentDay = getCurrentDayKeyIST();
   let usage = businessUsageMap.get(businessId);
   if (!usage || usage.monthKey !== currentMonth) {
     const tenant = tenantBusinesses.find((b) => b.id === businessId);
@@ -151,10 +182,17 @@ export function getBusinessUsage(businessId: string) {
       invoicesThisMonth: tenant?.stats?.invoicesCount || 12,
       purchasesThisMonth: 5,
       aiRequestsThisMonth: tenant?.stats?.aiRequestsCount || 4,
+      whatsappMessagesToday: 0,
+      whatsappMessagesThisMonth: 0,
       monthKey: currentMonth,
+      dayKey: currentDay,
       processedAiRequestIds: new Set<string>(),
+      processedWhatsAppMessageIds: new Set<string>(),
     };
     businessUsageMap.set(businessId, usage);
+  } else if (usage.dayKey !== currentDay) {
+    usage.whatsappMessagesToday = 0;
+    usage.dayKey = currentDay;
   }
   return usage;
 }
@@ -186,6 +224,11 @@ export function getEffectiveLimitsForBusiness(businessId: string, overridePlan?:
   const addonAiRequestsPerMonth = addonTotals.addonAiRequestsPerMonth;
   const maxAiRequestsPerMonth = aiUnlimited ? 0 : planAiRequestsPerMonth + addonAiRequestsPerMonth;
 
+  const whatsappUnlimited = livePlanCfg?.whatsappUnlimited ?? fallback.whatsappUnlimited;
+  const planWhatsAppPerDay = livePlanCfg?.whatsappDailyLimit ?? fallback.planWhatsAppPerDay;
+  const addonWhatsAppUnits = addonTotals.addonWhatsAppUnits;
+  const addonWhatsAppMessagesPerMonth = addonTotals.addonWhatsAppMessagesPerMonth;
+
   return {
     ownerCount,
     includedStaff,
@@ -207,6 +250,109 @@ export function getEffectiveLimitsForBusiness(businessId: string, overridePlan?:
     addonAiRequestsPerMonth,
     maxAiRequestsPerMonth,
     aiUnlimited,
+    planWhatsAppPerDay,
+    addonWhatsAppUnits,
+    addonWhatsAppMessagesPerMonth,
+    whatsappUnlimited,
+  };
+}
+
+export function recordWhatsAppAutomaticUsage(
+  businessId: string,
+  idempotencyKey?: string
+): {
+  allowed: boolean;
+  usedToday: number;
+  dailyLimit: number;
+  usedMonthAddon: number;
+  addonLimit: number;
+  whatsappUnlimited: boolean;
+  consumedFromAddon: boolean;
+  reason?: string;
+} {
+  const limits = getEffectiveLimitsForBusiness(businessId);
+  const usage = getBusinessUsage(businessId);
+
+  // Idempotency protection: duplicate click does not double-deduct
+  if (idempotencyKey && usage.processedWhatsAppMessageIds.has(idempotencyKey)) {
+    return {
+      allowed: true,
+      usedToday: usage.whatsappMessagesToday,
+      dailyLimit: limits.planWhatsAppPerDay,
+      usedMonthAddon: usage.whatsappMessagesThisMonth,
+      addonLimit: limits.addonWhatsAppMessagesPerMonth,
+      whatsappUnlimited: limits.whatsappUnlimited,
+      consumedFromAddon: false,
+    };
+  }
+
+  // Business Plan: Fair-use unlimited automatic WhatsApp messaging
+  if (limits.whatsappUnlimited) {
+    usage.whatsappMessagesToday += 1;
+    usage.whatsappMessagesThisMonth += 1;
+    if (idempotencyKey) usage.processedWhatsAppMessageIds.add(idempotencyKey);
+    return {
+      allowed: true,
+      usedToday: usage.whatsappMessagesToday,
+      dailyLimit: -1,
+      usedMonthAddon: usage.whatsappMessagesThisMonth,
+      addonLimit: limits.addonWhatsAppMessagesPerMonth,
+      whatsappUnlimited: true,
+      consumedFromAddon: false,
+    };
+  }
+
+  // Check daily plan allowance first (e.g., Professional has 10/day; Starter has 0/day)
+  if (limits.planWhatsAppPerDay > 0 && usage.whatsappMessagesToday < limits.planWhatsAppPerDay) {
+    usage.whatsappMessagesToday += 1;
+    usage.whatsappMessagesThisMonth += 1;
+    if (idempotencyKey) usage.processedWhatsAppMessageIds.add(idempotencyKey);
+    return {
+      allowed: true,
+      usedToday: usage.whatsappMessagesToday,
+      dailyLimit: limits.planWhatsAppPerDay,
+      usedMonthAddon: usage.whatsappMessagesThisMonth,
+      addonLimit: limits.addonWhatsAppMessagesPerMonth,
+      whatsappUnlimited: false,
+      consumedFromAddon: false,
+    };
+  }
+
+  // If daily plan allowance is 0 (Starter) or exhausted (Professional >= 10/day), check Automatic WhatsApp Messaging Add-on
+  if (limits.addonWhatsAppMessagesPerMonth > 0) {
+    const planMonthlyBase = Math.max(0, limits.planWhatsAppPerDay) * 30;
+    const addonRemaining = Math.max(
+      0,
+      limits.addonWhatsAppMessagesPerMonth - Math.max(0, usage.whatsappMessagesThisMonth - planMonthlyBase)
+    );
+    if (addonRemaining > 0) {
+      usage.whatsappMessagesToday += 1;
+      usage.whatsappMessagesThisMonth += 1;
+      if (idempotencyKey) usage.processedWhatsAppMessageIds.add(idempotencyKey);
+      return {
+        allowed: true,
+        usedToday: usage.whatsappMessagesToday,
+        dailyLimit: limits.planWhatsAppPerDay,
+        usedMonthAddon: usage.whatsappMessagesThisMonth,
+        addonLimit: limits.addonWhatsAppMessagesPerMonth,
+        whatsappUnlimited: false,
+        consumedFromAddon: true,
+      };
+    }
+  }
+
+  const isStarter = limits.planWhatsAppPerDay <= 0;
+  return {
+    allowed: false,
+    usedToday: usage.whatsappMessagesToday,
+    dailyLimit: limits.planWhatsAppPerDay,
+    usedMonthAddon: usage.whatsappMessagesThisMonth,
+    addonLimit: limits.addonWhatsAppMessagesPerMonth,
+    whatsappUnlimited: false,
+    consumedFromAddon: false,
+    reason: isStarter
+      ? 'Starter Plan does not include automatic WhatsApp messaging. Purchase the Automatic WhatsApp Messaging Add-on (₹99/mo for 300 messages), upgrade to Professional (10/day) or Business (Fair-use Unlimited), or use Free Manual Share.'
+      : `Daily automatic WhatsApp quota exhausted (${usage.whatsappMessagesToday}/${limits.planWhatsAppPerDay} messages sent today). Purchase the Automatic WhatsApp Messaging Add-on (₹99/mo for +300 messages) or upgrade to Business Plan for Fair-use Unlimited messaging.`,
   };
 }
 
@@ -260,7 +406,7 @@ export function recordAiUsage(
 
 export function checkResourceLimit(
   businessId: string,
-  resourceType: 'products' | 'staff' | 'invoices' | 'purchases' | 'ai',
+  resourceType: 'products' | 'staff' | 'invoices' | 'purchases' | 'ai' | 'whatsapp',
   currentCount?: number
 ): {
   allowed: boolean;
@@ -313,6 +459,20 @@ export function checkResourceLimit(
       used = currentCount !== undefined ? currentCount : usage.aiRequestsThisMonth;
       limit = limits.maxAiRequestsPerMonth;
       label = 'Monthly AI Assistant requests';
+      break;
+    case 'whatsapp':
+      if (limits.whatsappUnlimited) {
+        return {
+          allowed: true,
+          used: usage.whatsappMessagesToday,
+          limit: -1,
+          percentage: 0,
+          warningLevel: 'none',
+        };
+      }
+      used = currentCount !== undefined ? currentCount : usage.whatsappMessagesToday;
+      limit = Math.max(0, limits.planWhatsAppPerDay) + (limits.addonWhatsAppMessagesPerMonth > 0 ? 10 : 0);
+      label = 'Daily Automatic WhatsApp messages';
       break;
   }
 
@@ -369,6 +529,12 @@ export function generateUserCustomClaims(userId: string, explicitBusinessId?: st
   if (limits.maxStaffUsers > 0 && !baseEntitlements.includes('multi_user_rbac')) {
     baseEntitlements.push('multi_user_rbac');
   }
+  if (
+    (limits.planWhatsAppPerDay > 0 || limits.whatsappUnlimited || limits.addonWhatsAppMessagesPerMonth > 0) &&
+    !baseEntitlements.includes('whatsapp_automation')
+  ) {
+    baseEntitlements.push('whatsapp_automation');
+  }
 
   const usage = getBusinessUsage(businessId);
   const staffList = getStaffListForBusiness(businessId);
@@ -407,6 +573,7 @@ export function generateUserCustomClaims(userId: string, explicitBusinessId?: st
           maxBranches: 99,
           maxWarehouses: 99,
           aiUnlimited: true,
+          whatsappUnlimited: true,
         }
       : limits,
     usage: {
@@ -419,6 +586,8 @@ export function generateUserCustomClaims(userId: string, explicitBusinessId?: st
       suppliersCount: 4,
       activeBranches: tenant?.stats?.branchesCount || 1,
       aiRequestsThisMonth: usage.aiRequestsThisMonth,
+      whatsappMessagesToday: usage.whatsappMessagesToday,
+      whatsappMessagesThisMonth: usage.whatsappMessagesThisMonth,
       monthlyResetDate: getNextMonthlyResetDate(),
     },
     isSuperAdmin: isPlatformOwner,
@@ -498,6 +667,8 @@ export function checkEntitlement(
       message:
         feature === 'ai_usage'
           ? `AI Assistant is not included in the Starter plan unless you purchase the AI Assistant Add-on (₹50/month for 200 requests) or upgrade to Professional (₹299/mo) or Business (₹499/mo).`
+          : feature === 'whatsapp_automation'
+          ? `Automatic WhatsApp Business Messaging is not included in the Starter plan. Purchase the Automatic WhatsApp Messaging Add-on (₹99/month for 300 messages) or upgrade to Professional (10/day) or Business (Fair-use Unlimited).`
           : `${meta?.title} is included in the ${minPlanName} and above. Your current plan is ${claims.planName}.`,
       upgradeUrl: '/subscription',
     };

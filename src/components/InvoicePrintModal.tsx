@@ -24,6 +24,8 @@ import {
   Award,
   Crown,
   FileSpreadsheet,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { Invoice, InvoiceTemplateId, TemplatePricingConfig, Business } from '../types';
 import { useShop } from '../context/ShopContext';
@@ -49,6 +51,8 @@ import {
   triggerWhatsAppLinkLaunch,
 } from '../utils/whatsappService';
 import { celebrateTaskCompletion } from '../utils/motion';
+import { downloadCrispA4InvoicePdf, printElementAsCrispA4 } from '../utils/a4PdfEngine';
+import { WhatsAppSendModal } from './WhatsAppSendModal';
 
 export type { InvoiceTemplateId };
 export type InvoiceTemplateMeta = TemplatePricingConfig;
@@ -166,6 +170,7 @@ interface Props {
 export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSubscribe }) => {
   const { business } = useShop();
   const printAreaRef = useRef<HTMLDivElement>(null);
+  const canvasViewportRef = useRef<HTMLDivElement>(null);
 
   // Active template state (defaults to invoice.templateId or business setting or 'template_1')
   const initialTemplate = (invoice.templateId || business.invoiceSettings.template || 'template_1') as InvoiceTemplateId;
@@ -174,6 +179,55 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
+  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+
+  // Automatic Single-Screen 4-Corner Fit Mode (default true so entire invoice fits cleanly on 1 screen on mobile & desktop)
+  const [fitSingleScreen, setFitSingleScreen] = useState<boolean>(true);
+  const [showTemplatePicker, setShowTemplatePicker] = useState<boolean>(false);
+  const [fitScale, setFitScale] = useState<number>(1);
+  const [paperNaturalHeight, setPaperNaturalHeight] = useState<number>(1050);
+
+  // Calculate exact scale so all 4 corners of the 794px A4 invoice fit inside the visible single screen
+  useEffect(() => {
+    const computeFitScale = () => {
+      const viewportEl = canvasViewportRef.current;
+      const paperEl = printAreaRef.current;
+      if (!viewportEl || !paperEl) return;
+
+      const availW = Math.max(260, viewportEl.clientWidth - 20);
+      const availH = Math.max(280, viewportEl.clientHeight - 20);
+      const naturalW = 794; // Standard A4 width in px at 96 DPI
+      const naturalH = Math.max(600, paperEl.scrollHeight || paperEl.offsetHeight || 1050);
+
+      setPaperNaturalHeight(naturalH);
+
+      const scaleW = availW / naturalW;
+      const scaleH = availH / naturalH;
+      const optimalScale = Math.min(scaleW, scaleH, 1);
+      setFitScale(Number(Math.max(0.28, optimalScale).toFixed(3)));
+    };
+
+    computeFitScale();
+    const timer = setTimeout(computeFitScale, 80);
+    const timer2 = setTimeout(computeFitScale, 250);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => computeFitScale());
+      if (canvasViewportRef.current) ro.observe(canvasViewportRef.current);
+      if (printAreaRef.current) ro.observe(printAreaRef.current);
+    }
+
+    window.addEventListener('resize', computeFitScale);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(timer2);
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', computeFitScale);
+    };
+  }, [activeTemplate, invoice, showTemplatePicker, fitSingleScreen]);
+
+  const effectiveScale = fitSingleScreen ? fitScale : zoomLevel / 100;
 
   // Server-verified entitlements state (Prevents frontend bypass / tampering)
   const [serverUnlockedIds, setServerUnlockedIds] = useState<string[]>(['template_1', 'template_2', 'template_3']);
@@ -215,6 +269,7 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
   const showHsn = invSettings.showHsn !== false;
   const showAmountWords = invSettings.showAmountInWords !== false;
   const showPoweredBy = invSettings.showPoweredBy !== false;
+  const showDeliveryThrough = invSettings.showDeliveryThrough !== false;
 
   const signatureImg = invSettings.signatureImage || business.signatureImage;
   const signatoryName = invSettings.authorizedSignatoryName || business.authorizedSignatoryName || business.ownerName;
@@ -223,19 +278,20 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
   // Inter-state check
   const isInterState = invoice.isInterState;
 
-  // Print via browser
+  // Print crisp A4 invoice via dedicated A4 print frame
   const handlePrint = () => {
-    window.print();
+    printElementAsCrispA4(printAreaRef.current, `Tax_Invoice_${invoice.invoiceNo}`);
   };
 
-  // Download high-resolution true A4 PDF
+  // Download high-resolution true A4 PDF (.pdf)
   const handleDownloadPdf = async () => {
     if (!pdfEnabled) return;
     setIsDownloadingPdf(true);
     try {
-      const html = generateInvoicePdfHtml(invoice, business);
-      exportHtmlDocumentAsPdf(html, `Tax_Invoice_${invoice.invoiceNo}`);
-      celebrateTaskCompletion(`Invoice PDF #${invoice.invoiceNo} generated!`);
+      const tmplAccent =
+        DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === activeTemplate)?.accentColor || '#0984E3';
+      await downloadCrispA4InvoicePdf(invoice, business, tmplAccent);
+      celebrateTaskCompletion(`A4 Invoice PDF #${invoice.invoiceNo} downloaded!`);
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -392,10 +448,39 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
     return t.collectionTier === tierFilter;
   });
 
+  // Historical GST Profile Snapshot Preservation: Always honor the invoice's recorded GST registration type first
+  const effectiveRegType =
+    invoice.sellerGstProfileSnapshot?.gstRegistrationType ||
+    (invoice.invoiceType === 'commercial_invoice'
+      ? 'unregistered'
+      : business.gstRegistrationType ||
+        (business.gstin && business.gstin.trim().length === 15 ? 'regular' : 'unregistered'));
+
+  const isCompositionInvoice = effectiveRegType === 'composition';
+  const isUnregisteredInvoice =
+    effectiveRegType === 'unregistered' || invoice.invoiceType === 'commercial_invoice';
+  const documentTitle = isUnregisteredInvoice
+    ? 'COMMERCIAL INVOICE'
+    : isCompositionInvoice || invoice.invoiceType === 'bill_of_supply'
+    ? 'BILL OF SUPPLY'
+    : 'TAX INVOICE';
+
+  const effectiveBusinessForInvoice = {
+    ...business,
+    name: invoice.sellerGstProfileSnapshot?.tradeName || business.name,
+    legalBusinessName:
+      invoice.sellerGstProfileSnapshot?.legalBusinessName || business.legalBusinessName,
+    gstin: isUnregisteredInvoice
+      ? ''
+      : invoice.sellerGstProfileSnapshot?.gstin ?? business.gstin,
+    stateCode: invoice.sellerGstProfileSnapshot?.stateCode || business.stateCode,
+    state: invoice.sellerGstProfileSnapshot?.stateName || business.state,
+  };
+
   // Common Props object for all 21 templates
   const templateProps: TemplateRenderProps = {
     invoice,
-    business,
+    business: effectiveBusinessForInvoice,
     isInterState,
     showLogo,
     logoSizeClass,
@@ -416,27 +501,30 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
     showHsn,
     showAmountWords,
     showPoweredBy,
+    documentTitle,
+    isCompositionInvoice,
+    isUnregisteredInvoice,
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-[#1E272E]/75 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white animate-in fade-in duration-200">
-      <div className="relative w-full max-w-5xl my-auto bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] overflow-hidden flex flex-col max-h-[96vh] animate-modal-pop print:max-h-none print:border-none print:shadow-none print:m-0 print:p-0">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-1 sm:p-3 bg-[#1E272E]/85 backdrop-blur-xs overflow-hidden print:p-0 print:bg-white animate-in fade-in duration-200">
+      <div className="relative w-full max-w-6xl h-[98vh] sm:h-[96vh] bg-white rounded-2xl shadow-2xl border border-[#DFE6E9] overflow-hidden flex flex-col animate-modal-pop print:h-auto print:max-h-none print:border-none print:shadow-none print:m-0 print:p-0">
         
         {/* Top Action Toolbar (Hidden in Print) */}
         <div className="flex flex-col border-b border-[#DFE6E9] bg-[#F8FAFC] shrink-0 print:hidden">
           {/* Main header row */}
-          <div className="flex flex-wrap items-center justify-between px-4 sm:px-6 py-3 gap-3 border-b border-slate-200">
+          <div className="flex flex-wrap items-center justify-between px-3 sm:px-5 py-2 sm:py-2.5 gap-2 border-b border-slate-200">
             {/* Left: Invoice info */}
-            <div className="flex items-center gap-3">
-              <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#0984E3] text-white font-black text-sm shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#0984E3] text-white font-black text-xs sm:text-sm shadow-xs shrink-0">
                 V
               </span>
               <div>
-                <h3 className="font-bold text-[#1E272E] text-sm sm:text-base flex items-center gap-2">
-                  Tax Invoice #{invoice.invoiceNo}
+                <h3 className="font-bold text-[#1E272E] text-xs sm:text-sm flex items-center gap-1.5">
+                  <span>Invoice #{invoice.invoiceNo}</span>
                   {showPaymentStatus && (
                     <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                      className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
                         invoice.paymentStatus === 'paid'
                           ? 'bg-[#E6F8F3] text-[#00B894] border border-[#A3E9D7]'
                           : invoice.paymentStatus === 'partially_paid'
@@ -448,100 +536,144 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
                     </span>
                   )}
                 </h3>
-                <p className="text-[11px] text-[#636E72]">
-                  {formatDate(invoice.invoiceDate)} • 21 Premium Invoice Designs • A4 Print
+                <p className="text-[10px] text-[#636E72] hidden sm:block">
+                  {formatDate(invoice.invoiceDate)} • Full 4-Corner Single-Screen View • A4 Ready
                 </p>
               </div>
             </div>
 
             {/* Right: Actions */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Desktop Zoom Controls */}
-              <div className="hidden md:flex items-center gap-1 bg-white p-1 rounded-xl border border-[#DFE6E9] shadow-2xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Single-Screen 4-Corner Fit Toggle (Works on both Mobile & Desktop) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setFitSingleScreen((prev) => !prev);
+                  if (fitSingleScreen) setZoomLevel(100);
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-xl border transition cursor-pointer ${
+                  fitSingleScreen
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+                title="Fit entire invoice with all 4 corners inside a single screen"
+              >
+                {fitSingleScreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>{fitSingleScreen ? `Full Fit (${Math.round(effectiveScale * 100)}%)` : 'Fit Screen'}</span>
+              </button>
+
+              {/* Zoom Controls */}
+              <div className="hidden sm:flex items-center gap-0.5 bg-white p-0.5 rounded-xl border border-[#DFE6E9] shadow-2xs">
                 <button
-                  onClick={() => setZoomLevel((z) => Math.max(70, z - 10))}
+                  onClick={() => {
+                    const base = fitSingleScreen ? Math.round(fitScale * 100) : zoomLevel;
+                    setFitSingleScreen(false);
+                    setZoomLevel(Math.max(35, base - 10));
+                  }}
                   className="p-1 text-[#636E72] hover:text-[#2D3436] rounded transition cursor-pointer"
                   title="Zoom Out"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
                 <span className="text-[10px] font-bold text-[#636E72] px-1 w-9 text-center font-mono">
-                  {zoomLevel}%
+                  {Math.round(effectiveScale * 100)}%
                 </span>
                 <button
-                  onClick={() => setZoomLevel((z) => Math.min(130, z + 10))}
+                  onClick={() => {
+                    const base = fitSingleScreen ? Math.round(fitScale * 100) : zoomLevel;
+                    setFitSingleScreen(false);
+                    setZoomLevel(Math.min(130, base + 10));
+                  }}
                   className="p-1 text-[#636E72] hover:text-[#2D3436] rounded transition cursor-pointer"
                   title="Zoom In"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
                 <button
-                  onClick={() => setZoomLevel(100)}
+                  onClick={() => {
+                    setFitSingleScreen(true);
+                    setZoomLevel(100);
+                  }}
                   className="p-1 text-[#636E72] hover:text-[#2D3436] rounded transition cursor-pointer"
-                  title="Reset Zoom"
+                  title="Reset to 4-Corner Single Screen Fit"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
               </div>
 
+              {/* Toggle 21 Templates Bar */}
+              <button
+                type="button"
+                onClick={() => setShowTemplatePicker((prev) => !prev)}
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-xl border transition cursor-pointer ${
+                  showTemplatePicker
+                    ? 'bg-slate-800 text-white border-slate-800'
+                    : 'bg-white text-slate-700 border-[#DFE6E9] hover:bg-slate-100'
+                }`}
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Templates (21)</span>
+              </button>
+
               {/* Share & Copy */}
               <button
                 onClick={handleCopySummary}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#DFE6E9] bg-white text-[#2D3436] hover:bg-[#F5F6FA] shadow-2xs transition cursor-pointer"
+                className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-xl border border-[#DFE6E9] bg-white text-[#2D3436] hover:bg-[#F5F6FA] shadow-2xs transition cursor-pointer"
                 title="Copy Bill Summary"
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5 text-[#00B894]" /> : <Copy className="w-3.5 h-3.5 text-[#636E72]" />}
-                <span className="hidden sm:inline">{copiedLink ? 'Copied' : 'Copy'}</span>
+                <span className="hidden lg:inline">{copiedLink ? 'Copied' : 'Copy'}</span>
               </button>
 
-              {/* WhatsApp Invoice PDF Share */}
+              {/* WhatsApp Invoice PDF Share (Opens Two-Method WhatsApp Send Modal with Message Preview) */}
               <button
-                onClick={handleShareInvoicePdfOnWhatsApp}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-[#25D366] text-white hover:bg-[#20ba59] shadow-2xs transition cursor-pointer"
-                title="Send Invoice PDF via WhatsApp"
+                onClick={() => setShowWhatsAppModal(true)}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-xl bg-[#25D366] text-white hover:bg-[#20ba59] shadow-2xs transition cursor-pointer"
+                title="Send Invoice via WhatsApp Connect (VYAPARRISE Auto API or My WhatsApp)"
               >
                 <Share2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">WhatsApp PDF</span>
+                <span className="hidden md:inline">Send on WhatsApp</span>
               </button>
 
               {/* WhatsApp Payment Receipt PDF Share */}
               <button
                 onClick={handleShareReceiptPdfOnWhatsApp}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-700 text-white hover:bg-emerald-800 shadow-2xs transition cursor-pointer"
+                className="hidden lg:flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold rounded-xl bg-emerald-700 text-white hover:bg-emerald-800 shadow-2xs transition cursor-pointer"
                 title="Send Payment Receipt PDF via WhatsApp"
               >
                 <FileCheck className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Receipt PDF</span>
+                <span>Receipt</span>
               </button>
 
-              {/* Download PDF */}
+              {/* Download PDF Button */}
               <button
                 onClick={handleDownloadPdf}
                 disabled={!pdfEnabled || isDownloadingPdf}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl transition shadow-xs cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold rounded-xl transition shadow-xs cursor-pointer ${
                   !pdfEnabled
                     ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                     : 'bg-[#1E272E] text-white hover:bg-[#2D3436]'
                 }`}
-                title={!pdfEnabled ? 'PDF generation paused in settings' : 'Download A4 PDF'}
+                title={!pdfEnabled ? 'PDF generation paused in settings' : 'Download Standard A4 PDF (210mm × 297mm)'}
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{isDownloadingPdf ? 'Generating...' : 'PDF'}</span>
+                <span>{isDownloadingPdf ? 'Generating...' : 'Download PDF'}</span>
               </button>
 
-              {/* Print Button */}
+              {/* Print A4 Button */}
               <button
                 onClick={handlePrint}
-                className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold rounded-xl bg-[#0984E3] text-white hover:bg-[#0873C4] shadow-xs transition cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold rounded-xl bg-[#0984E3] text-white hover:bg-[#0873C4] shadow-xs transition cursor-pointer"
+                title="Print Invoice in Standard A4 Format (210mm × 297mm)"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Print Bill</span>
+                <span>Print A4</span>
               </button>
 
               {/* Close Button */}
               <button
                 onClick={onClose}
-                className="p-1.5 text-[#636E72] hover:text-[#1E272E] hover:bg-[#DFE6E9]/40 rounded-xl transition cursor-pointer ml-1"
+                className="p-1.5 text-[#636E72] hover:text-[#1E272E] hover:bg-[#DFE6E9]/40 rounded-xl transition cursor-pointer"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -549,92 +681,95 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
             </div>
           </div>
 
-          {/* Tier Tabs Row (Filter 21 templates smoothly) */}
-          <div className="flex items-center justify-between px-4 sm:px-6 py-1.5 bg-slate-100/80 border-b border-slate-200 text-[11px]">
-            <div className="flex items-center gap-1 font-bold">
-              <span className="text-slate-500 mr-1">Collection:</span>
-              {(['all', 'free', 'professional', 'executive', 'luxury'] as const).map((tier) => (
-                <button
-                  key={tier}
-                  onClick={() => setTierFilter(tier)}
-                  className={`px-2.5 py-1 rounded-lg capitalize transition cursor-pointer ${
-                    tierFilter === tier
-                      ? 'bg-white text-blue-700 shadow-2xs font-black border border-slate-300'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tier === 'all'
-                    ? 'All (21)'
-                    : tier === 'free'
-                    ? 'Free (3)'
-                    : tier === 'professional'
-                    ? 'Professional ₹8 (6)'
-                    : tier === 'executive'
-                    ? 'Executive ₹15 (6)'
-                    : 'Luxury ₹30 (6)'}
-                </button>
-              ))}
-            </div>
+          {/* Collapsible 21-Template Switcher Drawer (Opened on demand so full screen height stays dedicated to 4-corner invoice) */}
+          {showTemplatePicker && (
+            <>
+              <div className="flex items-center justify-between px-4 sm:px-6 py-1.5 bg-slate-100/80 border-b border-slate-200 text-[11px] overflow-x-auto">
+                <div className="flex items-center gap-1 font-bold shrink-0">
+                  <span className="text-slate-500 mr-1">Collection:</span>
+                  {(['all', 'free', 'professional', 'executive', 'luxury'] as const).map((tier) => (
+                    <button
+                      key={tier}
+                      onClick={() => setTierFilter(tier)}
+                      className={`px-2 py-0.5 rounded-lg capitalize transition cursor-pointer ${
+                        tierFilter === tier
+                          ? 'bg-white text-blue-700 shadow-2xs font-black border border-slate-300'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tier === 'all'
+                        ? 'All (21)'
+                        : tier === 'free'
+                        ? 'Free (3)'
+                        : tier === 'professional'
+                        ? 'Pro ₹8 (6)'
+                        : tier === 'executive'
+                        ? 'Exec ₹15 (6)'
+                        : 'Luxury ₹30 (6)'}
+                    </button>
+                  ))}
+                </div>
 
-            <span className="text-[10px] text-slate-500 hidden sm:inline">
-              Selected: <strong className="text-slate-800">{DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.name}</strong>
-            </span>
-          </div>
+                <span className="text-[10px] text-slate-500 hidden sm:inline shrink-0">
+                  Active: <strong className="text-slate-800">{DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.name}</strong>
+                </span>
+              </div>
 
-          {/* Template Switcher Scrollable Pills (Filtered by collection) */}
-          <div className="flex items-center gap-1.5 px-4 sm:px-6 py-2 overflow-x-auto bg-slate-50 border-b border-slate-200 text-xs">
-            {filteredTemplates.map((tmpl) => {
-              const isSelected = normalizedTemplate === tmpl.id;
-              const unlocked = isTemplateUnlocked(tmpl.id, business);
+              <div className="flex items-center gap-1.5 px-4 sm:px-6 py-1.5 overflow-x-auto bg-slate-50 border-b border-slate-200 text-xs">
+                {filteredTemplates.map((tmpl) => {
+                  const isSelected = normalizedTemplate === tmpl.id;
+                  const unlocked = isTemplateUnlocked(tmpl.id, business);
 
-              return (
-                <button
-                  key={tmpl.id}
-                  onClick={() => setActiveTemplate(tmpl.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition shrink-0 cursor-pointer ${
-                    isSelected
-                      ? 'bg-white text-[#1E272E] shadow-xs border border-slate-300 ring-2 ring-blue-500/20'
-                      : 'text-[#636E72] hover:bg-slate-200/60 hover:text-slate-900'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: tmpl.accentColor }}
-                  />
-                  <span>{tmpl.name}</span>
-                  {tmpl.isFree ? (
-                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      Free
-                    </span>
-                  ) : unlocked ? (
-                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-0.5">
-                      <Sparkles className="w-2.5 h-2.5" /> Unlocked
-                    </span>
-                  ) : (
-                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-0.5">
-                      <Lock className="w-2.5 h-2.5" /> ₹{tmpl.monthlyPrice}/mo
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                  return (
+                    <button
+                      key={tmpl.id}
+                      onClick={() => setActiveTemplate(tmpl.id)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl font-semibold transition shrink-0 cursor-pointer ${
+                        isSelected
+                          ? 'bg-white text-[#1E272E] shadow-xs border border-slate-300 ring-2 ring-blue-500/20'
+                          : 'text-[#636E72] hover:bg-slate-200/60 hover:text-slate-900'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: tmpl.accentColor }}
+                      />
+                      <span>{tmpl.name}</span>
+                      {tmpl.isFree ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Free
+                        </span>
+                      ) : unlocked ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-0.5">
+                          <Sparkles className="w-2.5 h-2.5" /> Unlocked
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-0.5">
+                          <Lock className="w-2.5 h-2.5" /> ₹{tmpl.monthlyPrice}/mo
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
           {/* Notice when viewing a locked template */}
           {!isCurrentUnlocked && (
-            <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2 flex items-center justify-between text-xs text-amber-900">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>
-                  <strong>Preview Mode:</strong> You are previewing <strong>{DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.name}</strong> (₹{DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.monthlyPrice}/month). Subscribe to set as active.
+            <div className="bg-amber-50 border-b border-amber-200 px-3 sm:px-5 py-1.5 flex items-center justify-between text-[11px] text-amber-900">
+              <div className="flex items-center gap-1.5 truncate">
+                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="truncate">
+                  <strong>Preview:</strong> {DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.name} (₹{DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.monthlyPrice}/mo)
                 </span>
               </div>
               {onOpenSubscribe && (
                 <button
                   onClick={() => onOpenSubscribe(normalizedTemplate)}
-                  className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-xs shadow-2xs shrink-0 cursor-pointer"
+                  className="px-2.5 py-0.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[10px] shadow-2xs shrink-0 cursor-pointer"
                 >
-                  Unlock ₹{DEFAULT_INVOICE_TEMPLATES.find((t) => t.id === normalizedTemplate)?.monthlyPrice}/mo
+                  Unlock
                 </button>
               )}
             </div>
@@ -642,74 +777,141 @@ export const InvoicePrintModal: React.FC<Props> = ({ invoice, onClose, onOpenSub
 
           {/* Warning when PDF generation is paused */}
           {!pdfEnabled && (
-            <div className="bg-blue-50 border-b border-blue-200 px-4 sm:px-6 py-2 flex items-center gap-2 text-xs text-blue-900">
-              <AlertCircle className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>
-                <strong>Notice:</strong> PDF generation is currently disabled in your Store Settings. Invoices remain fully intact for records and printing. Enable PDF download anytime under <em>Settings &gt; Invoice Design</em>.
+            <div className="bg-blue-50 border-b border-blue-200 px-4 py-1.5 flex items-center gap-2 text-[11px] text-blue-900">
+              <AlertCircle className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="truncate">
+                PDF download is paused in Store Settings.
               </span>
             </div>
           )}
         </div>
 
-        {/* Printable Paper Canvas Area (A4 Proportions) */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-[#E5E9F0] flex justify-center print:p-0 print:bg-white print:overflow-visible">
+        {/* Printable Paper Canvas Area — Proportional 4-Corner Single-Screen Fit on Desktop & Mobile */}
+        <div
+          ref={canvasViewportRef}
+          className={`flex-1 bg-[#DCE3EC] flex items-center justify-center p-2 sm:p-3 print:p-0 print:bg-white print:overflow-visible ${
+            fitSingleScreen ? 'overflow-hidden' : 'overflow-auto items-start'
+          }`}
+        >
+          {/* Sized wrapper matching the scaled dimensions so all 4 corners sit cleanly inside the viewport */}
           <div
-            ref={printAreaRef}
-            style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }}
-            className="w-full max-w-[800px] bg-white text-[#1E272E] shadow-xl rounded-xl print:shadow-none print:rounded-none transition-transform duration-150 p-6 sm:p-10 font-sans relative overflow-hidden"
+            style={{
+              width: `${Math.round(794 * effectiveScale)}px`,
+              height: `${Math.round(paperNaturalHeight * effectiveScale)}px`,
+            }}
+            className="relative flex items-start justify-center shrink-0 transition-all duration-150 print:!w-full print:!h-auto"
           >
-            {/* VYAPARISE WATERMARK LAYER (Rendered for Free & Unverified Templates; Removed on Verified Paid Unlock) */}
-            {showWatermark && <VyapariseWatermarkOverlay />}
+            <div
+              ref={printAreaRef}
+              style={{
+                width: '794px',
+                minWidth: '794px',
+                transform: `scale(${effectiveScale})`,
+                transformOrigin: 'top left',
+              }}
+              className="bg-white text-[#1E272E] shadow-[0_12px_36px_rgba(15,23,42,0.22)] ring-2 ring-slate-900/15 rounded-md print:shadow-none print:ring-0 print:rounded-none print:!transform-none print:!w-full print:!min-w-0 p-7 sm:p-9 font-sans relative overflow-hidden"
+            >
+              {/* 4 Corner Alignment Guides (Visual confirmation of full 4-corner frame on screen, hidden in print) */}
+              <div className="pointer-events-none print:hidden">
+                <div className="absolute top-1.5 left-1.5 w-3.5 h-3.5 border-t-2 border-l-2 border-indigo-600/70 rounded-tl-xs" />
+                <div className="absolute top-1.5 right-1.5 w-3.5 h-3.5 border-t-2 border-r-2 border-indigo-600/70 rounded-tr-xs" />
+                <div className="absolute bottom-1.5 left-1.5 w-3.5 h-3.5 border-b-2 border-l-2 border-indigo-600/70 rounded-bl-xs" />
+                <div className="absolute bottom-1.5 right-1.5 w-3.5 h-3.5 border-b-2 border-r-2 border-indigo-600/70 rounded-br-xs" />
+              </div>
 
-            {/* RENDER CHOSEN TEMPLATE ACROSS ALL 21 DESIGNS */}
-            {normalizedTemplate === 'template_2' ? (
-              <Template2Corporate {...templateProps} />
-            ) : normalizedTemplate === 'template_3' ? (
-              <Template3Retail {...templateProps} />
-            ) : normalizedTemplate === 'template_4' ? (
-              <Template4SignaturePro {...templateProps} />
-            ) : normalizedTemplate === 'template_5' ? (
-              <Template5ExecutiveLuxe {...templateProps} />
-            ) : normalizedTemplate === 'template_6' ? (
-              <Template6RoyalSignature {...templateProps} />
-            ) : normalizedTemplate === 'template_7' ? (
-              <Template7BlueHorizon {...templateProps} />
-            ) : normalizedTemplate === 'template_8' ? (
-              <Template8EmeraldEdge {...templateProps} />
-            ) : normalizedTemplate === 'template_9' ? (
-              <Template9TerraModern {...templateProps} />
-            ) : normalizedTemplate === 'template_10' ? (
-              <Template10TealMatrix {...templateProps} />
-            ) : normalizedTemplate === 'template_11' ? (
-              <Template11SlatePro {...templateProps} />
-            ) : normalizedTemplate === 'template_12' ? (
-              <Template12BurgundyElite {...templateProps} />
-            ) : normalizedTemplate === 'template_13' ? (
-              <Template13CopperPrestige {...templateProps} />
-            ) : normalizedTemplate === 'template_14' ? (
-              <Template14RoyalBlue {...templateProps} />
-            ) : normalizedTemplate === 'template_15' ? (
-              <Template15SageSignature {...templateProps} />
-            ) : normalizedTemplate === 'template_16' ? (
-              <Template16MonochromeLuxe {...templateProps} />
-            ) : normalizedTemplate === 'template_17' ? (
-              <Template17ImperialEmerald {...templateProps} />
-            ) : normalizedTemplate === 'template_18' ? (
-              <Template18PlatinumSignature {...templateProps} />
-            ) : normalizedTemplate === 'template_19' ? (
-              <Template19RoyalHeritage {...templateProps} />
-            ) : normalizedTemplate === 'template_20' ? (
-              <Template20ObsidianRoyale {...templateProps} />
-            ) : normalizedTemplate === 'template_21' ? (
-              <Template21SapphireSignature {...templateProps} />
-            ) : (
-              <Template1ModernBusiness {...templateProps} />
-            )}
+              {/* VYAPARISE WATERMARK LAYER (Rendered for Free & Unverified Templates; Removed on Verified Paid Unlock) */}
+              {showWatermark && <VyapariseWatermarkOverlay />}
 
-            {/* Consistent VYAPARRISE + Powered by GOLDEN BAZAAR Footer across all 21 PDF Templates */}
-            <VyaparisePdfFooter />
+              {/* Statutory Composition / Non-GST Commercial Header Strip */}
+              {isCompositionInvoice && (
+                <div className="mb-4 px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-300 text-center text-[11px] font-bold text-amber-900">
+                  BILL OF SUPPLY • Composition taxable person, not eligible to collect tax on supplies
+                </div>
+              )}
+              {isUnregisteredInvoice && (
+                <div className="mb-4 px-3.5 py-1.5 rounded-lg bg-slate-100 border border-slate-300 flex items-center justify-between text-[11px] font-bold text-slate-800">
+                  <span>COMMERCIAL INVOICE</span>
+                  <span className="font-normal text-slate-600">
+                    Non-GST Commercial Supply (No GST Charged or Collected)
+                  </span>
+                </div>
+              )}
+
+              {/* RENDER CHOSEN TEMPLATE ACROSS ALL 21 DESIGNS */}
+              {normalizedTemplate === 'template_2' ? (
+                <Template2Corporate {...templateProps} />
+              ) : normalizedTemplate === 'template_3' ? (
+                <Template3Retail {...templateProps} />
+              ) : normalizedTemplate === 'template_4' ? (
+                <Template4SignaturePro {...templateProps} />
+              ) : normalizedTemplate === 'template_5' ? (
+                <Template5ExecutiveLuxe {...templateProps} />
+              ) : normalizedTemplate === 'template_6' ? (
+                <Template6RoyalSignature {...templateProps} />
+              ) : normalizedTemplate === 'template_7' ? (
+                <Template7BlueHorizon {...templateProps} />
+              ) : normalizedTemplate === 'template_8' ? (
+                <Template8EmeraldEdge {...templateProps} />
+              ) : normalizedTemplate === 'template_9' ? (
+                <Template9TerraModern {...templateProps} />
+              ) : normalizedTemplate === 'template_10' ? (
+                <Template10TealMatrix {...templateProps} />
+              ) : normalizedTemplate === 'template_11' ? (
+                <Template11SlatePro {...templateProps} />
+              ) : normalizedTemplate === 'template_12' ? (
+                <Template12BurgundyElite {...templateProps} />
+              ) : normalizedTemplate === 'template_13' ? (
+                <Template13CopperPrestige {...templateProps} />
+              ) : normalizedTemplate === 'template_14' ? (
+                <Template14RoyalBlue {...templateProps} />
+              ) : normalizedTemplate === 'template_15' ? (
+                <Template15SageSignature {...templateProps} />
+              ) : normalizedTemplate === 'template_16' ? (
+                <Template16MonochromeLuxe {...templateProps} />
+              ) : normalizedTemplate === 'template_17' ? (
+                <Template17ImperialEmerald {...templateProps} />
+              ) : normalizedTemplate === 'template_18' ? (
+                <Template18PlatinumSignature {...templateProps} />
+              ) : normalizedTemplate === 'template_19' ? (
+                <Template19RoyalHeritage {...templateProps} />
+              ) : normalizedTemplate === 'template_20' ? (
+                <Template20ObsidianRoyale {...templateProps} />
+              ) : normalizedTemplate === 'template_21' ? (
+                <Template21SapphireSignature {...templateProps} />
+              ) : (
+                <Template1ModernBusiness {...templateProps} />
+              )}
+
+              {/* Delivery Through Information Strip (Controlled by Customer Settings -> Invoice Settings -> Show Delivery Through) */}
+              {showDeliveryThrough && invoice.deliveryThrough && (
+                <div className="mt-3 px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs text-slate-700">
+                  <span className="font-bold uppercase tracking-wider text-[10px] text-[#0984E3]">
+                    Delivery Through / Dispatch Mode:
+                  </span>
+                  <span className="font-bold text-slate-900">{invoice.deliveryThrough}</span>
+                </div>
+              )}
+
+              {/* Consistent VYAPARRISE + Powered by GOLDEN BAZAAR Footer across all 21 PDF Templates */}
+              <VyaparisePdfFooter />
+            </div>
           </div>
         </div>
+
+        {/* Two-Method WhatsApp Send Modal with Message Preview */}
+        <WhatsAppSendModal
+          isOpen={showWhatsAppModal}
+          onClose={() => setShowWhatsAppModal(false)}
+          payload={{
+            recipientPhone: invoice.customerPhone || '',
+            recipientName: invoice.customerName || 'Valued Customer',
+            documentType: 'invoice',
+            documentNumber: invoice.invoiceNo,
+            amount: invoice.grandTotal,
+            balanceDue: invoice.balanceDue,
+            pdfIncluded: true,
+          }}
+        />
       </div>
     </div>
   );
@@ -742,13 +944,17 @@ interface TemplateRenderProps {
   showHsn: boolean;
   showAmountWords: boolean;
   showPoweredBy: boolean;
+  documentTitle?: string;
+  isCompositionInvoice?: boolean;
+  isUnregisteredInvoice?: boolean;
 }
 
 // -------------------------------------------------------------------------
 // TEMPLATE 1: MODERN BUSINESS (Free)
 // -------------------------------------------------------------------------
 const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
-  const { invoice, business, isInterState, showLogo, logoSizeClass, logoPosition, showWebsite, showEmail, showPhone, showBankDetails, showUpiQr, upiQrString, showSignature, signatureImg, signatoryName, signatureTitle, showTerms, showPaymentStatus, showFooterMessage, showHsn, showAmountWords, showPoweredBy } = p;
+  const { invoice, business, isInterState, showLogo, logoSizeClass, logoPosition, showWebsite, showEmail, showPhone, showBankDetails, showUpiQr, upiQrString, showSignature, signatureImg, signatoryName, signatureTitle, showTerms, showPaymentStatus, showFooterMessage, showHsn, showAmountWords, showPoweredBy, documentTitle = 'TAX INVOICE', isCompositionInvoice = false, isUnregisteredInvoice = false } = p;
+  const showGstFields = !isCompositionInvoice && !isUnregisteredInvoice;
   return (
     <div className="space-y-6 text-[#1E272E]">
       <div className="h-1.5 w-full bg-[#0984E3] rounded-t" />
@@ -769,7 +975,11 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
           </div>
           <div className="text-[11px] text-slate-600 pt-2 leading-relaxed">
             <p>{business.address}, {business.city}, {business.state} - {business.pinCode}</p>
-            <p><span className="font-bold text-slate-900">GSTIN:</span> <span className="font-mono">{business.gstin || '27AABCS1429B1Z'}</span> | <span className="font-bold text-slate-900">State:</span> {business.stateCode} ({business.state})</p>
+            {!isUnregisteredInvoice && business.gstin ? (
+              <p><span className="font-bold text-slate-900">GSTIN:</span> <span className="font-mono">{business.gstin}</span> | <span className="font-bold text-slate-900">State:</span> {business.stateCode} ({business.state})</p>
+            ) : (
+              <p><span className="font-bold text-slate-900">State:</span> {business.stateCode} ({business.state})</p>
+            )}
             <p>
               {showPhone && <span><span className="font-bold text-slate-900">Phone:</span> {business.phone}</span>}
               {showPhone && showEmail && <span> | </span>}
@@ -779,12 +989,15 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
           </div>
         </div>
         <div className="text-left sm:text-right space-y-1 sm:min-w-[200px]">
-          <div className="inline-block px-3 py-1 bg-[#0984E3] text-white text-xs font-black tracking-wider uppercase rounded-lg shadow-2xs">TAX INVOICE</div>
+          <div className="inline-block px-3 py-1 bg-[#0984E3] text-white text-xs font-black tracking-wider uppercase rounded-lg shadow-2xs">{documentTitle}</div>
           <div className="pt-2 text-xs space-y-1">
             <p><span className="text-slate-500">Invoice No:</span> <span className="font-mono font-bold text-slate-900 text-sm">{invoice.invoiceNo}</span></p>
             <p><span className="text-slate-500">Date:</span> <span className="font-semibold text-slate-900">{formatDate(invoice.invoiceDate)}</span></p>
             <p><span className="text-slate-500">Due Date:</span> <span className="font-semibold text-slate-900">{formatDate(invoice.dueDate)}</span></p>
-            <p><span className="text-slate-500">Supply Place:</span> <span className="font-semibold text-slate-900">{isInterState ? 'Inter-State (IGST)' : `Intra-State (${business.stateCode})`}</span></p>
+            <p><span className="text-slate-500">Place of Supply:</span> <span className="font-semibold text-slate-900">{invoice.placeOfSupplyStateName ? `${invoice.placeOfSupplyStateName} (${invoice.placeOfSupplyStateCode})` : isInterState ? 'Inter-State' : `Intra-State (${business.stateCode})`}</span></p>
+            {business.invoiceSettings?.showDeliveryThrough !== false && invoice.deliveryThrough && (
+              <p><span className="text-slate-500">Delivery Through:</span> <span className="font-semibold text-[#0984E3]">{invoice.deliveryThrough}</span></p>
+            )}
           </div>
         </div>
       </div>
@@ -794,7 +1007,9 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
           <p className="font-bold text-[#0984E3] uppercase text-[10px] tracking-wider mb-1 flex items-center gap-1"><Building className="w-3 h-3" /> BILLED BY</p>
           <p className="font-bold text-sm text-slate-900">{business.name}</p>
           <p className="text-slate-600">{business.address}, {business.city}</p>
-          <p className="text-slate-700 font-medium">GSTIN: <span className="font-mono font-bold">{business.gstin || '27AABCS1429B1Z'}</span></p>
+          {!isUnregisteredInvoice && business.gstin && (
+            <p className="text-slate-700 font-medium">GSTIN: <span className="font-mono font-bold">{business.gstin}</span></p>
+          )}
         </div>
         <div className="space-y-1">
           <p className="font-bold text-[#0984E3] uppercase text-[10px] tracking-wider mb-1 flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> BILLED TO (CUSTOMER)</p>
@@ -804,7 +1019,7 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
           {invoice.customerGstin ? (
             <p className="text-slate-700 font-medium">GSTIN: <span className="font-mono font-bold text-slate-900">{invoice.customerGstin}</span></p>
           ) : (
-            <p className="text-[10px] text-slate-500 font-semibold uppercase">Consumer (B2C)</p>
+            <p className="text-[10px] text-slate-500 font-semibold uppercase">Customer</p>
           )}
         </div>
       </div>
@@ -815,12 +1030,12 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
             <tr className="border-b-2 border-[#0984E3] bg-slate-50 text-slate-700 text-[10px] uppercase font-bold tracking-wider">
               <th className="py-2.5 px-2 text-center w-8">#</th>
               <th className="py-2.5 px-3">Item Description</th>
-              {showHsn && <th className="py-2.5 px-2 text-center">HSN/SAC</th>}
+              {showHsn && <th className="py-2.5 px-2 text-center">HSN/SKU</th>}
               <th className="py-2.5 px-2 text-center">Qty</th>
-              <th className="py-2.5 px-3 text-right">Rate</th>
+              <th className="py-2.5 px-3 text-right">Price</th>
               <th className="py-2.5 px-3 text-right">Disc</th>
-              <th className="py-2.5 px-3 text-right">Taxable</th>
-              <th className="py-2.5 px-2 text-center">GST</th>
+              <th className="py-2.5 px-3 text-right">{showGstFields ? 'Taxable' : 'Net Amount'}</th>
+              {showGstFields && <th className="py-2.5 px-2 text-center">GST</th>}
               <th className="py-2.5 px-3 text-right">Total</th>
             </tr>
           </thead>
@@ -832,12 +1047,12 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
                   <p className="font-bold text-slate-900">{item.productName}</p>
                   {item.sku && <p className="text-[10px] text-slate-500 font-mono">SKU: {item.sku}</p>}
                 </td>
-                {showHsn && <td className="py-2.5 px-2 text-center font-mono text-[11px] text-slate-600">{item.hsn || '9983'}</td>}
+                {showHsn && <td className="py-2.5 px-2 text-center font-mono text-[11px] text-slate-600">{item.hsn || item.sku || '-'}</td>}
                 <td className="py-2.5 px-2 text-center font-medium">{item.quantity} {item.unit || 'PCS'}</td>
                 <td className="py-2.5 px-3 text-right font-medium text-slate-900">{formatCurrency(item.price)}</td>
                 <td className="py-2.5 px-3 text-right text-slate-500">{item.discountAmount > 0 ? formatCurrency(item.discountAmount) : '-'}</td>
                 <td className="py-2.5 px-3 text-right font-medium text-slate-900">{formatCurrency(item.taxableAmount)}</td>
-                <td className="py-2.5 px-2 text-center font-semibold text-[#0984E3]">{item.gstRate}%</td>
+                {showGstFields && <td className="py-2.5 px-2 text-center font-semibold text-[#0984E3]">{item.gstRate}%</td>}
                 <td className="py-2.5 px-3 text-right font-bold text-slate-900">{formatCurrency(item.total)}</td>
               </tr>
             ))}
@@ -873,15 +1088,22 @@ const Template1ModernBusiness: React.FC<TemplateRenderProps> = (p) => {
 
         <div className="space-y-2 text-xs">
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-            <div className="flex justify-between text-slate-600"><span>Gross Subtotal</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.subtotal)}</span></div>
+            <div className="flex justify-between text-slate-600"><span>Subtotal</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.subtotal)}</span></div>
             {invoice.discount > 0 && <div className="flex justify-between text-emerald-600"><span>Total Discount</span><span className="font-semibold">−{formatCurrency(invoice.discount)}</span></div>}
-            <div className="flex justify-between text-slate-600 border-t border-slate-200 pt-1 font-medium"><span>Taxable Value</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.taxableAmount)}</span></div>
-            {isInterState ? (
-              <div className="flex justify-between text-slate-600"><span>Integrated GST (IGST)</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.igstAmount)}</span></div>
-            ) : (
+            {invoice.otherCharges && invoice.otherCharges > 0 ? (
+              <div className="flex justify-between text-slate-600"><span>Delivery / Other Charges</span><span className="font-semibold text-slate-900">+{formatCurrency(invoice.otherCharges)}</span></div>
+            ) : null}
+            {showGstFields && (
               <>
-                <div className="flex justify-between text-slate-600"><span>Central GST (CGST)</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.cgstAmount)}</span></div>
-                <div className="flex justify-between text-slate-600"><span>State GST (SGST)</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.sgstAmount)}</span></div>
+                <div className="flex justify-between text-slate-600 border-t border-slate-200 pt-1 font-medium"><span>Taxable Value</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.taxableAmount)}</span></div>
+                {isInterState ? (
+                  <div className="flex justify-between text-slate-600"><span>Integrated GST (IGST)</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.igstAmount)}</span></div>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-slate-600"><span>Central GST (CGST)</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.cgstAmount)}</span></div>
+                    <div className="flex justify-between text-slate-600"><span>State GST (SGST)</span><span className="font-semibold text-slate-900">{formatCurrency(invoice.sgstAmount)}</span></div>
+                  </>
+                )}
               </>
             )}
             {invoice.roundOff !== 0 && (

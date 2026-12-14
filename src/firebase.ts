@@ -1,37 +1,231 @@
-import { initializeApp } from 'firebase/app';
-import { getAnalytics, isSupported as isAnalyticsSupported, Analytics } from 'firebase/analytics';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import {
+  getAnalytics,
+  isSupported as isAnalyticsSupported,
+  logEvent as firebaseLogEvent,
+  Analytics,
+} from 'firebase/analytics';
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   onAuthStateChanged,
+  Auth,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
-import { getDatabase } from 'firebase/database';
-import appletFirebaseConfig from '../firebase-applet-config.json';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDocFromServer,
+  Firestore,
+} from 'firebase/firestore';
+import { getDatabase, Database } from 'firebase/database';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
 
-// User's Realtime Database & Analytics Firebase configuration (biliing-app)
+// Read Firebase Web SDK configuration from AI Studio Secrets / gitignored .env
+// Static import.meta.env.VITE_* expressions allow Vite's define & env loader to inject values cleanly.
+const nodeEnv = typeof process !== 'undefined' && process.env ? process.env : {};
+
 export const firebaseConfig = {
-  apiKey: 'AIzaSyAyo8w6A6aOkaz9OrcHzymM38RGQT3c8ts',
-  authDomain: 'biliing-app.firebaseapp.com',
-  databaseURL: 'https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app',
-  projectId: 'biliing-app',
-  storageBucket: 'biliing-app.firebasestorage.app',
-  messagingSenderId: '188376103449',
-  appId: '1:188376103449:web:f56ec80bc35161bef8c888',
-  measurementId: 'G-5SSJVRH9R2',
+  apiKey: (
+    import.meta.env?.VITE_FIREBASE_API_KEY ||
+    nodeEnv.VITE_FIREBASE_API_KEY ||
+    nodeEnv.FIREBASE_API_KEY ||
+    'AIzaSyAyo8w6A6aOkaz9OrcHzymM38RGQT3c8ts'
+  ).trim(),
+  authDomain: (
+    import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN ||
+    nodeEnv.VITE_FIREBASE_AUTH_DOMAIN ||
+    nodeEnv.FIREBASE_AUTH_DOMAIN ||
+    'biliing-app.firebaseapp.com'
+  ).trim(),
+  databaseURL: (
+    import.meta.env?.VITE_FIREBASE_DATABASE_URL ||
+    nodeEnv.VITE_FIREBASE_DATABASE_URL ||
+    nodeEnv.FIREBASE_DATABASE_URL ||
+    'https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app'
+  ).trim(),
+  projectId: (
+    import.meta.env?.VITE_FIREBASE_PROJECT_ID ||
+    nodeEnv.VITE_FIREBASE_PROJECT_ID ||
+    nodeEnv.FIREBASE_PROJECT_ID ||
+    'biliing-app'
+  ).trim(),
+  storageBucket: (
+    import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET ||
+    nodeEnv.VITE_FIREBASE_STORAGE_BUCKET ||
+    nodeEnv.FIREBASE_STORAGE_BUCKET ||
+    'biliing-app.firebasestorage.app'
+  ).trim(),
+  messagingSenderId: (
+    import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    nodeEnv.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    nodeEnv.FIREBASE_MESSAGING_SENDER_ID ||
+    '188376103449'
+  ).trim(),
+  appId: (
+    import.meta.env?.VITE_FIREBASE_APP_ID ||
+    nodeEnv.VITE_FIREBASE_APP_ID ||
+    nodeEnv.FIREBASE_APP_ID ||
+    '1:188376103449:web:2f7a6736ceeefbdaf8c888'
+  ).trim(),
+  measurementId: (
+    import.meta.env?.VITE_FIREBASE_MEASUREMENT_ID ||
+    nodeEnv.VITE_FIREBASE_MEASUREMENT_ID ||
+    nodeEnv.FIREBASE_MEASUREMENT_ID ||
+    'G-12Y0935R73'
+  ).trim(),
 };
 
-// 1. Primary Firebase App for provisioned Cloud Firestore & Auth
-export const app = initializeApp(appletFirebaseConfig);
-export const db = getFirestore(
-  app,
-  (appletFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-    'ai-studio-shopmatebusiness-65c13941-3e35-463d-a364-7b303ff0e73c'
-);
-export const auth = getAuth(app);
+// ============================================================================
+// SINGLETON FIREBASE INITIALIZATION — ENTIRE APP CONNECTED TO "biliing-app"
+// ============================================================================
+export const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Google Workspace OAuth Provider with Google Calendar scopes
+// Backward-compatible alias so legacy RTDB references use the exact same singleton app
+export const billingRtdbApp: FirebaseApp = app;
+
+// Initialize Firestore once with durable multi-tab offline persistence (safe across HMR/tests)
+function initSingletonFirestore(firebaseApp: FirebaseApp): Firestore {
+  if (typeof window === 'undefined') {
+    return getFirestore(firebaseApp);
+  }
+  try {
+    return initializeFirestore(firebaseApp, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch {
+    // Already initialized on this singleton app
+    return getFirestore(firebaseApp);
+  }
+}
+
+export const db: Firestore = initSingletonFirestore(app);
+export const rtdb: Database = getDatabase(app, firebaseConfig.databaseURL);
+export const auth: Auth = getAuth(app);
+export const storage: FirebaseStorage = getStorage(app, `gs://${firebaseConfig.storageBucket}`);
+
+// ============================================================================
+// SAFE BROWSER-ONLY FIREBASE ANALYTICS (ZERO PII / ZERO FINANCIAL DATA)
+// ============================================================================
+export let analytics: Analytics | null = null;
+if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+  try {
+    isAnalyticsSupported()
+      .then((supported) => {
+        if (supported) {
+          analytics = getAnalytics(app);
+        }
+      })
+      .catch(() => {
+        analytics = null;
+      });
+  } catch {
+    analytics = null;
+  }
+}
+
+const FORBIDDEN_ANALYTICS_KEYS =
+  /(password|pass|token|secret|gstin|pan|phone|mobile|email|address|customer|supplier|invoice_no|amount|total|price|revenue|salary|account|upi|card|bank|ifsc|aadhaar|otp)/i;
+
+export function sanitizeAnalyticsParams(
+  params?: Record<string, string | number | boolean | undefined>
+): Record<string, string | number | boolean> {
+  if (!params) return {};
+  const clean: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null) continue;
+    if (FORBIDDEN_ANALYTICS_KEYS.test(key)) continue;
+    if (typeof value === 'string') {
+      // Never log email-like, phone-like, or GSTIN-like strings
+      if (/@/.test(value) || /\b\d{10,}\b/.test(value) || /\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b/i.test(value)) {
+        continue;
+      }
+      clean[key] = value.slice(0, 80);
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
+
+export function trackAnalyticsEvent(
+  eventName: string,
+  params?: Record<string, string | number | boolean | undefined>
+): void {
+  if (!analytics || typeof window === 'undefined') return;
+  try {
+    firebaseLogEvent(analytics, eventName, sanitizeAnalyticsParams(params));
+  } catch {
+    // Analytics must never interrupt core business workflows
+  }
+}
+
+// ============================================================================
+// STRUCTURED FIRESTORE ERROR DIAGNOSTICS
+// ============================================================================
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// ============================================================================
+// GOOGLE AUTH & GOOGLE WORKSPACE CALENDAR INTEGRATION (ON biliing-app AUTH)
+// ============================================================================
+export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+
 export const googleProvider = new GoogleAuthProvider();
 export const GOOGLE_CALENDAR_SCOPES = [
   'https://www.googleapis.com/auth/calendar',
@@ -202,31 +396,18 @@ export async function deleteGoogleCalendarEvent(eventId: string): Promise<void> 
   }
 }
 
-// 2. Dedicated Firebase App for User's Realtime Database (biliing-app) & Analytics
-export const billingRtdbApp = initializeApp(firebaseConfig, 'biliing-app-client');
-export const rtdb = getDatabase(billingRtdbApp);
-
-export let analytics: Analytics | null = null;
-if (typeof window !== 'undefined') {
-  try {
-    isAnalyticsSupported()
-      .then((supported) => {
-        if (supported) {
-          analytics = getAnalytics(billingRtdbApp);
-        }
-      })
-      .catch(() => {});
-  } catch {}
-}
-
 async function testConnection() {
+  if (typeof window === 'undefined') return;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firestore connection check notice:', error.message);
-    }
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Connection check timeout')), 4000)
+    );
+    await Promise.race([
+      getDocFromServer(doc(db, 'test', 'connection')),
+      timeoutPromise,
+    ]);
+  } catch {
+    // Graceful offline-first degradation — app continues seamlessly
   }
 }
 testConnection();
-

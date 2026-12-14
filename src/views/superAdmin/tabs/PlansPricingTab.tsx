@@ -55,7 +55,7 @@ export const PlansPricingTab: React.FC<PlansPricingTabProps> = ({ plans, onUpdat
   const [addonsProdAllowance, setAddonsProdAllowance] = useState(2000);
   const [addonsAiPrice, setAddonsAiPrice] = useState(50);
   const [addonsAiAllowance, setAddonsAiAllowance] = useState(200);
-  const [addonsStaffPrice, setAddonsStaffPrice] = useState(49);
+  const [addonsStaffPrice, setAddonsStaffPrice] = useState(79);
   const [addonsSaveSuccess, setAddonsSaveSuccess] = useState(false);
 
   // Template pricing state
@@ -100,7 +100,7 @@ export const PlansPricingTab: React.FC<PlansPricingTabProps> = ({ plans, onUpdat
           setAddonsProdAllowance(data.addOnsConfig.additionalProductsAddon?.productsIncluded ?? 2000);
           setAddonsAiPrice(data.addOnsConfig.aiAssistantAddon?.monthlyPrice ?? 50);
           setAddonsAiAllowance(data.addOnsConfig.aiAssistantAddon?.requestsIncluded ?? 200);
-          setAddonsStaffPrice(data.addOnsConfig.additionalStaffAddon?.monthlyPricePerStaff ?? 49);
+          setAddonsStaffPrice(data.addOnsConfig.additionalStaffAddon?.monthlyPricePerStaff ?? 79);
         }
       })
       .catch(() => {});

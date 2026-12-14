@@ -540,7 +540,7 @@ export const UsageLimitsView: React.FC = () => {
       {/* Need More Capacity Quick Action Bar */}
       <div className="bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200/80 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div className="text-slate-600 dark:text-slate-300">
-          Need extra Products (+2,000 @ ₹50/mo), AI Requests (+200 @ ₹50/mo), or Staff Seats (+1 @ ₹49/mo)? Yearly 10+2 Offer available!
+          Need extra Products (+2,000 @ ₹50/mo), AI Requests (+200 @ ₹50/mo), or Staff Seats (+1 @ ₹79/mo)? Yearly 10+2 Offer available!
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button

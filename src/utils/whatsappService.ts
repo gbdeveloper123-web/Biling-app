@@ -559,6 +559,11 @@ export function generateInvoicePdfHtml(invoice: Invoice, business: Business): st
       <div style="margin-top:2px;">Status: <strong>${invoice.paymentStatus.toUpperCase()}</strong></div>
       <div>Mode: <strong>${invoice.paymentMethod.toUpperCase()}</strong></div>
       ${business.upiId ? `<div>UPI ID: <strong>${business.upiId}</strong></div>` : ''}
+      ${
+        business.invoiceSettings?.showDeliveryThrough !== false && invoice.deliveryThrough
+          ? `<div style="margin-top:3px;color:#0984E3;">Delivery Through: <strong>${invoice.deliveryThrough}</strong></div>`
+          : ''
+      }
     </div>
   </div>
 

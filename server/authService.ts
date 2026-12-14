@@ -5,6 +5,16 @@ import {
   normalizeStaffRoles,
   calculateEffectivePermissions,
   matrixToLegacyPermissions,
+  createDefaultTenantRoleTemplates,
+  getFactoryRoleDefaultMatrix,
+  clonePermissionsMatrix,
+  checkGranularPermission,
+  EffectivePermissionsMatrix,
+  PermissionModuleId,
+  PermissionActionId,
+  StaffRoleId,
+  TenantRoleAssignmentRecord,
+  ROLE_DEFINITIONS,
 } from '../src/shared/staffPermissions';
 
 export interface StoredUser {
@@ -34,6 +44,14 @@ export interface StoredUser {
   permissionOverrides: StaffPermissionOverrides;
   createdByStaffId?: string;
   createdByName?: string;
+  companyId?: string;
+  branchAssignmentMode?: 'single' | 'multiple' | 'all';
+  primaryBranchId?: string;
+  primaryBranchCode?: string;
+  primaryBranchName?: string;
+  assignedBranchIds?: string[];
+  assignedBranchCodes?: string[];
+  assignedBranchNames?: string[];
   removedAt?: string;
   joinedAt: string;
   createdAt: string;
@@ -54,6 +72,8 @@ const users: Map<string, StoredUser> = new Map();
 const sessions: Map<string, AuthSession> = new Map();
 const otps: Map<string, StoredOtp> = new Map();
 const staffAuditLogs: StaffAuditLogEntry[] = [];
+// Tenant-scoped configurable role permission templates keyed by businessId
+const tenantRoleTemplatesStore: Map<string, Record<StaffRoleId, EffectivePermissionsMatrix>> = new Map();
 
 // Helper to hash passwords securely using scrypt
 export function hashPassword(password: string, salt: string): string {
@@ -138,6 +158,14 @@ function seedDefaultAccounts() {
     sessionVersion: 1,
     failedLoginAttempts: 0,
     permissionOverrides: {},
+    companyId: 'cmp_gbs_01',
+    branchAssignmentMode: 'all',
+    primaryBranchId: 'br_kan_001',
+    primaryBranchCode: 'KAN-001',
+    primaryBranchName: 'Kanpur Main',
+    assignedBranchIds: ['br_kan_001', 'br_lko_002', 'br_del_003', 'br_gbs_mum_01'],
+    assignedBranchCodes: ['KAN-001', 'LKO-002', 'DEL-003', 'GBS-MUM-01'],
+    assignedBranchNames: ['Kanpur Main', 'Lucknow Branch', 'Delhi Branch', 'Main Store — Mumbai HQ'],
     joinedAt: '2026-01-10T10:00:00Z',
     createdAt: '2026-01-10T10:00:00Z',
     lastLoginAt: '2026-02-05T11:45:00Z',
@@ -169,6 +197,14 @@ function seedDefaultAccounts() {
     sessionVersion: 1,
     failedLoginAttempts: 0,
     permissionOverrides: {},
+    companyId: 'cmp_gbs_01',
+    branchAssignmentMode: 'multiple',
+    primaryBranchId: 'br_kan_001',
+    primaryBranchCode: 'KAN-001',
+    primaryBranchName: 'Kanpur Main',
+    assignedBranchIds: ['br_kan_001', 'br_lko_002'],
+    assignedBranchCodes: ['KAN-001', 'LKO-002'],
+    assignedBranchNames: ['Kanpur Main', 'Lucknow Branch'],
     createdByStaffId: 'staff_1',
     createdByName: 'Rajesh Agarwal',
     joinedAt: '2026-01-15T10:00:00Z',
@@ -202,6 +238,14 @@ function seedDefaultAccounts() {
     sessionVersion: 1,
     failedLoginAttempts: 0,
     permissionOverrides: {},
+    companyId: 'cmp_gbs_01',
+    branchAssignmentMode: 'single',
+    primaryBranchId: 'br_kan_001',
+    primaryBranchCode: 'KAN-001',
+    primaryBranchName: 'Kanpur Main',
+    assignedBranchIds: ['br_kan_001'],
+    assignedBranchCodes: ['KAN-001'],
+    assignedBranchNames: ['Kanpur Main'],
     createdByStaffId: 'staff_1',
     createdByName: 'Rajesh Agarwal',
     joinedAt: '2026-01-20T10:00:00Z',
@@ -235,6 +279,14 @@ function seedDefaultAccounts() {
     sessionVersion: 1,
     failedLoginAttempts: 0,
     permissionOverrides: {},
+    companyId: 'cmp_gbs_01',
+    branchAssignmentMode: 'single',
+    primaryBranchId: 'br_lko_002',
+    primaryBranchCode: 'LKO-002',
+    primaryBranchName: 'Lucknow Branch',
+    assignedBranchIds: ['br_lko_002'],
+    assignedBranchCodes: ['LKO-002'],
+    assignedBranchNames: ['Lucknow Branch'],
     createdByStaffId: 'staff_1',
     createdByName: 'Rajesh Agarwal',
     joinedAt: '2026-01-22T09:30:00Z',
@@ -343,6 +395,168 @@ export function findUserByIdentifier(identifier: string, businessId?: string): S
   return list[0];
 }
 
+export function getTenantRoleTemplates(businessId: string): Record<StaffRoleId, EffectivePermissionsMatrix> {
+  const bizKey = businessId || 'biz_01';
+  let templates = tenantRoleTemplatesStore.get(bizKey);
+  if (!templates) {
+    templates = createDefaultTenantRoleTemplates();
+    tenantRoleTemplatesStore.set(bizKey, templates);
+  }
+  return templates;
+}
+
+export function updateTenantRoleTemplateOnServer(params: {
+  businessId: string;
+  actorId: string;
+  actorName: string;
+  actorIsOwner: boolean;
+  roleId: StaffRoleId;
+  permissionsMatrix: EffectivePermissionsMatrix;
+  ipAddress?: string;
+}): Record<StaffRoleId, EffectivePermissionsMatrix> {
+  if (!params.actorIsOwner) {
+    throw new Error('Forbidden: Only the Business Owner can customize tenant role permission templates.');
+  }
+  if (params.roleId === 'owner') {
+    throw new Error('Security Policy Violation: The Owner role always retains unrestricted access across all modules.');
+  }
+
+  const bizKey = params.businessId || 'biz_01';
+  const templates = getTenantRoleTemplates(bizKey);
+  templates[params.roleId] = clonePermissionsMatrix(params.permissionsMatrix);
+  tenantRoleTemplatesStore.set(bizKey, templates);
+
+  const roleLabel = ROLE_DEFINITIONS[params.roleId]?.name || params.roleId;
+  recordStaffAuditLog({
+    businessId: bizKey,
+    actorId: params.actorId || 'staff_1',
+    actorName: params.actorName || 'Business Owner',
+    actorRole: 'Owner',
+    category: 'permission_changed',
+    action: 'TENANT_ROLE_TEMPLATE_UPDATED',
+    summary: `Customized default tenant permissions for role "${roleLabel}" across Sales, Inventory, GST Reports, and operations.`,
+    ipAddress: params.ipAddress,
+  });
+
+  return templates;
+}
+
+export function resetTenantRoleTemplateOnServer(params: {
+  businessId: string;
+  actorId: string;
+  actorName: string;
+  actorIsOwner: boolean;
+  roleId?: StaffRoleId;
+  ipAddress?: string;
+}): Record<StaffRoleId, EffectivePermissionsMatrix> {
+  if (!params.actorIsOwner) {
+    throw new Error('Forbidden: Only the Business Owner can reset tenant role permission templates.');
+  }
+
+  const bizKey = params.businessId || 'biz_01';
+  if (params.roleId && params.roleId !== 'owner') {
+    const templates = getTenantRoleTemplates(bizKey);
+    templates[params.roleId] = getFactoryRoleDefaultMatrix(params.roleId);
+    tenantRoleTemplatesStore.set(bizKey, templates);
+    const roleLabel = ROLE_DEFINITIONS[params.roleId]?.name || params.roleId;
+    recordStaffAuditLog({
+      businessId: bizKey,
+      actorId: params.actorId || 'staff_1',
+      actorName: params.actorName || 'Business Owner',
+      actorRole: 'Owner',
+      category: 'permission_changed',
+      action: 'TENANT_ROLE_TEMPLATE_RESET',
+      summary: `Reset tenant role template "${roleLabel}" to factory default permissions.`,
+      ipAddress: params.ipAddress,
+    });
+    return templates;
+  }
+
+  const fresh = createDefaultTenantRoleTemplates();
+  tenantRoleTemplatesStore.set(bizKey, fresh);
+  recordStaffAuditLog({
+    businessId: bizKey,
+    actorId: params.actorId || 'staff_1',
+    actorName: params.actorName || 'Business Owner',
+    actorRole: 'Owner',
+    category: 'permission_changed',
+    action: 'ALL_TENANT_ROLE_TEMPLATES_RESET',
+    summary: 'Reset all tenant role templates (Manager, Cashier, Inventory Manager, Accountant) to factory defaults.',
+    ipAddress: params.ipAddress,
+  });
+  return fresh;
+}
+
+export function getTenantRoleAssignments(businessId: string): TenantRoleAssignmentRecord[] {
+  const bizKey = businessId || 'biz_01';
+  const staffList = getStaffListForBusiness(bizKey);
+  const now = new Date().toISOString();
+  return staffList.map((member) => {
+    const roles = normalizeStaffRoles(member.role, member.roles, member.isOwner);
+    return {
+      id: `${bizKey}_assign_${member.id}`,
+      businessId: bizKey,
+      staffId: member.id,
+      staffName: member.name,
+      staffPhone: member.phone,
+      roles,
+      primaryRole: roles[0],
+      isOwner: Boolean(member.isOwner),
+      branchIds: (member as any).assignedBranchIds || [],
+      permissionOverrides: member.permissionOverrides || {},
+      active: member.active,
+      assignedBy: member.createdByName || 'Owner',
+      assignedAt: member.joinedAt || member.createdAt || now,
+      updatedAt: now,
+    };
+  });
+}
+
+export function evaluateTenantPermissionOnServer(params: {
+  businessId: string;
+  staffId?: string;
+  roles?: StaffRole[];
+  isOwner?: boolean;
+  moduleId: PermissionModuleId;
+  action: PermissionActionId;
+}): {
+  allowed: boolean;
+  effectiveRoles: StaffRole[];
+  moduleId: PermissionModuleId;
+  action: PermissionActionId;
+  evaluatedForBusinessId: string;
+} {
+  const bizKey = params.businessId || 'biz_01';
+  const templates = getTenantRoleTemplates(bizKey);
+  let effectiveRoles: StaffRole[] = params.roles && params.roles.length > 0 ? params.roles : ['cashier'];
+  let isOwner = Boolean(params.isOwner || effectiveRoles.includes('owner'));
+  let overrides: StaffPermissionOverrides = {};
+
+  if (params.staffId) {
+    const found = findUserByIdentifier(params.staffId, bizKey);
+    if (found) {
+      effectiveRoles = normalizeStaffRoles(
+        found.role === 'super_admin' ? 'owner' : found.role,
+        found.roles,
+        found.isOwner
+      );
+      isOwner = found.isOwner;
+      overrides = found.permissionOverrides || {};
+    }
+  }
+
+  const matrix = calculateEffectivePermissions(effectiveRoles, overrides, isOwner, templates);
+  const allowed = checkGranularPermission(matrix, params.moduleId, params.action, isOwner);
+
+  return {
+    allowed,
+    effectiveRoles,
+    moduleId: params.moduleId,
+    action: params.action,
+    evaluatedForBusinessId: bizKey,
+  };
+}
+
 export function getStaffListForBusiness(businessId: string): Staff[] {
   const result: Staff[] = [];
   for (const u of users.values()) {
@@ -355,12 +569,19 @@ export function getStaffListForBusiness(businessId: string): Staff[] {
 
 export function storedUserToStaff(u: StoredUser): Staff {
   const normalizedRoles = normalizeStaffRoles(u.role === 'super_admin' ? 'owner' : u.role, u.roles, u.isOwner);
-  const effectiveMatrix = calculateEffectivePermissions(normalizedRoles, u.permissionOverrides, u.isOwner);
+  const tenantTemplates = getTenantRoleTemplates(u.businessId);
+  const effectiveMatrix = calculateEffectivePermissions(
+    normalizedRoles,
+    u.permissionOverrides,
+    u.isOwner,
+    tenantTemplates
+  );
   const legacyPerms = matrixToLegacyPermissions(effectiveMatrix, u.isOwner);
 
   return {
     id: u.staffId || u.id,
     businessId: u.businessId,
+    companyId: u.companyId || 'cmp_gbs_01',
     name: u.name,
     email: u.email,
     phone: u.phone,
@@ -377,6 +598,13 @@ export function storedUserToStaff(u: StoredUser): Staff {
     active: u.active,
     mustChangePassword: u.mustChangePassword,
     sessionVersion: u.sessionVersion,
+    branchAssignmentMode: u.isOwner ? 'all' : u.branchAssignmentMode || 'single',
+    primaryBranchId: u.primaryBranchId || (u.assignedBranchIds && u.assignedBranchIds[0]) || 'br_kan_001',
+    primaryBranchCode: u.primaryBranchCode || (u.assignedBranchCodes && u.assignedBranchCodes[0]) || 'KAN-001',
+    primaryBranchName: u.primaryBranchName || (u.assignedBranchNames && u.assignedBranchNames[0]) || 'Kanpur Main',
+    assignedBranchIds: u.assignedBranchIds && u.assignedBranchIds.length > 0 ? u.assignedBranchIds : ['br_kan_001'],
+    assignedBranchCodes: u.assignedBranchCodes && u.assignedBranchCodes.length > 0 ? u.assignedBranchCodes : ['KAN-001'],
+    assignedBranchNames: u.assignedBranchNames && u.assignedBranchNames.length > 0 ? u.assignedBranchNames : ['Kanpur Main'],
     lastLoginAt: u.lastLoginAt,
     joinedAt: u.joinedAt || u.createdAt,
     createdByStaffId: u.createdByStaffId,
@@ -607,6 +835,7 @@ export function authenticateUser(
 export function createStaffMemberOnServer(params: {
   businessId: string;
   businessName: string;
+  companyId?: string;
   actorId: string;
   actorName: string;
   actorIsOwner: boolean;
@@ -621,6 +850,13 @@ export function createStaffMemberOnServer(params: {
   avatarUrl?: string;
   permissionOverrides?: StaffPermissionOverrides;
   mustChangePassword?: boolean;
+  branchAssignmentMode?: 'single' | 'multiple' | 'all';
+  primaryBranchId?: string;
+  primaryBranchCode?: string;
+  primaryBranchName?: string;
+  assignedBranchIds?: string[];
+  assignedBranchCodes?: string[];
+  assignedBranchNames?: string[];
   ipAddress?: string;
 }): Staff {
   if (!params.actorIsOwner) {
@@ -640,6 +876,25 @@ export function createStaffMemberOnServer(params: {
   if (!params.password || params.password.length < 6) {
     throw new Error('Password must be at least 6 characters long.');
   }
+
+  const assignedBranchIds = Array.isArray(params.assignedBranchIds)
+    ? params.assignedBranchIds.filter(Boolean)
+    : params.primaryBranchId
+    ? [params.primaryBranchId]
+    : [];
+
+  if (assignedBranchIds.length === 0) {
+    throw new Error('Branch assignment is mandatory. Please select in which branch this staff member will work.');
+  }
+
+  const assignedBranchCodes =
+    Array.isArray(params.assignedBranchCodes) && params.assignedBranchCodes.length > 0
+      ? params.assignedBranchCodes
+      : [params.primaryBranchCode || 'KAN-001'];
+  const assignedBranchNames =
+    Array.isArray(params.assignedBranchNames) && params.assignedBranchNames.length > 0
+      ? params.assignedBranchNames
+      : [params.primaryBranchName || 'Kanpur Main'];
 
   // Check duplicate phone within the same business
   const existingInBiz = findMatchingUsersByIdentifier(cleanPhone, params.businessId);
@@ -668,6 +923,7 @@ export function createStaffMemberOnServer(params: {
     avatarUrl: params.avatarUrl || '',
     businessId: params.businessId,
     businessName: params.businessName || 'Apex Retail & Electronics',
+    companyId: params.companyId || 'cmp_gbs_01',
     passwordHash: hashPassword(params.password, salt),
     salt,
     isVerified: true,
@@ -677,6 +933,15 @@ export function createStaffMemberOnServer(params: {
     sessionVersion: 1,
     failedLoginAttempts: 0,
     permissionOverrides: params.permissionOverrides || {},
+    branchAssignmentMode:
+      params.branchAssignmentMode ||
+      (assignedBranchIds.length > 1 ? 'multiple' : 'single'),
+    primaryBranchId: params.primaryBranchId || assignedBranchIds[0],
+    primaryBranchCode: params.primaryBranchCode || assignedBranchCodes[0],
+    primaryBranchName: params.primaryBranchName || assignedBranchNames[0],
+    assignedBranchIds,
+    assignedBranchCodes,
+    assignedBranchNames,
     createdByStaffId: params.actorId,
     createdByName: params.actorName,
     joinedAt: nowIso,
@@ -694,7 +959,7 @@ export function createStaffMemberOnServer(params: {
     targetStaffName: stored.name,
     category: 'staff_created',
     action: 'STAFF_MEMBER_CREATED',
-    summary: `Created staff member "${stored.name}" (+91 ${cleanPhone}) with roles [${normalizedRoles.join(', ')}].`,
+    summary: `Created staff member "${stored.name}" (+91 ${cleanPhone}) with roles [${normalizedRoles.join(', ')}] assigned to branch(es): [${assignedBranchCodes.join(', ')}].`,
     ipAddress: params.ipAddress,
   });
 
@@ -716,6 +981,13 @@ export function updateStaffRolesAndPermissionsOnServer(params: {
   designation?: string;
   notes?: string;
   avatarUrl?: string;
+  branchAssignmentMode?: 'single' | 'multiple' | 'all';
+  primaryBranchId?: string;
+  primaryBranchCode?: string;
+  primaryBranchName?: string;
+  assignedBranchIds?: string[];
+  assignedBranchCodes?: string[];
+  assignedBranchNames?: string[];
   ipAddress?: string;
 }): Staff {
   if (!params.actorIsOwner) {
@@ -739,6 +1011,7 @@ export function updateStaffRolesAndPermissionsOnServer(params: {
     target.roles = ['owner'];
     target.role = 'owner';
     target.permissionOverrides = {};
+    target.branchAssignmentMode = 'all';
     return storedUserToStaff(target);
   }
 
@@ -781,6 +1054,44 @@ export function updateStaffRolesAndPermissionsOnServer(params: {
       summary: `Updated granular module/action permissions for ${target.name}.`,
       ipAddress: params.ipAddress,
     });
+  }
+
+  if (params.assignedBranchIds !== undefined) {
+    const cleanBranchIds = params.assignedBranchIds.filter(Boolean);
+    if (cleanBranchIds.length === 0) {
+      throw new Error('Branch assignment is mandatory. Staff must be assigned to at least one active branch.');
+    }
+    const prevBranchCodes = (target.assignedBranchCodes || []).join(', ');
+    target.assignedBranchIds = cleanBranchIds;
+    if (params.assignedBranchCodes && params.assignedBranchCodes.length > 0) {
+      target.assignedBranchCodes = params.assignedBranchCodes;
+    }
+    if (params.assignedBranchNames && params.assignedBranchNames.length > 0) {
+      target.assignedBranchNames = params.assignedBranchNames;
+    }
+    target.branchAssignmentMode =
+      params.branchAssignmentMode || (cleanBranchIds.length > 1 ? 'multiple' : 'single');
+    target.primaryBranchId = params.primaryBranchId || cleanBranchIds[0];
+    target.primaryBranchCode =
+      params.primaryBranchCode || (target.assignedBranchCodes && target.assignedBranchCodes[0]) || 'KAN-001';
+    target.primaryBranchName =
+      params.primaryBranchName || (target.assignedBranchNames && target.assignedBranchNames[0]) || 'Kanpur Main';
+
+    const nextBranchCodes = (target.assignedBranchCodes || []).join(', ');
+    if (prevBranchCodes !== nextBranchCodes) {
+      recordStaffAuditLog({
+        businessId: params.businessId,
+        actorId: params.actorId,
+        actorName: params.actorName,
+        actorRole: 'Owner',
+        targetStaffId: target.staffId || target.id,
+        targetStaffName: target.name,
+        category: 'permission_changed',
+        action: 'STAFF_BRANCH_ASSIGNMENT_UPDATED',
+        summary: `Updated branch assignment for ${target.name}: [${prevBranchCodes || 'None'}] → [${nextBranchCodes}].`,
+        ipAddress: params.ipAddress,
+      });
+    }
   }
 
   if (params.name) target.name = params.name.trim();

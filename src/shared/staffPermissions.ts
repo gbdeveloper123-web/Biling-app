@@ -57,6 +57,35 @@ export type EffectiveModulePermissions = Record<PermissionActionId, boolean>;
 export type EffectivePermissionsMatrix = Record<PermissionModuleId, EffectiveModulePermissions>;
 export type EffectivePermissionMatrix = EffectivePermissionsMatrix;
 
+/**
+ * Tenant-specific configurable role templates map (keyed by StaffRoleId per businessId).
+ * Allows each tenant to customize the default permission matrix for Manager, Cashier,
+ * Accountant, and Inventory Manager while Owner always retains full unrestricted access.
+ */
+export type TenantRolePermissionTemplates = Partial<Record<StaffRoleId, EffectivePermissionsMatrix>>;
+
+/**
+ * Tenant-scoped Role Assignment record stored under /merchants/{businessId}/roleAssignments/{assignmentId}
+ */
+export interface TenantRoleAssignmentRecord {
+  id: string;
+  businessId: string;
+  staffId: string;
+  userId?: string;
+  staffName: string;
+  staffEmail?: string;
+  staffPhone: string;
+  primaryRole: StaffRoleId;
+  roles: StaffRoleId[];
+  isOwner: boolean;
+  branchIds?: string[];
+  permissionOverrides: GranularPermissionOverrides;
+  active: boolean;
+  assignedBy: string;
+  assignedAt: string;
+  updatedAt: string;
+}
+
 export interface RoleDefinition {
   id: StaffRoleId;
   name: string;
@@ -113,21 +142,21 @@ export const PERMISSION_MODULES: ModuleDefinition[] = [
   },
   {
     id: 'billing',
-    name: 'POS / Quick Billing',
+    name: 'POS / Quick Billing (Sales)',
     description: 'Fast counter billing, barcode scanning, payment collection, and receipt printing',
     category: 'Core Operations',
     applicableActions: ['view', 'create', 'edit', 'approve', 'print', 'manage'],
   },
   {
     id: 'invoices',
-    name: 'Invoices & Sales',
+    name: 'Invoices & Sales Register',
     description: 'Tax invoices, bills of supply, quotations, proforma invoices, and cancellations',
     category: 'Core Operations',
     applicableActions: ['view', 'create', 'edit', 'delete', 'cancel', 'export', 'print', 'manage'],
   },
   {
     id: 'purchases',
-    name: 'Purchases & Bills',
+    name: 'Purchases & Inward Bills',
     description: 'Supplier inward bills, stock-in entries, and purchase settlements',
     category: 'Core Operations',
     applicableActions: ['view', 'create', 'edit', 'delete', 'approve', 'cancel', 'export', 'print'],
@@ -169,14 +198,14 @@ export const PERMISSION_MODULES: ModuleDefinition[] = [
   },
   {
     id: 'returns',
-    name: 'Returns',
+    name: 'Returns & Credit Notes',
     description: 'Customer sales returns (Credit Notes) and supplier purchase returns (Debit Notes)',
     category: 'Core Operations',
     applicableActions: ['view', 'create', 'edit', 'approve', 'cancel', 'refund', 'export', 'print'],
   },
   {
     id: 'reports',
-    name: 'Reports & P&L',
+    name: 'Financial Reports & P&L',
     description: 'Profit & Loss statements, sales analytics, inventory valuation, and shift reports',
     category: 'Finance & Compliance',
     applicableActions: ['view', 'export', 'print', 'manage'],
@@ -204,7 +233,7 @@ export const PERMISSION_MODULES: ModuleDefinition[] = [
   },
   {
     id: 'staff',
-    name: 'Staff & Roles',
+    name: 'Staff & Roles (RBAC)',
     description: 'Employee accounts, multi-role assignments, granular permissions, and security audit logs',
     category: 'Tools & Administration',
     applicableActions: ['view', 'create', 'edit', 'delete', 'approve', 'manage'],
@@ -245,23 +274,23 @@ export const PREDEFINED_ROLES: Record<StaffRoleId, RoleDefinition> = {
     highlights: [
       'Complete access to every module & setting',
       'Create, edit, activate, deactivate & remove staff',
-      'Assign multiple roles & customize granular permissions',
-      'Full access to P&L, GST, Subscriptions & Audit Logs',
+      'Configure tenant-wide role permissions & staff overrides',
+      'Full access to P&L, GST Reports, Subscriptions & Audit Logs',
     ],
   },
   manager: {
     id: 'manager',
     name: 'Manager',
     shortLabel: 'Manager',
-    tagline: 'Store Operations, Billing, Sales & Supervision',
+    tagline: 'Store Operations, Sales, Inventory & Supervision',
     description:
-      'Manages daily store operations, POS billing, sales invoices, customer & supplier records, purchases, permitted returns, inventory viewing, and operational reports.',
+      'Manages daily store operations, POS billing, sales invoices, customer & supplier records, purchases, permitted returns, inventory management, and operational reports.',
     badgeColor: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30',
     assignableToStaff: true,
     highlights: [
       'Dashboard, POS Billing & Sales Invoices',
-      'Customers, Suppliers & Purchase Bills',
-      'Sales/Purchase Returns & Inventory Viewing',
+      'Inventory, Customers, Suppliers & Purchase Bills',
+      'Sales/Purchase Returns & Stock Supervision',
       'Operational Reports & Notifications',
     ],
   },
@@ -269,9 +298,9 @@ export const PREDEFINED_ROLES: Record<StaffRoleId, RoleDefinition> = {
     id: 'accountant',
     name: 'Accountant',
     shortLabel: 'Accountant',
-    tagline: 'GST Compliance, Ledgers, Expenses & Financial Reports',
+    tagline: 'GST Reports, Ledgers, Expenses & Financial P&L',
     description:
-      'Handles accounting, Khata ledgers, expenses, GST reports & ITC, Profit & Loss statements, payment settlements, and CA report exports without deleting finalized records.',
+      'Handles accounting, Khata ledgers, expenses, GST reports (GSTR-1, GSTR-3B, ITC), Profit & Loss statements, payment settlements, and CA report exports without deleting finalized records.',
     badgeColor: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
     assignableToStaff: true,
     highlights: [
@@ -354,7 +383,7 @@ function createFullModulePermissions(): EffectiveModulePermissions {
   };
 }
 
-function createEmptyMatrix(): EffectivePermissionsMatrix {
+export function createEmptyMatrix(): EffectivePermissionsMatrix {
   return {
     dashboard: createEmptyModulePermissions(),
     billing: createEmptyModulePermissions(),
@@ -411,10 +440,20 @@ function grantActions(
   }
 }
 
+export function clonePermissionsMatrix(source: EffectivePermissionsMatrix): EffectivePermissionsMatrix {
+  const copy = createEmptyMatrix();
+  for (const mod of PERMISSION_MODULES) {
+    for (const act of mod.applicableActions) {
+      copy[mod.id][act] = Boolean(source?.[mod.id]?.[act]);
+    }
+  }
+  return copy;
+}
+
 /**
- * Returns the default permission matrix for a single predefined role.
+ * Returns the factory default permission matrix for a single predefined role.
  */
-export function getRoleDefaultMatrix(role: StaffRoleId): EffectivePermissionsMatrix {
+export function getFactoryRoleDefaultMatrix(role: StaffRoleId): EffectivePermissionsMatrix {
   if (role === 'owner') {
     return createFullOwnerMatrix();
   }
@@ -426,14 +465,14 @@ export function getRoleDefaultMatrix(role: StaffRoleId): EffectivePermissionsMat
     grantActions(m, 'billing', ['view', 'create', 'edit', 'approve', 'print']);
     grantActions(m, 'invoices', ['view', 'create', 'edit', 'export', 'print']);
     grantActions(m, 'purchases', ['view', 'create', 'edit', 'approve', 'export', 'print']);
-    grantActions(m, 'inventory', ['view', 'export', 'print']);
+    grantActions(m, 'inventory', ['view', 'create', 'edit', 'export', 'print']);
     grantActions(m, 'customers', ['view', 'create', 'edit', 'export']);
     grantActions(m, 'suppliers', ['view', 'create', 'edit', 'export']);
     grantActions(m, 'khata', ['view', 'create', 'edit', 'print']);
     grantActions(m, 'expenses', ['view', 'create', 'edit', 'print']);
     grantActions(m, 'returns', ['view', 'create', 'edit', 'approve', 'refund', 'print']);
     grantActions(m, 'reports', ['view', 'export', 'print']);
-    grantActions(m, 'barcode_manager', ['view', 'print']);
+    grantActions(m, 'barcode_manager', ['view', 'create', 'print']);
     grantActions(m, 'ai_assistant', ['view', 'create']);
     grantActions(m, 'notifications', ['view', 'edit']);
     return m;
@@ -443,6 +482,7 @@ export function getRoleDefaultMatrix(role: StaffRoleId): EffectivePermissionsMat
     grantActions(m, 'dashboard', ['view', 'export']);
     grantActions(m, 'invoices', ['view', 'export', 'print']);
     grantActions(m, 'purchases', ['view', 'export', 'print']);
+    grantActions(m, 'inventory', ['view', 'export']);
     grantActions(m, 'customers', ['view', 'export']);
     grantActions(m, 'suppliers', ['view', 'export']);
     grantActions(m, 'khata', ['view', 'create', 'edit', 'export', 'print']);
@@ -481,6 +521,36 @@ export function getRoleDefaultMatrix(role: StaffRoleId): EffectivePermissionsMat
 }
 
 /**
+ * Returns the tenant's active default permission matrix for a role (falling back to factory defaults).
+ */
+export function getRoleDefaultMatrix(
+  role: StaffRoleId,
+  tenantRoleTemplates?: TenantRolePermissionTemplates
+): EffectivePermissionsMatrix {
+  if (role === 'owner') {
+    return createFullOwnerMatrix();
+  }
+  const customTemplate = tenantRoleTemplates?.[role];
+  if (customTemplate) {
+    return clonePermissionsMatrix(customTemplate);
+  }
+  return getFactoryRoleDefaultMatrix(role);
+}
+
+/**
+ * Generates a complete initial set of role templates for a tenant.
+ */
+export function createDefaultTenantRoleTemplates(): Record<StaffRoleId, EffectivePermissionsMatrix> {
+  return {
+    owner: createFullOwnerMatrix(),
+    manager: getFactoryRoleDefaultMatrix('manager'),
+    accountant: getFactoryRoleDefaultMatrix('accountant'),
+    inventory_manager: getFactoryRoleDefaultMatrix('inventory_manager'),
+    cashier: getFactoryRoleDefaultMatrix('cashier'),
+  };
+}
+
+/**
  * Normalizes a staff member's roles array, ensuring valid roles and fallback to primary role.
  */
 export function normalizeStaffRoles(
@@ -510,16 +580,19 @@ export function normalizeStaffRoles(
 }
 
 /**
- * Combines default permissions from multiple roles (Union of role defaults).
+ * Combines default permissions from multiple roles (Union of role defaults), respecting tenant role templates.
  */
-export function getCombinedRoleDefaults(roles: StaffRoleId[]): EffectivePermissionsMatrix {
+export function getCombinedRoleDefaults(
+  roles: StaffRoleId[],
+  tenantRoleTemplates?: TenantRolePermissionTemplates
+): EffectivePermissionsMatrix {
   if (roles.includes('owner')) {
     return createFullOwnerMatrix();
   }
 
   const combined = createEmptyMatrix();
   for (const role of roles) {
-    const roleMatrix = getRoleDefaultMatrix(role);
+    const roleMatrix = getRoleDefaultMatrix(role, tenantRoleTemplates);
     for (const mod of PERMISSION_MODULES) {
       for (const act of mod.applicableActions) {
         if (roleMatrix[mod.id][act]) {
@@ -536,20 +609,22 @@ export function getCombinedRoleDefaults(roles: StaffRoleId[]): EffectivePermissi
  * - assigned roles (one or multiple)
  * - custom Owner overrides ('allow' | 'deny')
  * - isOwner flag
+ * - optional tenant-specific configurable role templates
  *
  * Owner ALWAYS receives 100% full permissions across every module and action.
  */
 export function calculateEffectivePermissions(
   roles: StaffRoleId[],
   overrides?: GranularPermissionOverrides,
-  isOwner = false
+  isOwner = false,
+  tenantRoleTemplates?: TenantRolePermissionTemplates
 ): EffectivePermissionsMatrix {
   if (isOwner || roles.includes('owner')) {
     return createFullOwnerMatrix();
   }
 
-  // Step 1: Union of all assigned roles' default permissions
-  const matrix = getCombinedRoleDefaults(roles);
+  // Step 1: Union of all assigned roles' default permissions (using tenant's configured role templates)
+  const matrix = getCombinedRoleDefaults(roles, tenantRoleTemplates);
 
   // Step 2: Apply explicit custom overrides ('allow' or 'deny')
   if (overrides) {
@@ -660,11 +735,12 @@ export function matrixToLegacyPermissions(
  */
 export function computeOverridesFromDesiredMatrix(
   roles: StaffRoleId[],
-  desiredMatrix: EffectivePermissionsMatrix
+  desiredMatrix: EffectivePermissionsMatrix,
+  tenantRoleTemplates?: TenantRolePermissionTemplates
 ): GranularPermissionOverrides {
   if (roles.includes('owner')) return {};
 
-  const roleDefaults = getCombinedRoleDefaults(roles);
+  const roleDefaults = getCombinedRoleDefaults(roles, tenantRoleTemplates);
   const overrides: GranularPermissionOverrides = {};
 
   for (const mod of PERMISSION_MODULES) {
@@ -772,8 +848,10 @@ export function mapViewToPermissionModule(view: string): PermissionModuleId | nu
     case 'settings':
       return 'settings';
     case 'cart':
+    case 'orders':
     case 'subscription':
     case 'addons':
+    case 'referrals':
       return 'subscription';
     default:
       return null;

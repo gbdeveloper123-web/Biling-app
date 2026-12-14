@@ -9,6 +9,12 @@ import {
   Calendar,
   Receipt,
   Sparkles,
+  ChevronLeft,
+  ChevronRight,
+  Mail,
+  Phone,
+  Package,
+  CreditCard,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Customer } from '../types';
@@ -22,6 +28,7 @@ import {
   buildDueReminderCandidates,
   loadPartyDueDates,
 } from '../utils/whatsappService';
+import { validateCustomerInput, cleanPhone } from '../shared/validation';
 
 export const CustomersView: React.FC = () => {
   const {
@@ -38,6 +45,7 @@ export const CustomersView: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [mobileProfileCustomer, setMobileProfileCustomer] = useState<Customer | null>(null);
 
   // WhatsApp Modal State
   const [whatsAppModalPayload, setWhatsAppModalPayload] =
@@ -52,6 +60,7 @@ export const CustomersView: React.FC = () => {
   const [address, setAddress] = useState('');
   const [creditLimit, setCreditLimit] = useState<number | ''>(15000);
   const [notes, setNotes] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const customDueDates = useMemo(() => loadPartyDueDates(), [isWhatsAppModalOpen]);
   const dueCandidates = useMemo(() => {
@@ -81,6 +90,7 @@ export const CustomersView: React.FC = () => {
     setAddress('');
     setCreditLimit(15000);
     setNotes('');
+    setFormError(null);
     setIsAddModalOpen(true);
   };
 
@@ -93,30 +103,43 @@ export const CustomersView: React.FC = () => {
     setAddress(c.address || '');
     setCreditLimit(c.creditLimit);
     setNotes(c.notes || '');
+    setFormError(null);
     setIsAddModalOpen(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !phone) return;
+    const validation = validateCustomerInput({
+      name,
+      phone,
+      email,
+      gstin,
+      creditLimit,
+    });
+    if (!validation.valid) {
+      setFormError(validation.firstError || 'Please check the customer details.');
+      return;
+    }
+    setFormError(null);
+    const normalizedPhone = cleanPhone(phone);
 
     if (editingCustomer) {
       updateCustomer(editingCustomer.id, {
-        name,
-        phone,
-        email,
-        gstin,
-        address,
+        name: name.trim(),
+        phone: normalizedPhone,
+        email: email.trim(),
+        gstin: gstin.trim().toUpperCase(),
+        address: address.trim(),
         creditLimit: Number(creditLimit) || 10000,
         notes,
       });
     } else {
       addCustomer({
-        name,
-        phone,
-        email,
-        gstin,
-        address,
+        name: name.trim(),
+        phone: normalizedPhone,
+        email: email.trim(),
+        gstin: gstin.trim().toUpperCase(),
+        address: address.trim(),
         creditLimit: Number(creditLimit) || 10000,
         outstandingBalance: 0,
         totalPurchases: 0,
@@ -181,10 +204,310 @@ export const CustomersView: React.FC = () => {
     setIsWhatsAppModalOpen(true);
   };
 
+  const profileCustomerInvoices = useMemo(() => {
+    if (!mobileProfileCustomer) return [];
+    return invoices.filter(
+      (inv) =>
+        inv.customerId === mobileProfileCustomer.id ||
+        inv.customerPhone === mobileProfileCustomer.phone ||
+        inv.customerName.toLowerCase() === mobileProfileCustomer.name.toLowerCase()
+    );
+  }, [invoices, mobileProfileCustomer]);
+
   return (
     <div className="vy-view-container space-y-4 sm:space-y-6">
+
+      {/* ===================================================================== */}
+      {/* MOBILE-ONLY CUSTOMER DIRECTORY & CUSTOMER PROFILE (Reference Image 2) */}
+      {/* ===================================================================== */}
+      <div className="sm:hidden pb-4">
+        {mobileProfileCustomer ? (
+          /* MOBILE CUSTOMER PROFILE SCREEN (Reference Image 2 Right) */
+          <div className="space-y-3.5 animate-in fade-in duration-150">
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={() => setMobileProfileCustomer(null)}
+                className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#0F172A] dark:text-white cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-full bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-slate-700 flex items-center justify-center shadow-xs">
+                  <ChevronLeft className="w-4 h-4" />
+                </span>
+                <span>Back to Customers</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenEdit(mobileProfileCustomer)}
+                className="px-3 py-1.5 rounded-full bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-[#2563EB] shadow-xs cursor-pointer"
+              >
+                Edit Profile
+              </button>
+            </div>
+
+            {/* Overlapping Circular Avatar + White Identity Card */}
+            <div className="relative pt-9">
+              <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#DCEBFE] to-[#93C5FD] dark:from-blue-900 dark:to-indigo-900 border-4 border-white dark:border-[#1E293B] shadow-md flex items-center justify-center mx-auto -mb-10 relative z-10 text-2xl font-black text-[#1E3A8A] dark:text-white">
+                {mobileProfileCustomer.name.charAt(0).toUpperCase()}
+              </div>
+              <div className="bg-white dark:bg-[#162032] rounded-[22px] pt-12 pb-4 px-4 text-center shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80">
+                <h3 className="text-[17px] font-extrabold text-[#0F172A] dark:text-white tracking-tight">
+                  {mobileProfileCustomer.name}
+                </h3>
+                <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+                  {mobileProfileCustomer.email || `${mobileProfileCustomer.phone}@vyaparrise.in`}
+                </p>
+                <div className="mt-3 flex items-center justify-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] dark:bg-blue-950/60 text-[#2563EB] dark:text-blue-400 text-[10.5px] font-bold">
+                    Purchases: {formatCurrency(mobileProfileCustomer.totalPurchases)}
+                  </span>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold ${
+                      mobileProfileCustomer.outstandingBalance > 0
+                        ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400'
+                        : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    Due: {formatCurrency(mobileProfileCustomer.outstandingBalance)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Personal Details Card */}
+            <div className="bg-white dark:bg-[#162032] rounded-[22px] p-4 shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80 space-y-2.5">
+              <h4 className="text-[13px] font-bold text-[#0F172A] dark:text-white">
+                Personal Details
+              </h4>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-[12px]">
+                <div
+                  onClick={() => handleOpenEdit(mobileProfileCustomer)}
+                  className="py-2.5 flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div>
+                    <p className="font-bold text-[#0F172A] dark:text-white">
+                      {mobileProfileCustomer.name}
+                    </p>
+                    <p className="text-[11.5px] text-[#64748B] dark:text-[#94A3B8] mt-0.5 flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5 text-[#94A3B8]" />
+                      <span>+91 {mobileProfileCustomer.phone}</span>
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#94A3B8]" />
+                </div>
+
+                <div className="py-2.5 flex items-center gap-2.5 text-[#475569] dark:text-slate-300">
+                  <Mail className="w-4 h-4 text-[#94A3B8] shrink-0" />
+                  <span className="truncate">
+                    {mobileProfileCustomer.email || 'No email address added'}
+                  </span>
+                </div>
+
+                <div
+                  onClick={() => handleOpenEdit(mobileProfileCustomer)}
+                  className="py-2.5 flex items-center justify-between gap-2.5 text-[#475569] dark:text-slate-300 cursor-pointer"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <MapPin className="w-4 h-4 text-[#94A3B8] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-[11.5px] text-[#475569] dark:text-slate-300 leading-snug">
+                        {mobileProfileCustomer.address || 'Local Retail Walk-in Customer'}
+                      </p>
+                      {mobileProfileCustomer.gstin && (
+                        <p className="text-[10px] font-mono text-[#2563EB] mt-0.5">
+                          GSTIN: {mobileProfileCustomer.gstin}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" />
+                </div>
+              </div>
+            </div>
+
+            {/* Product Details Card (Reference Image 2 Right bottom) */}
+            <div className="bg-white dark:bg-[#162032] rounded-[22px] p-4 shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-[13px] font-bold text-[#0F172A] dark:text-white">
+                  Product Details
+                </h4>
+                <span className="text-[10.5px] font-semibold text-[#64748B]">
+                  {profileCustomerInvoices.length} Orders
+                </span>
+              </div>
+
+              {profileCustomerInvoices.length === 0 ? (
+                <p className="text-[11.5px] text-[#64748B] py-3 text-center">
+                  No orders recorded for this customer yet.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {profileCustomerInvoices.slice(0, 3).map((inv) => {
+                    const firstItem = inv.items[0];
+                    const totalQty = inv.items.reduce((s, i) => s + i.quantity, 0);
+                    return (
+                      <div
+                        key={inv.id}
+                        className="p-2.5 rounded-2xl bg-[#F8FAFC] dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 space-y-2"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 flex items-center justify-center shrink-0">
+                            <Package className="w-5 h-5 text-[#2563EB]" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1">
+                              <p className="text-[12.5px] font-bold text-[#0F172A] dark:text-white truncate">
+                                {firstItem?.productName || inv.invoiceNo}
+                              </p>
+                              <span className="text-[10px] font-bold text-[#2563EB] shrink-0">
+                                #{inv.invoiceNo}
+                              </span>
+                            </div>
+                            <p className="text-[10.5px] text-[#94A3B8] font-mono">
+                              {formatDate(inv.invoiceDate)}
+                            </p>
+                            <div className="flex items-center justify-between mt-1">
+                              <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] dark:bg-amber-950/60 text-[#D97706] dark:text-amber-300 text-[10px] font-bold">
+                                Quantity: {totalQty}
+                              </span>
+                              <span className="text-[13px] font-extrabold text-[#0F172A] dark:text-white">
+                                {formatCurrency(inv.grandTotal)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-[11px] text-[#64748B]">
+                          <span className="inline-flex items-center gap-1.5 font-medium capitalize">
+                            <CreditCard className="w-3.5 h-3.5 text-[#94A3B8]" />
+                            Paid via {inv.paymentMethod}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-[#94A3B8]" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Bottom Pill Action Buttons */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleOpenCustomerReminder(mobileProfileCustomer)}
+                  className="py-2.5 px-3 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#0F172A] dark:text-white text-[11.5px] font-bold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>WhatsApp Due</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('khata')}
+                  className="py-2.5 px-3 rounded-full bg-[#2563EB] text-white text-[11.5px] font-bold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>Open Khata</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* MOBILE CUSTOMERS DIRECTORY LIST */
+          <div className="space-y-3">
+            {/* Search Pill + Add Customer Circle Button */}
+            <div className="flex items-center gap-2">
+              <div className="vy-mobile-search-pill flex-1">
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search customers by name, phone..."
+                />
+                <button type="button" className="vy-search-circle" aria-label="Search">
+                  <Search className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenAdd}
+                className="w-11 h-11 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow-sm shrink-0 cursor-pointer active:scale-95 transition"
+                title="Add Customer"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Grouped White Card List */}
+            <div className="bg-white dark:bg-[#162032] rounded-[22px] p-3.5 shadow-[0_8px_26px_rgba(15,23,42,0.05)] border border-white/90 dark:border-slate-800/80">
+              <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-100 dark:border-slate-800/80">
+                <span className="text-[12px] font-bold text-[#0F172A] dark:text-white">
+                  All Clients ({filteredCustomers.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('khata')}
+                  className="text-[11px] font-bold text-[#2563EB] cursor-pointer"
+                >
+                  Khata Ledger →
+                </button>
+              </div>
+
+              {filteredCustomers.length === 0 ? (
+                <p className="text-xs text-[#64748B] text-center py-8">
+                  No customers found. Tap + to add a new customer.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {filteredCustomers.map((c) => (
+                    <div
+                      key={c.id}
+                      onClick={() => setMobileProfileCustomer(c)}
+                      className="py-2.5 flex items-center justify-between gap-3 cursor-pointer active:bg-slate-50/80 dark:active:bg-slate-800/40 rounded-xl px-1 transition"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-[#EFF6FF] dark:bg-blue-950/60 text-[#2563EB] dark:text-blue-400 font-extrabold text-sm flex items-center justify-center shrink-0 border border-blue-100 dark:border-blue-900/50">
+                          {c.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-bold text-[#0F172A] dark:text-white truncate">
+                            {c.name}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                            +91 {c.phone} • {c.totalOrdersCount} orders
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 flex items-center gap-2">
+                        <div>
+                          <span
+                            className={`block text-[11.5px] font-extrabold ${
+                              c.outstandingBalance > 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            {c.outstandingBalance > 0
+                              ? `${formatCurrency(c.outstandingBalance)} Due`
+                              : 'Settled'}
+                          </span>
+                          <span className="block text-[10px] text-[#94A3B8]">
+                            Total: {formatCurrency(c.totalPurchases)}
+                          </span>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[#94A3B8]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="hidden sm:flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Users className="w-5 sm:w-6 h-5 sm:h-6 text-[#0984E3]" />
@@ -208,7 +531,7 @@ export const CustomersView: React.FC = () => {
       </div>
 
       {/* Search Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs flex items-center justify-between">
+      <div className="hidden sm:flex p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs items-center justify-between">
         <div className="relative w-full max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -224,8 +547,8 @@ export const CustomersView: React.FC = () => {
         </span>
       </div>
 
-      {/* Customer Grid Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {/* Customer Grid Cards (Desktop) */}
+      <div className="hidden sm:grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredCustomers.map((c) => {
           const candidate = dueCandidates.find(
             (dc) => dc.partyType === 'customer' && dc.id === c.id
@@ -335,6 +658,12 @@ export const CustomersView: React.FC = () => {
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               {editingCustomer ? 'Edit Customer' : 'Add New Customer'}
             </h3>
+
+            {formError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-bold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>

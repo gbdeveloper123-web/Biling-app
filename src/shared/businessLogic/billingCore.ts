@@ -42,7 +42,15 @@ export function computeLineItem(input: LineItemInput): ComputedLineItem {
   }
 
   const netAfterItemDiscount = Math.max(0, roundMoney(grossAmount - discountAmount));
-  const gstRate = Math.max(0, input.gstRate || 0);
+  const regType = input.gstRegistrationType || 'regular';
+  const isExemptItem =
+    input.taxCategory === 'exempt' ||
+    input.taxCategory === 'nil_rated' ||
+    input.taxCategory === 'non_gst';
+  const gstRate =
+    regType === 'unregistered' || regType === 'composition' || isExemptItem
+      ? 0
+      : Math.max(0, input.gstRate || 0);
   const isInterState = !!input.isInterState;
   const isInclusive = input.taxMode === 'inclusive';
 
@@ -98,6 +106,7 @@ export function computeLineItem(input: LineItemInput): ComputedLineItem {
 export function calculateBill(input: BillCalculationInput): BillCalculationResult {
   const isInterState = !!input.isInterState;
   const taxMode: 'exclusive' | 'inclusive' = input.taxMode || 'exclusive';
+  const gstRegistrationType = input.gstRegistrationType || 'regular';
   const roundOffEnabled = !!input.roundOffEnabled;
 
   // 1. Compute each line item with item-level discount
@@ -108,8 +117,11 @@ export function calculateBill(input: BillCalculationInput): BillCalculationResul
       discountMode: item.discountMode,
       discountValue: item.discountValue,
       gstRate: item.gstRate,
+      supplyNature: item.supplyNature,
+      taxCategory: item.taxCategory,
       isInterState,
       taxMode,
+      gstRegistrationType,
     });
 
     return {
@@ -118,6 +130,8 @@ export function calculateBill(input: BillCalculationInput): BillCalculationResul
       productName: item.productName,
       sku: item.sku || '',
       hsn: item.hsn || '',
+      supplyNature: item.supplyNature,
+      taxCategory: item.taxCategory,
       quantity: item.quantity,
       unit: item.unit || 'PCS',
       price: item.unitPrice,
@@ -216,6 +230,8 @@ export function calculateBill(input: BillCalculationInput): BillCalculationResul
       productName: item.productName,
       sku: item.sku,
       hsn: item.hsn,
+      supplyNature: item.supplyNature,
+      taxCategory: item.taxCategory,
       quantity: item.quantity,
       unit: item.unit,
       price: item.price,

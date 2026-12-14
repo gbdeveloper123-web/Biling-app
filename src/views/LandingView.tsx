@@ -41,6 +41,8 @@ import {
 import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../components/VyapariseLogo';
 import { celebrateTaskCompletion, playClickSound } from '../utils/motion';
 import { IndustryGuideModal, IndustryKey } from '../components/IndustryGuideModal';
+import { LegalPoliciesView } from './LegalPoliciesView';
+import { LegalPolicyId } from '../data/legalPoliciesData';
 
 interface LandingViewProps {
   onLogin: () => void;
@@ -56,6 +58,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
   const [solutionsDropdownOpen, setSolutionsDropdownOpen] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [selectedIndustryGuide, setSelectedIndustryGuide] = useState<IndustryKey | null>(null);
+  const [selectedLegalPolicy, setSelectedLegalPolicy] = useState<LegalPolicyId | null>(null);
 
   // Re-triggerable Scroll Reveal for sections & cards
   useEffect(() => {
@@ -681,17 +684,20 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
               {/* Device Container Frame */}
               <div className="w-full rounded-2xl bg-white border border-[#DFE6E9] shadow-lg overflow-hidden flex flex-col">
                 {/* Window Title Bar */}
-                <div className="h-8 bg-[#F0F4F8] px-3.5 flex items-center justify-between border-b border-[#DFE6E9] shrink-0">
+                <div className="h-9 bg-[#F0F4F8] px-3.5 flex items-center justify-between border-b border-[#DFE6E9] shrink-0">
                   <div className="flex items-center gap-1.5">
                     <div className="w-2.5 h-2.5 rounded-full bg-[#FF5F56]" />
                     <div className="w-2.5 h-2.5 rounded-full bg-[#FFBD2E]" />
                     <div className="w-2.5 h-2.5 rounded-full bg-[#27C93F]" />
                   </div>
-                  <div className="text-[10px] font-mono text-[#0984E3] flex items-center gap-1.5 bg-white border border-[#DFE6E9] px-2.5 py-0.5 rounded shadow-2xs">
+                  <div className="text-[10px] font-mono text-[#0984E3] hidden sm:flex items-center gap-1.5 bg-white border border-[#DFE6E9] px-2.5 py-0.5 rounded shadow-2xs">
                     <Lock className="w-2.5 h-2.5 text-[#00CEC9]" />
                     <span>app.vyaparise.in/dashboard</span>
                   </div>
-                  <div className="text-[9px] text-[#0984E3] font-bold">LIVE WORKSPACE</div>
+                  <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>Live POS Terminal</span>
+                  </div>
                 </div>
 
                 {/* Simulated Software Dashboard Interface */}
@@ -2006,18 +2012,108 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
             </div>
 
             <div>
-              <p className="text-xs font-bold text-[#1E272E] uppercase tracking-wider mb-3">Account</p>
+              <p className="text-xs font-bold text-[#1E272E] uppercase tracking-wider mb-3">Account &amp; Legal</p>
               <ul className="text-xs text-[#636E72] space-y-2 font-medium">
                 <li><button onClick={onLogin} className="hover:text-[#0984E3] transition cursor-pointer">Login to Workspace</button></li>
                 <li><button onClick={onSignUp} className="hover:text-[#0984E3] transition cursor-pointer">Create New Account</button></li>
-                <li><button onClick={() => scrollToSection('faq')} className="hover:text-[#0984E3] transition cursor-pointer">Support & FAQ</button></li>
+                <li>
+                  <a
+                    href="/legal/terms-and-conditions"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.history.pushState({}, '', '/legal/terms-and-conditions');
+                      window.dispatchEvent(new PopStateEvent('popstate'));
+                    }}
+                    className="hover:text-[#0984E3] transition cursor-pointer font-bold text-[#0984E3]"
+                  >
+                    01. Terms &amp; Conditions
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/legal/privacy-policy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.history.pushState({}, '', '/legal/privacy-policy');
+                      window.dispatchEvent(new PopStateEvent('popstate'));
+                    }}
+                    className="hover:text-[#0984E3] transition cursor-pointer"
+                  >
+                    02. Privacy Policy
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/legal/subscription-payment-policy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.history.pushState({}, '', '/legal/subscription-payment-policy');
+                      window.dispatchEvent(new PopStateEvent('popstate'));
+                    }}
+                    className="hover:text-[#0984E3] transition cursor-pointer"
+                  >
+                    03. Subscription &amp; Payment Policy
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/legal/cancellation-refund-policy"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.history.pushState({}, '', '/legal/cancellation-refund-policy');
+                      window.dispatchEvent(new PopStateEvent('popstate'));
+                    }}
+                    className="hover:text-[#0984E3] transition cursor-pointer"
+                  >
+                    04. Cancellation &amp; Refund Policy
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/legal"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      window.history.pushState({}, '', '/legal');
+                      window.dispatchEvent(new PopStateEvent('popstate'));
+                    }}
+                    className="hover:text-[#0984E3] transition cursor-pointer font-semibold"
+                  >
+                    All 11 Legal Policies Framework
+                  </a>
+                </li>
               </ul>
             </div>
           </div>
 
           <div className="pt-6 border-t border-[#DFE6E9] flex flex-col sm:flex-row justify-between items-center text-xs text-[#636E72] gap-4">
             <p>© 2026 VYAPARRISE. Powered by GOLDEN BAZAAR. All rights reserved.</p>
-            <p className="font-semibold text-[#0984E3]">Made for Indian Businesses</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="/legal/terms-and-conditions"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, '', '/legal/terms-and-conditions');
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }}
+                className="font-semibold text-[#0984E3] hover:underline cursor-pointer"
+              >
+                Terms &amp; Conditions (Policy 01)
+              </a>
+              <span>•</span>
+              <a
+                href="/legal"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, '', '/legal');
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }}
+                className="font-semibold text-[#0984E3] hover:underline cursor-pointer"
+              >
+                Legal Policies (01–11)
+              </a>
+              <span>•</span>
+              <p className="font-semibold text-[#0984E3]">Made for Indian Businesses</p>
+            </div>
           </div>
         </div>
       </footer>
@@ -2045,6 +2141,17 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
             setSelectedIndustryGuide(null);
             onSignUp();
           }}
+        />
+      )}
+
+      {/* Full 11-Document Bilingual Legal Policies Reader Modal */}
+      {selectedLegalPolicy && (
+        <LegalPoliciesView
+          initialPolicyId={selectedLegalPolicy}
+          initialLanguage={language}
+          isModal={true}
+          onBack={() => setSelectedLegalPolicy(null)}
+          backLabel={language === 'hi' ? 'मुख्य पृष्ठ पर वापस जाएं' : 'Back to Landing Page'}
         />
       )}
     </div>

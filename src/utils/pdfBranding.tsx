@@ -109,18 +109,429 @@ export const VyaparisePdfFooter: React.FC<{ className?: string }> = ({ className
   );
 };
 
+export const GOLDEN_BAZAAR_ISSUER_DETAILS = {
+  supplierName: 'GOLDEN BAZAAR',
+  legalTradeName: 'GOLDEN BAZAAR (Registered GST Trade Name)',
+  brandPlatform: 'VYAPARRISE Software Subscription & SaaS Services',
+  gstin: '09MSHPK3722J1Z9',
+  state: 'Uttar Pradesh',
+  stateCode: '09',
+  registeredAddress: 'Golden Bazaar Commercial Hub, Sector 18, Noida, Uttar Pradesh - 201301',
+  supportEmail: 'billing@goldenbazaar.in',
+  natureOfSupply: 'Software Subscription / SaaS Services',
+  sacCode: '997331',
+  sacDescription: 'Licensing services for the right to use computer software and databases',
+  gstRatePercent: 18,
+};
+
+export interface GoldenBazaarLineItem {
+  description: string;
+  sacCode: string;
+  quantity: number;
+  unit: string;
+  taxableValue: number;
+  cgstRate: number;
+  cgstAmount: number;
+  sgstRate: number;
+  sgstAmount: number;
+  igstRate: number;
+  igstAmount: number;
+  totalAmount: number;
+}
+
+export function calculateGoldenBazaarGstBreakdown(
+  taxableAmount: number,
+  customerStateCode?: string,
+  customerState?: string
+) {
+  const cleanCode = String(customerStateCode || '').trim().padStart(2, '0');
+  const cleanState = String(customerState || '').trim().toLowerCase();
+  const isIntraStateUp =
+    cleanCode === '09' || cleanState === 'uttar pradesh' || cleanState.includes('uttar pradesh');
+
+  const safeTaxable = Math.round(Math.max(0, Number(taxableAmount) || 0) * 100) / 100;
+  const cgstRate = isIntraStateUp ? 9 : 0;
+  const sgstRate = isIntraStateUp ? 9 : 0;
+  const igstRate = isIntraStateUp ? 0 : 18;
+
+  const cgstAmount = isIntraStateUp ? Math.round(safeTaxable * 0.09 * 100) / 100 : 0;
+  const sgstAmount = isIntraStateUp ? Math.round(safeTaxable * 0.09 * 100) / 100 : 0;
+  const igstAmount = isIntraStateUp ? 0 : Math.round(safeTaxable * 0.18 * 100) / 100;
+  const totalGst = Math.round((cgstAmount + sgstAmount + igstAmount) * 100) / 100;
+  const grandTotal = Math.round((safeTaxable + totalGst) * 100) / 100;
+
+  return {
+    isIntraStateUp,
+    placeOfSupplyState: isIntraStateUp ? 'Uttar Pradesh' : customerState || 'Other State',
+    placeOfSupplyCode: isIntraStateUp ? '09' : cleanCode !== '00' ? cleanCode : '27',
+    cgstRate,
+    sgstRate,
+    igstRate,
+    taxableValue: safeTaxable,
+    cgstAmount,
+    sgstAmount,
+    igstAmount,
+    totalGst,
+    grandTotal,
+  };
+}
+
 /**
- * Generates a standalone printable Subscription / Add-on Payment Receipt PDF HTML document
+ * Generates an official GOLDEN BAZAAR – VYAPARRISE Subscription & Paid Add-on GST Tax Invoice HTML document
+ * (SAC 997331, GSTIN 09MSHPK3722J1Z9, State: Uttar Pradesh 09, 18% GST: UP -> CGST 9% + SGST 9%, Other State -> IGST 18%).
+ * Strictly separate from the merchant's own retail customer invoices.
+ */
+export function generateGoldenBazaarTaxInvoicePdfHtml(
+  payload: {
+    invoiceNumber: string;
+    orderId?: string;
+    invoiceDate: string;
+    paymentStatus: string;
+    paymentMethod: string;
+    transactionRef?: string;
+    customerName: string;
+    customerBusinessName?: string;
+    customerAddress?: string;
+    customerState?: string;
+    customerStateCode?: string;
+    customerGstin?: string;
+    customerPhone?: string;
+    customerEmail?: string;
+    couponCode?: string;
+    couponDiscount?: number;
+    items: Array<{
+      name: string;
+      itemType?: string;
+      quantity?: number;
+      unit?: string;
+      taxableValue: number;
+    }>;
+  },
+  business: Business
+): string {
+  const normalizedStatus = (payload.paymentStatus || '').toLowerCase();
+  const isVerifiedPaid =
+    normalizedStatus === 'paid' ||
+    normalizedStatus === 'successful' ||
+    normalizedStatus === 'success' ||
+    normalizedStatus === 'confirmed';
+
+  if (!isVerifiedPaid) {
+    throw new Error(
+      'GOLDEN BAZAAR Tax Invoice can only be generated after verified payment. Failed or pending payments cannot generate a paid Tax Invoice.'
+    );
+  }
+
+  const custStateCode = payload.customerStateCode || business.stateCode || '27';
+  const custStateName = payload.customerState || business.state || 'Maharashtra';
+  const custGstin = payload.customerGstin || business.gstin || '';
+  const custAddress =
+    payload.customerAddress ||
+    `${business.address || ''}${business.city ? `, ${business.city}` : ''}${
+      business.state ? `, ${business.state}` : ''
+    } ${business.pinCode ? `- ${business.pinCode}` : ''}`.trim();
+
+  const lineItems: GoldenBazaarLineItem[] = (payload.items || []).map((raw) => {
+    const qty = Math.max(1, Number(raw.quantity) || 1);
+    const isSub =
+      raw.itemType === 'subscription_plan' ||
+      raw.name.toLowerCase().includes('plan') ||
+      raw.name.toLowerCase().includes('subscription');
+    const isExtraInvoicePack =
+      raw.name.toLowerCase().includes('invoice pack') || raw.itemType === 'extra_invoice_pack';
+    const isBranch =
+      raw.name.toLowerCase().includes('branch') || raw.itemType === 'additional_branch';
+
+    const unitLabel =
+      raw.unit ||
+      (isSub
+        ? 'Subscription'
+        : isExtraInvoicePack
+        ? 'Pack (+100 Invoices)'
+        : isBranch
+        ? 'Branch Add-on'
+        : 'Add-on Unit');
+
+    const desc = isSub
+      ? `VYAPARRISE Software Subscription — ${raw.name}`
+      : `VYAPARRISE SaaS Add-on — ${raw.name}`;
+
+    const gstCalc = calculateGoldenBazaarGstBreakdown(
+      raw.taxableValue,
+      custStateCode,
+      custStateName
+    );
+
+    return {
+      description: desc,
+      sacCode: GOLDEN_BAZAAR_ISSUER_DETAILS.sacCode,
+      quantity: qty,
+      unit: unitLabel,
+      taxableValue: gstCalc.taxableValue,
+      cgstRate: gstCalc.cgstRate,
+      cgstAmount: gstCalc.cgstAmount,
+      sgstRate: gstCalc.sgstRate,
+      sgstAmount: gstCalc.sgstAmount,
+      igstRate: gstCalc.igstRate,
+      igstAmount: gstCalc.igstAmount,
+      totalAmount: gstCalc.grandTotal,
+    };
+  });
+
+  const totalTaxable =
+    Math.round(lineItems.reduce((s, i) => s + i.taxableValue, 0) * 100) / 100;
+  const overallGst = calculateGoldenBazaarGstBreakdown(
+    totalTaxable,
+    custStateCode,
+    custStateName
+  );
+
+  const seqInvoiceNo = payload.invoiceNumber.startsWith('GB/')
+    ? payload.invoiceNumber
+    : `GB/VY/2026-27/${payload.invoiceNumber.replace(/[^0-9A-Z]/gi, '').slice(-6).toUpperCase()}`;
+
+  const rowsHtml = lineItems
+    .map(
+      (item, idx) => `
+      <tr>
+        <td style="text-align:center;">${idx + 1}</td>
+        <td>
+          <strong>${item.description}</strong>
+          <div style="font-size:10px;color:#64748b;margin-top:2px;">
+            Licensing services for the right to use computer software &amp; databases
+          </div>
+        </td>
+        <td style="text-align:center;font-family:monospace;font-weight:700;">${item.sacCode}</td>
+        <td style="text-align:center;">${item.quantity}</td>
+        <td style="text-align:center;">${item.unit}</td>
+        <td style="text-align:right;font-family:monospace;">${formatCurrency(item.taxableValue)}</td>
+        ${
+          overallGst.isIntraStateUp
+            ? `<td style="text-align:right;font-family:monospace;">${formatCurrency(item.cgstAmount)}<div style="font-size:9px;color:#64748b;">(9%)</div></td>
+               <td style="text-align:right;font-family:monospace;">${formatCurrency(item.sgstAmount)}<div style="font-size:9px;color:#64748b;">(9%)</div></td>`
+            : `<td style="text-align:right;font-family:monospace;">${formatCurrency(item.igstAmount)}<div style="font-size:9px;color:#64748b;">(18%)</div></td>`
+        }
+        <td style="text-align:right;font-family:monospace;font-weight:800;">${formatCurrency(item.totalAmount)}</td>
+      </tr>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>GOLDEN_BAZAAR_Tax_Invoice_${seqInvoiceNo.replace(/\//g, '_')}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; margin: 0; padding: 26px; font-size: 11.5px; line-height: 1.45; }
+    .card { border: 2px solid #0f172a; border-radius: 12px; padding: 24px; max-width: 820px; margin: 0 auto; background: #ffffff; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0984E3; padding-bottom: 14px; margin-bottom: 16px; }
+    .supplier-title { font-size: 21px; font-weight: 900; color: #0984E3; letter-spacing: 0.02em; text-transform: uppercase; }
+    .supplier-sub { font-size: 11px; font-weight: 700; color: #1e293b; margin-top: 2px; }
+    .badge { background: #0984E3; color: #fff; font-weight: 900; padding: 5px 12px; border-radius: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; display: inline-block; }
+    .paid-stamp { background: #16a34a; color: #fff; font-weight: 800; padding: 3px 8px; border-radius: 4px; font-size: 9.5px; text-transform: uppercase; margin-left: 6px; }
+    .party-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; margin: 14px 0; }
+    th { background: #0f172a; color: #ffffff; font-size: 9.5px; text-transform: uppercase; padding: 8px 6px; text-align: left; letter-spacing: 0.03em; }
+    td { padding: 8px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    .totals-wrap { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-top: 14px; }
+    .totals-box { width: 320px; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; background: #f8fafc; }
+    .totals-row { display: flex; justify-content: space-between; padding: 4px 0; font-variant-numeric: tabular-nums; }
+    .grand-row { border-top: 2px solid #0984E3; margin-top: 6px; padding-top: 8px; font-size: 14px; font-weight: 900; color: #0984E3; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div>
+        <div class="supplier-title">${GOLDEN_BAZAAR_ISSUER_DETAILS.supplierName}</div>
+        <div class="supplier-sub">${GOLDEN_BAZAAR_ISSUER_DETAILS.legalTradeName} • Official Issuer of VYAPARRISE</div>
+        <div style="font-size:11px;color:#475569;margin-top:4px;">${GOLDEN_BAZAAR_ISSUER_DETAILS.registeredAddress}</div>
+        <div style="font-size:11px;color:#0f172a;margin-top:4px;">
+          <strong>Supplier GSTIN:</strong> <span style="font-family:monospace;font-weight:900;">${GOLDEN_BAZAAR_ISSUER_DETAILS.gstin}</span>
+          &nbsp;|&nbsp; <strong>State:</strong> ${GOLDEN_BAZAAR_ISSUER_DETAILS.state} (State Code: ${GOLDEN_BAZAAR_ISSUER_DETAILS.stateCode})
+        </div>
+        <div style="font-size:10.5px;color:#0984E3;font-weight:700;margin-top:2px;">
+          Nature of Supply: ${GOLDEN_BAZAAR_ISSUER_DETAILS.natureOfSupply} &nbsp;|&nbsp; SAC: ${GOLDEN_BAZAAR_ISSUER_DETAILS.sacCode}
+        </div>
+      </div>
+      <div style="text-align:right;">
+        <div>
+          <span class="badge">TAX INVOICE</span>
+          <span class="paid-stamp">VERIFIED PAID</span>
+        </div>
+        <div style="margin-top:8px;font-family:monospace;font-size:12px;"><strong>Invoice No:</strong> ${seqInvoiceNo}</div>
+        ${payload.orderId ? `<div style="font-family:monospace;font-size:11px;color:#475569;"><strong>Order ID:</strong> #${payload.orderId}</div>` : ''}
+        <div style="font-size:11px;"><strong>Invoice Date:</strong> ${formatDate(payload.invoiceDate, true)}</div>
+        <div style="font-size:11px;"><strong>Place of Supply:</strong> ${overallGst.placeOfSupplyState} (${overallGst.placeOfSupplyCode})</div>
+      </div>
+    </div>
+
+    <div class="party-grid">
+      <div style="border-right:1px solid #cbd5e1;padding-right:12px;">
+        <div style="font-size:10px;font-weight:800;color:#0984E3;text-transform:uppercase;">Supplier (Issued By)</div>
+        <div style="font-size:13px;font-weight:800;margin-top:2px;">${GOLDEN_BAZAAR_ISSUER_DETAILS.supplierName}</div>
+        <div style="font-size:11px;color:#475569;">${GOLDEN_BAZAAR_ISSUER_DETAILS.registeredAddress}</div>
+        <div style="font-size:11px;margin-top:3px;"><strong>GSTIN:</strong> <span style="font-family:monospace;">${GOLDEN_BAZAAR_ISSUER_DETAILS.gstin}</span></div>
+        <div style="font-size:11px;"><strong>State:</strong> Uttar Pradesh (Code: 09)</div>
+      </div>
+      <div style="padding-left:4px;">
+        <div style="font-size:10px;font-weight:800;color:#0984E3;text-transform:uppercase;">Billed To (Customer / Subscriber)</div>
+        <div style="font-size:13px;font-weight:800;margin-top:2px;">${payload.customerBusinessName || business.name || payload.customerName}</div>
+        <div style="font-size:11px;color:#334155;">Attn: ${payload.customerName || business.ownerName}</div>
+        ${custAddress ? `<div style="font-size:11px;color:#475569;">${custAddress}</div>` : ''}
+        <div style="font-size:11px;margin-top:3px;">
+          <strong>Customer GSTIN:</strong> <span style="font-family:monospace;">${custGstin || 'Unregistered (B2C)'}</span>
+        </div>
+        <div style="font-size:11px;">
+          <strong>Place of Supply State:</strong> ${overallGst.placeOfSupplyState} (State Code: ${overallGst.placeOfSupplyCode})
+        </div>
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="text-align:center;width:28px;">#</th>
+          <th>Item Description (Nature of Supply: SaaS / Software Subscription)</th>
+          <th style="text-align:center;">SAC</th>
+          <th style="text-align:center;">Qty</th>
+          <th style="text-align:center;">Unit</th>
+          <th style="text-align:right;">Taxable Value</th>
+          ${
+            overallGst.isIntraStateUp
+              ? `<th style="text-align:right;">CGST (9%)</th>
+                 <th style="text-align:right;">SGST (9%)</th>`
+              : `<th style="text-align:right;">IGST (18%)</th>`
+          }
+          <th style="text-align:right;">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <div style="flex:1;space-y:8px;">
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;">
+          <div style="font-size:10px;font-weight:800;color:#0984E3;text-transform:uppercase;">Total Amount in Words</div>
+          <div style="font-size:11.5px;font-weight:700;color:#0f172a;margin-top:2px;font-style:italic;">
+            ${numberToIndianWords(overallGst.grandTotal)}
+          </div>
+        </div>
+        <div style="margin-top:10px;font-size:10.5px;color:#475569;line-height:1.5;">
+          <div><strong>Payment Mode:</strong> ${(payload.paymentMethod || 'UPI').toUpperCase()} &nbsp;|&nbsp; <strong>Txn Ref:</strong> <span style="font-family:monospace;">${payload.transactionRef || 'VERIFIED'}</span></div>
+          <div><strong>Tax Classification Note:</strong> SAC 997331 — Licensing services for the right to use computer software and databases (${
+            overallGst.isIntraStateUp
+              ? 'Intra-State Uttar Pradesh Supply: CGST 9% + SGST 9% = 18%'
+              : 'Inter-State Supply: IGST 18%'
+          }).</div>
+        </div>
+      </div>
+
+      <div class="totals-box">
+        <div class="totals-row">
+          <span>Taxable Value (Before GST):</span>
+          <strong style="font-family:monospace;">${formatCurrency(overallGst.taxableValue)}</strong>
+        </div>
+        ${
+          payload.couponDiscount && payload.couponDiscount > 0
+            ? `<div class="totals-row" style="color:#16a34a;">
+                 <span>Coupon Discount ${payload.couponCode ? `(${payload.couponCode})` : ''}:</span>
+                 <strong style="font-family:monospace;">-${formatCurrency(payload.couponDiscount)}</strong>
+               </div>`
+            : ''
+        }
+        ${
+          overallGst.isIntraStateUp
+            ? `<div class="totals-row">
+                 <span>CGST @ 9% (UP Intra-State):</span>
+                 <strong style="font-family:monospace;">${formatCurrency(overallGst.cgstAmount)}</strong>
+               </div>
+               <div class="totals-row">
+                 <span>SGST @ 9% (UP Intra-State):</span>
+                 <strong style="font-family:monospace;">${formatCurrency(overallGst.sgstAmount)}</strong>
+               </div>`
+            : `<div class="totals-row">
+                 <span>IGST @ 18% (Inter-State):</span>
+                 <strong style="font-family:monospace;">${formatCurrency(overallGst.igstAmount)}</strong>
+               </div>`
+        }
+        <div class="totals-row grand-row">
+          <span>TOTAL INVOICE VALUE:</span>
+          <span style="font-family:monospace;">${formatCurrency(overallGst.grandTotal)}</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:18px;padding-top:12px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;align-items:flex-end;font-size:10.5px;color:#475569;">
+      <div>
+        <strong>Terms &amp; Declaration:</strong><br/>
+        1. This is a computer-generated GST Tax Invoice issued by <strong>GOLDEN BAZAAR</strong> (GSTIN: 09MSHPK3722J1Z9).<br/>
+        2. Separate from merchant retail customer sales invoices. Subject to Uttar Pradesh jurisdiction.
+      </div>
+      <div style="text-align:right;color:#0f172a;">
+        <strong>For GOLDEN BAZAAR</strong><br/><br/>
+        Authorized Signatory
+      </div>
+    </div>
+
+    ${getVyaparisePdfFooterHtml()}
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Generates a standalone printable Subscription / Add-on Payment Receipt or GOLDEN BAZAAR GST Tax Invoice PDF HTML document
  * for the Payment History page with consistent VYAPARRISE + Powered by GOLDEN BAZAAR branding.
  */
 export function generateSubscriptionPaymentReceiptPdfHtml(
   payment: SubscriptionPaymentEntry,
   business: Business
 ): string {
+  const isPaid =
+    payment.status === 'paid' || payment.status === 'successful' || payment.status === 'success';
+
+  if (isPaid) {
+    const gross = Number(payment.amount) || 0;
+    const taxable = Math.round((gross / 1.18) * 100) / 100;
+    return generateGoldenBazaarTaxInvoicePdfHtml(
+      {
+        invoiceNumber:
+          payment.invoiceNumber || payment.invoiceRef || payment.orderNumber || payment.id,
+        orderId: payment.orderNumber || payment.id,
+        invoiceDate: payment.date || payment.paidAt || new Date().toISOString(),
+        paymentStatus: 'Paid',
+        paymentMethod: payment.paymentMethod || 'UPI',
+        transactionRef: payment.transactionId || payment.transactionRef || payment.id,
+        customerName: business.ownerName || business.name,
+        customerBusinessName: business.name,
+        customerAddress: `${business.address}, ${business.city}, ${business.state} - ${business.pinCode}`,
+        customerState: business.state,
+        customerStateCode: business.stateCode,
+        customerGstin: business.gstin,
+        customerPhone: business.phone,
+        customerEmail: business.email,
+        items: [
+          {
+            name: payment.itemName || payment.description || 'VYAPARRISE Software Subscription',
+            itemType: payment.type || payment.itemType || 'subscription_plan',
+            quantity: 1,
+            unit:
+              (payment.type || payment.itemType) === 'subscription_plan'
+                ? 'Subscription'
+                : 'Add-on',
+            taxableValue: taxable,
+          },
+        ],
+      },
+      business
+    );
+  }
+
   const statusColor =
-    payment.status === 'paid' || payment.status === 'successful' || payment.status === 'success'
-      ? '#16a34a'
-      : payment.status === 'refunded'
+    payment.status === 'refunded'
       ? '#0284c7'
       : payment.status === 'pending'
       ? '#d97706'
@@ -134,15 +545,13 @@ export function generateSubscriptionPaymentReceiptPdfHtml(
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Subscription_Receipt_${receiptRef}</title>
+  <title>Payment_Status_${receiptRef}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; margin: 0; padding: 28px; font-size: 12px; }
     .card { border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 24px; max-width: 720px; margin: 0 auto; background: #ffffff; }
     .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0984E3; padding-bottom: 14px; margin-bottom: 16px; }
     .biz-name { font-size: 18px; font-weight: 800; color: #0984E3; text-transform: uppercase; }
     .badge { background: ${statusColor}; color: #fff; font-weight: 800; padding: 4px 10px; border-radius: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; display: inline-block; }
-    .amount-box { background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 14px; text-align: center; margin: 16px 0; }
-    .amount-val { font-size: 24px; font-weight: 900; color: #0f172a; font-family: monospace; }
     table { width: 100%; border-collapse: collapse; margin: 14px 0; }
     td { padding: 8px 6px; border-bottom: 1px solid #e2e8f0; }
     .label { color: #64748b; font-weight: 600; width: 42%; }
@@ -153,59 +562,21 @@ export function generateSubscriptionPaymentReceiptPdfHtml(
   <div class="card">
     <div class="header">
       <div>
-        ${getBusinessHeaderLogoHtml(business)}
-        <div class="biz-name">${business.name}</div>
-        <div style="font-size:11px;color:#475569;">${business.address}, ${business.city}, ${business.state} - ${business.pinCode}</div>
-        <div style="font-size:11px;color:#475569;"><strong>GSTIN:</strong> ${business.gstin || 'N/A'} | <strong>Phone:</strong> ${business.phone}</div>
+        <div class="biz-name">GOLDEN BAZAAR — VYAPARRISE</div>
+        <div style="font-size:11px;color:#475569;">GSTIN: 09MSHPK3722J1Z9 | State: Uttar Pradesh (09)</div>
       </div>
       <div style="text-align:right;">
-        <div class="badge">${payment.status.toUpperCase()} RECEIPT</div>
-        <div style="margin-top:6px;font-family:monospace;font-size:11px;"><strong>Receipt #:</strong> ${receiptRef}</div>
+        <div class="badge">${payment.status.toUpperCase()} ACKNOWLEDGEMENT (NOT A TAX INVOICE)</div>
+        <div style="margin-top:6px;font-family:monospace;font-size:11px;"><strong>Ref #:</strong> ${receiptRef}</div>
         <div style="font-size:11px;"><strong>Date:</strong> ${formatDate(paidDate, true)}</div>
       </div>
     </div>
-
-    <div class="amount-box">
-      <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#475569;margin-bottom:3px;">
-        Subscription &amp; Add-on Transaction Amount
-      </div>
-      <div class="amount-val">${formatCurrency(payment.amount)}</div>
-      <div style="font-size:10.5px;color:#475569;margin-top:3px;font-style:italic;">
-        ${numberToIndianWords(payment.amount)}
-      </div>
-    </div>
-
     <table>
-      <tr>
-        <td class="label">Transaction / Reference ID</td>
-        <td class="val" style="font-family:monospace;">${payment.transactionId || payment.transactionRef || payment.id}</td>
-      </tr>
-      <tr>
-        <td class="label">Plan / Add-on Purchased</td>
-        <td class="val">${payment.itemName || payment.description}</td>
-      </tr>
-      <tr>
-        <td class="label">Category</td>
-        <td class="val" style="text-transform:uppercase;">${itemCategory}</td>
-      </tr>
-      <tr>
-        <td class="label">Billing Cycle</td>
-        <td class="val" style="text-transform:uppercase;">${
-          payment.billingPeriod === 'yearly'
-            ? 'YEARLY (10 Months Pay + 2 Months FREE = 12 Months Validity)'
-            : payment.billingPeriod.toUpperCase()
-        }</td>
-      </tr>
-      <tr>
-        <td class="label">Payment Method</td>
-        <td class="val">${payment.paymentMethod}</td>
-      </tr>
-      <tr>
-        <td class="label">Verification Status</td>
-        <td class="val" style="text-transform:uppercase;color:${statusColor};">${payment.status}</td>
-      </tr>
+      <tr><td class="label">Customer Business</td><td class="val">${business.name}</td></tr>
+      <tr><td class="label">Plan / Add-on</td><td class="val">${payment.itemName || payment.description} (${itemCategory})</td></tr>
+      <tr><td class="label">Amount</td><td class="val">${formatCurrency(payment.amount)}</td></tr>
+      <tr><td class="label">Payment Status</td><td class="val" style="color:${statusColor};text-transform:uppercase;">${payment.status} (Paid Tax Invoice is only issued on verified payment)</td></tr>
     </table>
-
     ${getVyaparisePdfFooterHtml()}
   </div>
 </body>

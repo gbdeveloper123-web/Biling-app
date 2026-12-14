@@ -29,6 +29,7 @@ import {
   VyapariseWatermarkOverlay,
 } from '../components/InvoicePrintModal';
 import { playClickSound, playCoinSound, triggerHaptic, triggerConfetti } from '../utils/motion';
+import { launchCashfreePayment } from '../services/cashfreeService';
 
 interface AddOnStoreProps {
   embedded?: boolean;
@@ -65,7 +66,7 @@ export const AddOnsView: React.FC<AddOnStoreProps> = ({ embedded = false }) => {
       active: true,
     },
     additionalStaffAddon: {
-      monthlyPricePerStaff: 49,
+      monthlyPricePerStaff: 79,
       active: true,
     },
     invoiceTemplateCollections: {
@@ -121,15 +122,17 @@ export const AddOnsView: React.FC<AddOnStoreProps> = ({ embedded = false }) => {
     return parsed;
   };
 
-  // Current base plan limits
+  // Current base plan limits (Starter = 600, Pro = 1,500, Business = 4,000)
   const currentPlanId = business.plan === 'free' ? 'starter' : business.plan;
   const baseProductLimit =
-    currentPlanId === 'starter' ? 1200 : currentPlanId === 'pro' ? 2500 : 10000;
+    currentPlanId === 'starter' ? 600 : currentPlanId === 'pro' ? 1500 : 4000;
   const includedStaffLimit =
     currentPlanId === 'starter' ? 0 : currentPlanId === 'pro' ? 2 : 9;
   const baseAiRequests =
     currentPlanId === 'starter' ? 0 : currentPlanId === 'pro' ? 100 : 0;
   const isAiUnlimitedInPlan = currentPlanId === 'business';
+  const [invoicePacksQty, setInvoicePacksQty] = useState<number>(1);
+  const [invoiceAddonToast, setInvoiceAddonToast] = useState<string | null>(null);
 
   // Active add-on entitlements already on the business
   const activeAddOns = (business.activeAddOns || []).filter((a) => a.status === 'active');
@@ -317,7 +320,168 @@ export const AddOnsView: React.FC<AddOnStoreProps> = ({ embedded = false }) => {
   }, [templatesList, templateFilter, business]);
 
   return (
-    <div className={embedded ? 'space-y-8' : 'max-w-7xl mx-auto p-4 sm:p-6 space-y-8 pb-24'}>
+    <div className={embedded ? 'w-full space-y-8' : 'vy-view-container w-full max-w-none mx-auto p-4 sm:p-6 lg:p-8 space-y-8 pb-24'}>
+      {invoiceAddonToast && (
+        <div className="p-4 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-between shadow-lg">
+          <span>{invoiceAddonToast}</span>
+          <button onClick={() => setInvoiceAddonToast(null)} className="underline ml-4">Dismiss</button>
+        </div>
+      )}
+
+      {/* =====================================================================
+          APPROVED MULTI-BRANCH & +100 INVOICES (₹50) ADD-ONS
+      ===================================================================== */}
+      <div className="bg-white dark:bg-[#182026] rounded-3xl border border-[#E2E8F0] dark:border-slate-800 p-6 shadow-sm space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-md bg-[#0984E3]/10 text-[#0984E3]">
+              Official VYAPARRISE Add-ons
+            </span>
+            <h2 className="text-lg font-black text-[#1E272E] dark:text-white mt-1">
+              Branch Expansion &amp; +100 Invoices (₹50) Add-ons
+            </h2>
+            <p className="text-xs text-slate-500">
+              All prices are exclusive of 18% GST. Free branch allowances from your active plan (Pro: 3 Free, Business: 5 Free) are applied automatically before charging any add-on fee.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveView('branches' as any)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+            >
+              Manage Branches (+ Add Branch)
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* A. Additional Branch Add-on */}
+          <div className="rounded-2xl border border-[#E2E8F0] dark:border-slate-800 p-5 flex flex-col justify-between space-y-4 bg-[#F5F6FA]/60 dark:bg-slate-900/50">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase">
+                  A. Additional Branch
+                </span>
+                <span className="text-[11px] font-bold text-emerald-700">
+                  Pro: 3 Free • Business: 5 Free
+                </span>
+              </div>
+              <h3 className="text-base font-bold text-[#1E272E] dark:text-white">
+                Additional Branch Monthly Add-on
+              </h3>
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-[#E2E8F0] flex items-baseline justify-between">
+                <div>
+                  <span className="text-2xl font-black text-[#1E272E] dark:text-white font-mono">₹159</span>
+                  <span className="text-xs text-slate-500 ml-1">/month + 18% GST</span>
+                </div>
+                <span className="text-xs font-bold text-emerald-700">₹187.62/mo incl. GST</span>
+              </div>
+              <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                <li>• 1 Main Branch for your company is always included free</li>
+                <li>• Free Extra Branches included: Starter = 0, Pro = 3, Business = 5</li>
+                <li>• Inherits your company&apos;s plan features automatically</li>
+                <li>• Independent branch stock &amp; easy branch-to-branch stock transfers</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveView('branches' as any)}
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>+ Add New Branch</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* B. +100 Sales Invoices for ₹50 Add-on */}
+          <div className="rounded-2xl border-2 border-[#0984E3] p-5 flex flex-col justify-between space-y-4 bg-blue-50/30 dark:bg-slate-900">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="px-2.5 py-0.5 rounded bg-[#0984E3] text-white text-[10px] font-bold uppercase">
+                  B. +100 Invoices Booster
+                </span>
+                <span className="text-[11px] font-bold text-[#0984E3]">
+                  Instant Quota Top-up
+                </span>
+              </div>
+              <h3 className="text-base font-bold text-[#1E272E] dark:text-white">
+                +100 Sales Invoices Add-on
+              </h3>
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-[#0984E3]/30 flex items-baseline justify-between">
+                <div>
+                  <span className="text-2xl font-black text-[#0984E3] font-mono">₹50</span>
+                  <span className="text-xs text-slate-500 ml-1">per 100 invoices + 18% GST</span>
+                </div>
+                <span className="text-xs font-bold text-[#0984E3]">₹59.00 incl. GST</span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Need more than your plan&apos;s monthly sales invoice limit (Starter: 200, Pro: 300, Business: 2,500)? Add <strong>+100 Invoices for ₹50</strong> anytime.
+              </p>
+              <div className="flex items-center justify-between bg-white dark:bg-slate-800 p-2.5 rounded-xl border border-[#E2E8F0]">
+                <span className="text-xs font-bold">Select Packs (+100 Inv/pack):</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInvoicePacksQty(q => Math.max(1, q - 1))}
+                    className="w-7 h-7 rounded-lg border border-slate-300 flex items-center justify-center font-bold"
+                  >
+                    -
+                  </button>
+                  <span className="text-xs font-black font-mono">{invoicePacksQty}</span>
+                  <button
+                    type="button"
+                    onClick={() => setInvoicePacksQty(q => Math.min(50, q + 1))}
+                    className="w-7 h-7 rounded-lg border border-slate-300 flex items-center justify-center font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const totalInclGst = Number((invoicePacksQty * 50 * 1.18).toFixed(2));
+                const cfResult = await launchCashfreePayment({
+                  amount: totalInclGst,
+                  customerId: business.id || 'biz_01',
+                  customerName: business.ownerName || business.name || 'VYAPARRISE User',
+                  customerPhone: business.phone || '9876543210',
+                  customerEmail: business.email || 'owner@vyaparise.in',
+                  orderNote: `+${invoicePacksQty * 100} Sales Invoices Add-on Pack`,
+                });
+                if (!cfResult.paid) {
+                  setInvoiceAddonToast(
+                    cfResult.error || 'Payment was not completed on Cashfree Payment Gateway.'
+                  );
+                  return;
+                }
+                const res = await fetch('/api/company-branch/addons/invoices-100', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    companyId: business.id || 'biz_01',
+                    packsCount: invoicePacksQty,
+                    paymentMethod: cfResult.paymentMethod || 'CASHFREE',
+                    idempotencyKey: `inv100_${cfResult.orderId}`,
+                  }),
+                });
+                const data = await res.json();
+                if (data.success) {
+                  setInvoiceAddonToast(
+                    `Successfully added +${invoicePacksQty * 100} Sales Invoices to ${data.company.tradeName} (Paid ₹${data.paymentRecord.totalAmount} via Cashfree: ${cfResult.transactionRef})!`
+                  );
+                }
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0984E3] hover:bg-[#0873c7] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>Activate +{invoicePacksQty * 100} Invoices (₹{invoicePacksQty * 50} + GST)</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* =====================================================================
           3 CORE QUANTITY-MULTIPLIER ADD-ONS GRID
@@ -672,7 +836,7 @@ export const AddOnsView: React.FC<AddOnStoreProps> = ({ embedded = false }) => {
           </div>
 
           {/* -----------------------------------------------------------------
-              ADD-ON 3: ADDITIONAL STAFF ADD-ON (₹49/mo per staff member)
+              ADD-ON 3: ADDITIONAL STAFF ADD-ON (₹79/mo per staff member)
           ----------------------------------------------------------------- */}
           <div className="rounded-3xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-800 p-6 shadow-md flex flex-col justify-between space-y-5">
             <div className="space-y-4">

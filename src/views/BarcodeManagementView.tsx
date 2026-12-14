@@ -33,9 +33,22 @@ import {
   calculateGs1CheckDigit,
 } from '../utils/barcodeEngine';
 import { BarcodeSvg } from '../components/BarcodeSvg';
-import { playBarcodeSuccessSound, playBarcodeErrorSound, playClickSound } from '../utils/motion';
+import { playBarcodeSuccessSound, playBarcodeErrorSound, playClickSound, celebrateTaskCompletion } from '../utils/motion';
+import {
+  downloadBarcodeSvg,
+  downloadBarcodePng,
+  downloadAllBarcodesZip,
+  downloadBarcodeListCsv,
+  downloadDesignedStickerPng,
+  downloadA4BarcodeSheetPng,
+  downloadA4BarcodeSheetPdf,
+  BarcodeVisualTheme,
+  BarcodeBorderStyle,
+  A4SheetPreset,
+  BarcodeLabelDesignConfig,
+} from '../utils/barcodeDownloadHelper';
 
-type BarcodeTab = 'generate' | 'info' | 'print' | 'history';
+type BarcodeTab = 'generate' | 'download' | 'info' | 'print' | 'history';
 type LabelTemplateSize = 'small' | 'standard' | 'large' | 'custom';
 type PrintPaperMode = 'a4_sheet' | 'thermal_roll';
 
@@ -58,6 +71,10 @@ export const BarcodeManagementView: React.FC = () => {
   } = useShop();
 
   const [activeTab, setActiveTab] = useState<BarcodeTab>('generate');
+  const [isZippingBarcodes, setIsZippingBarcodes] = useState(false);
+  const [zipProgressPercent, setZipProgressPercent] = useState(0);
+  const [downloadSearchQuery, setDownloadSearchQuery] = useState('');
+  const [downloadFormatFilter, setDownloadFormatFilter] = useState<'all' | BarcodeFormat>('all');
 
   // --- TAB 1: GENERATE BARCODE STATE ---
   const [selectedProductId, setSelectedProductId] = useState<string>(() => {
@@ -88,18 +105,79 @@ export const BarcodeManagementView: React.FC = () => {
   const [editSkuValue, setEditSkuValue] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
-  // --- TAB 3: PRINT BARCODE LABELS STATE ---
+  // --- TAB 5: BARCODE HISTORY FILTERS STATE ---
+  const [historyProductSearch, setHistoryProductSearch] = useState('');
+  const [historyUserFilter, setHistoryUserFilter] = useState('all');
+  const [historyActionFilter, setHistoryActionFilter] = useState('all');
+  const [historyDateFilter, setHistoryDateFilter] = useState('');
+
+  // --- TAB 3: PRINT BARCODE LABELS & A4 DESIGN STUDIO STATE ---
   const [labelTemplate, setLabelTemplate] = useState<LabelTemplateSize>('standard');
   const [paperMode, setPaperMode] = useState<PrintPaperMode>('a4_sheet');
   const [customWidthMm, setCustomWidthMm] = useState<number>(50);
   const [customHeightMm, setCustomHeightMm] = useState<number>(30);
+  const [visualTheme, setVisualTheme] = useState<BarcodeVisualTheme>('classic');
+  const [accentColor, setAccentColor] = useState<string>('#0984E3');
+  const [borderStyle, setBorderStyle] = useState<BarcodeBorderStyle>('dashed');
+  const [a4Preset, setA4Preset] = useState<A4SheetPreset>('40_per_a4');
+  const [barHeightPx, setBarHeightPx] = useState<number>(36);
+  const [customFooterText, setCustomFooterText] = useState<string>('');
+  const [customNamePrefix, setCustomNamePrefix] = useState<string>('');
+  const [customSkuPrefix, setCustomSkuPrefix] = useState<string>('SKU:');
+  const [customPriceLabel, setCustomPriceLabel] = useState<string>('Price:');
+  const [customExtraField, setCustomExtraField] = useState<string>('');
   const [showBusinessName, setShowBusinessName] = useState(true);
   const [showProductName, setShowProductName] = useState(true);
   const [showBarcodeGraphic, setShowBarcodeGraphic] = useState(true);
   const [showHumanReadable, setShowHumanReadable] = useState(true);
   const [showMrp, setShowMrp] = useState(true);
   const [showSellingPrice, setShowSellingPrice] = useState(true);
+  const [showDiscountBadge, setShowDiscountBadge] = useState(true);
   const [showSku, setShowSku] = useState(true);
+  const [isDownloadingA4Sheet, setIsDownloadingA4Sheet] = useState(false);
+
+  const currentDesignConfig: BarcodeLabelDesignConfig = useMemo(
+    () => ({
+      theme: visualTheme,
+      accentColor,
+      borderStyle,
+      a4Preset,
+      barHeight: barHeightPx,
+      customFooterText,
+      customNamePrefix,
+      customSkuPrefix,
+      customPriceLabel,
+      customExtraField,
+      showBusinessName,
+      showProductName,
+      showBarcodeGraphic,
+      showHumanReadable,
+      showMrp,
+      showSellingPrice,
+      showDiscountBadge,
+      showSku,
+    }),
+    [
+      visualTheme,
+      accentColor,
+      borderStyle,
+      a4Preset,
+      barHeightPx,
+      customFooterText,
+      customNamePrefix,
+      customSkuPrefix,
+      customPriceLabel,
+      customExtraField,
+      showBusinessName,
+      showProductName,
+      showBarcodeGraphic,
+      showHumanReadable,
+      showMrp,
+      showSellingPrice,
+      showDiscountBadge,
+      showSku,
+    ]
+  );
 
   const [printQueue, setPrintQueue] = useState<PrintQueueItem[]>(() =>
     products
@@ -186,7 +264,7 @@ export const BarcodeManagementView: React.FC = () => {
       setManualCodeInput(result.product.barcode);
       setGenFeedback({
         type: 'success',
-        message: `✓ Barcode "${result.product.barcode}" (${selectedFormat}) linked to "${result.product.name}".`,
+        message: `✓ Barcode "${result.product.barcode}" (${selectedFormat}) linked to "${result.product.name}" and added to Batch Print Queue.`,
       });
       // Also ensure it is in the print queue
       setPrintQueue((prev) => {
@@ -202,8 +280,8 @@ export const BarcodeManagementView: React.FC = () => {
     }
   };
 
-  // Bulk Generate Handler
-  const handleBulkGenerate = () => {
+  // Bulk Generate Handler (Also queues generated barcodes for batch printing)
+  const handleBulkGenerate = (alsoQueueForBatchPrint = true) => {
     const targetIds =
       bulkSelectedIds.length > 0
         ? bulkSelectedIds
@@ -219,9 +297,20 @@ export const BarcodeManagementView: React.FC = () => {
 
     const res = bulkGenerateBarcodes(targetIds, bulkFormat);
     playBarcodeSuccessSound();
+
+    if (alsoQueueForBatchPrint && targetIds.length > 0) {
+      setPrintQueue((prev) => {
+        const existingMap = new Set(prev.map((q) => q.productId));
+        const newItems: PrintQueueItem[] = targetIds
+          .filter((id) => !existingMap.has(id))
+          .map((id) => ({ productId: id, quantity: 4, selected: true }));
+        return [...newItems, ...prev];
+      });
+    }
+
     setGenFeedback({
       type: 'success',
-      message: `✓ Bulk Generated ${res.generatedCount} unique ${bulkFormat} barcodes (${res.skippedCount} existing manufacturer barcodes protected).`,
+      message: `✓ Bulk Generated ${res.generatedCount} unique ${bulkFormat} barcodes and queued them for Batch Printing (${res.skippedCount} existing manufacturer barcodes protected).`,
     });
     setBulkSelectedIds([]);
   };
@@ -313,26 +402,150 @@ export const BarcodeManagementView: React.FC = () => {
     document.body.removeChild(link);
   };
 
-  // Print Queue Helpers
-  const handleAddProductToPrintQueue = (prodId: string) => {
+  // Export Excel-Compatible Spreadsheet (.xlsx / .xls XML table)
+  const handleExportExcelXlsx = () => {
+    playClickSound();
+    const headers = [
+      'Product Name',
+      'SKU',
+      'Barcode Number',
+      'Barcode Format',
+      'Category',
+      'MRP',
+      'Selling Price',
+      'Status',
+    ];
+    const tableRows = filteredInfoProducts
+      .map(
+        (p) =>
+          `<tr><td>${p.name}</td><td>${p.sku}</td><td style="mso-number-format:'\\@'">${
+            p.barcode || ''
+          }</td><td>${
+            p.barcode ? p.barcodeFormat || detectBarcodeFormat(p.barcode) : 'NONE'
+          }</td><td>${p.category}</td><td>${p.mrp}</td><td>${p.sellingPrice}</td><td>${
+            p.barcode ? p.barcodeStatus || 'active' : 'missing'
+          }</td></tr>`
+      )
+      .join('');
+    const excelHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body><table border="1"><thead><tr>${headers
+      .map((h) => `<th>${h}</th>`)
+      .join('')}</tr></thead><tbody>${tableRows}</tbody></table></body></html>`;
+    const blob = new Blob([excelHtml], {
+      type: 'application/vnd.ms-excel;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `VYAPARRISE_Barcode_Catalogue_${new Date().toISOString().split('T')[0]}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    celebrateTaskCompletion('Exported Excel-compatible Barcode Spreadsheet!');
+  };
+
+  // 1-Click ZIP Download for All Active Product Barcodes
+  const handleDownloadAllBarcodesZip = async () => {
+    setIsZippingBarcodes(true);
+    setZipProgressPercent(0);
+    playClickSound();
+    try {
+      const count = await downloadAllBarcodesZip(products, business, (pct) => {
+        setZipProgressPercent(pct);
+      });
+      celebrateTaskCompletion(`Downloaded ${count} barcode SVGs in ZIP archive!`);
+    } catch (err: any) {
+      alert(err.message || 'Failed to generate barcode ZIP.');
+    } finally {
+      setIsZippingBarcodes(false);
+    }
+  };
+
+  // Download Single Product SVG
+  const handleDownloadSingleSvg = (prod: Product) => {
+    try {
+      playClickSound();
+      downloadBarcodeSvg(prod, business.name);
+      celebrateTaskCompletion(`Saved ${prod.name} barcode as SVG!`);
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  // Download Single Product PNG
+  const handleDownloadSinglePng = async (prod: Product) => {
+    try {
+      playClickSound();
+      await downloadBarcodePng(prod, business.name);
+      celebrateTaskCompletion(`Saved ${prod.name} barcode as high-res PNG!`);
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  // Batch Print Queue Helpers
+  const handleAddProductToPrintQueue = (prodId: string, addCopies = 2) => {
+    playClickSound();
     setPrintQueue((prev) => {
       const exists = prev.find((i) => i.productId === prodId);
       if (exists) {
         return prev.map((i) =>
-          i.productId === prodId ? { ...i, selected: true, quantity: i.quantity + 2 } : i
+          i.productId === prodId ? { ...i, selected: true, quantity: i.quantity + addCopies } : i
         );
       }
-      return [{ productId: prodId, quantity: 4, selected: true }, ...prev];
+      return [{ productId: prodId, quantity: Math.max(1, addCopies), selected: true }, ...prev];
     });
+  };
+
+  const handleBulkQueueProducts = (prodIds: string[], defaultCopies = 4) => {
+    playClickSound();
+    setPrintQueue((prev) => {
+      const existingMap = new Map<string, PrintQueueItem>(prev.map((i) => [i.productId, i]));
+      prodIds.forEach((id) => {
+        const current = existingMap.get(id);
+        if (current) {
+          existingMap.set(id, { ...current, selected: true });
+        } else {
+          existingMap.set(id, { productId: id, quantity: defaultCopies, selected: true });
+        }
+      });
+      return Array.from(existingMap.values());
+    });
+    celebrateTaskCompletion(`Added ${prodIds.length} products to Batch Print Queue!`);
+  };
+
+  const handleMatchStockQuantities = () => {
+    playClickSound();
+    setPrintQueue((prev) =>
+      prev.map((item) => {
+        const prod = products.find((p) => p.id === item.productId);
+        const stockQty = prod ? Math.max(1, Math.min(100, prod.stock || 1)) : item.quantity;
+        return { ...item, quantity: stockQty, selected: true };
+      })
+    );
+    celebrateTaskCompletion('Batch Print Queue quantities matched to current inventory stock!');
+  };
+
+  const handleSetAllQueueCopies = (copies: number) => {
+    playClickSound();
+    const safeCopies = Math.max(1, Math.min(200, copies));
+    setPrintQueue((prev) =>
+      prev.map((item) => (item.selected ? { ...item, quantity: safeCopies } : item))
+    );
   };
 
   const handleTriggerPrintLabels = (onlySelected: boolean) => {
     const itemsToPrint = printQueue.filter((item) => (onlySelected ? item.selected : true));
     if (itemsToPrint.length === 0) return;
 
+    const expandedProducts: Product[] = [];
     itemsToPrint.forEach((item) => {
       const prod = products.find((p) => p.id === item.productId);
       if (prod && prod.barcode) {
+        const count = Math.min(100, Math.max(1, item.quantity));
+        for (let i = 0; i < count; i++) {
+          expandedProducts.push(prod);
+        }
         recordBarcodeHistory({
           productId: prod.id,
           productName: prod.name,
@@ -340,12 +553,18 @@ export const BarcodeManagementView: React.FC = () => {
           barcodeValue: prod.barcode,
           barcodeFormat: prod.barcodeFormat || detectBarcodeFormat(prod.barcode),
           action: 'printed',
-          notes: `Printed ${item.quantity} labels (${labelTemplate.toUpperCase()} / ${paperMode === 'a4_sheet' ? 'A4 Sheet' : 'Thermal Roll'})`,
+          notes: `Batch Print Job: Printed ${item.quantity} labels (${a4Preset.replace(/_/g, ' ').toUpperCase()} / ${paperMode === 'a4_sheet' ? 'A4 Sheet' : 'Thermal Roll'})`,
         });
       }
     });
 
-    window.print();
+    if (expandedProducts.length === 0) return;
+
+    // Trigger dedicated A4 / Batch Print iframe so bulk print works cleanly from any tab
+    downloadA4BarcodeSheetPdf(expandedProducts, business.name, currentDesignConfig, true);
+    celebrateTaskCompletion(
+      `Bulk Print Job launched (${itemsToPrint.length} products • ${expandedProducts.length} barcode labels)!`
+    );
   };
 
   // Expanded Label List for Live Preview & Print Sheet
@@ -381,156 +600,592 @@ export const BarcodeManagementView: React.FC = () => {
     };
   };
 
+  const downloadableProducts = useMemo(() => {
+    return products.filter((p) => {
+      if (!p.barcode || !p.barcode.trim() || p.barcodeStatus === 'inactive') return false;
+      const fmt = p.barcodeFormat || detectBarcodeFormat(p.barcode);
+      if (downloadFormatFilter !== 'all' && fmt !== downloadFormatFilter) return false;
+      if (downloadSearchQuery.trim()) {
+        const q = downloadSearchQuery.toLowerCase();
+        const match =
+          p.name.toLowerCase().includes(q) ||
+          p.barcode.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+  }, [products, downloadFormatFilter, downloadSearchQuery]);
+
   return (
     <div className="vy-view-container space-y-5">
       {/* ===================================================================== */}
-      {/* TOP HEADER & MODULE TITLE (Non-Print)                                 */}
+      {/* 1. REDESIGNED FIRST SCREEN HEADER & PRIMARY CTA (Non-Print)           */}
       {/* ===================================================================== */}
-      <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#1E272E] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] flex items-center justify-center">
-              <Barcode className="w-5 h-5" />
+      <section className="print:hidden bg-white dark:bg-[#182026] p-4 sm:p-6 rounded-xl border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                {business.name}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Code 128 &amp; GS1 EAN-13 Standards</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {summaryStats.totalBarcodesGenerated} of {summaryStats.totalProducts} products barcoded
+              </span>
+            </div>
+
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight text-balance">
+              Product Barcode Generator, Label Studio &amp; Download Center
+            </h1>
+
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+              Generate unique store or GS1 barcodes for your inventory, download 300-DPI PNG stickers or vector SVG archives in bulk, and print A4 or thermal roll labels.
+            </p>
+          </div>
+
+          {/* Primary CTA + Quiet Secondary Actions */}
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              disabled={isZippingBarcodes || summaryStats.totalBarcodesGenerated === 0}
+              onClick={async () => {
+                setIsZippingBarcodes(true);
+                setZipProgressPercent(0);
+                try {
+                  await downloadAllBarcodesZip(products, business, (percent: number) => {
+                    setZipProgressPercent(Math.round(percent));
+                  });
+                } finally {
+                  setIsZippingBarcodes(false);
+                }
+              }}
+              className="px-4 py-2.5 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {isZippingBarcodes
+                  ? `Creating ZIP (${zipProgressPercent}%)`
+                  : `Download All Barcodes (${summaryStats.totalBarcodesGenerated} ZIP)`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('print')}
+              className="px-3.5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-2xs"
+            >
+              <Sliders className="w-4 h-4" />
+              <span>Label Designer (A4 PDF)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('download')}
+              className="px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-[#0984E3] text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span>Open Download Section</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-[#0984E3] dark:hover:text-[#00CEC9] hover:underline transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Export CSV
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* 2. UNIFIED 4-COLUMN BARCODE TELEMETRY STRIP (Non-Print)               */}
+      {/* ===================================================================== */}
+      <section className="print:hidden bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-800 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="p-3.5 sm:p-4 space-y-0.5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Total Inventory Items
+          </span>
+          <span className="text-lg sm:text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums block">
+            {summaryStats.totalProducts}
+          </span>
+          <span className="text-[11px] text-slate-500">Master catalogue</span>
+        </div>
+
+        <div className="p-3.5 sm:p-4 space-y-0.5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Active Barcodes Ready
+          </span>
+          <span className="text-lg sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums block">
+            {summaryStats.totalBarcodesGenerated}
+          </span>
+          <span className="text-[11px] text-slate-500">Scannable &amp; downloadable</span>
+        </div>
+
+        <div className="p-3.5 sm:p-4 space-y-0.5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Missing Barcodes
+          </span>
+          <span className="text-lg sm:text-2xl font-bold text-amber-600 dark:text-amber-400 font-mono tabular-nums block">
+            {summaryStats.productsWithoutBarcode}
+          </span>
+          <span className="text-[11px] text-slate-500">Ready for 1-click generation</span>
+        </div>
+
+        <div className="p-3.5 sm:p-4 space-y-0.5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+            Duplicate Conflicts
+          </span>
+          <span
+            className={`text-lg sm:text-2xl font-bold font-mono tabular-nums block ${
+              summaryStats.duplicateWarningsCount > 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-slate-900 dark:text-white'
+            }`}
+          >
+            {summaryStats.duplicateWarningsCount}
+          </span>
+          <span className="text-[11px] text-slate-500">
+            {summaryStats.duplicateWarningsCount === 0 ? 'Zero conflicts' : 'Needs review'}
+          </span>
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* 3. FIVE MAIN TABS NAVIGATION (Mobile Dropdown + Desktop Segmented Bar)*/}
+      {/* ===================================================================== */}
+      <div className="print:hidden space-y-2">
+        {/* Mobile Dropdown Selector */}
+        <div className="sm:hidden bg-white dark:bg-[#182026] p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+          <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
+            Barcode Management Section
+          </label>
+          <select
+            value={activeTab}
+            onChange={(e) => {
+              playClickSound();
+              setActiveTab(e.target.value as BarcodeTab);
+            }}
+            className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-extrabold text-slate-900 dark:text-white"
+          >
+            <option value="generate">01. Generate Barcodes</option>
+            <option value="download">
+              02. Download Barcodes ({summaryStats.totalBarcodesGenerated})
+            </option>
+            <option value="info">03. Barcode Information</option>
+            <option value="print">
+              04. Print Barcode Labels ({expandedLabelsToRender.length})
+            </option>
+            <option value="history">05. Barcode History</option>
+          </select>
+        </div>
+
+        {/* Desktop 5-Tab Bar */}
+        <div className="hidden sm:flex bg-slate-100 dark:bg-[#182026] p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex-wrap gap-1">
+          {[
+            { id: 'generate', label: '01. Generate Barcodes' },
+            {
+              id: 'download',
+              label: `02. Download Barcodes (${summaryStats.totalBarcodesGenerated})`,
+            },
+            { id: 'info', label: '03. Barcode Information' },
+            {
+              id: 'print',
+              label: `04. Print Barcode Labels (${expandedLabelsToRender.length})`,
+            },
+            { id: 'history', label: '05. Barcode History' },
+          ].map((tab) => {
+            const isCurrent = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setActiveTab(tab.id as BarcodeTab);
+                }}
+                className={`flex-1 min-w-[140px] py-2 px-3 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                  isCurrent
+                    ? 'bg-[#0984E3] text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* PERSISTENT BATCH PRINT JOB QUEUE BAR (Visible across all tabs)        */}
+      {/* ===================================================================== */}
+      {expandedLabelsToRender.length > 0 && (
+        <div className="print:hidden bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white px-4 py-3 rounded-xl border border-indigo-500/30 shadow-md flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center shrink-0">
+              <Printer className="w-4 h-4 text-indigo-300" />
             </div>
             <div>
-              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                GENERATE BARCODE & BARCODE INFO
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Standards-compliant Code 128 & GS1 EAN-13 Generator, Product Barcode Registry & Thermal/A4 Label Studio
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black tracking-wide uppercase text-indigo-200">
+                  Active Batch Print Queue
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono font-bold">
+                  {printQueue.filter((q) => q.selected).length} Products • {expandedLabelsToRender.length} Labels Queued
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                Queue multiple generated barcode labels across your inventory and execute a single bulk A4 or thermal print job.
               </p>
             </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Export CSV / Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('print')}
-            className="px-3.5 py-2 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Print Labels ({expandedLabelsToRender.length})</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* PART 3 — TOP SUMMARY KPI CARDS (Non-Print)                            */}
-      {/* ===================================================================== */}
-      <div className="print:hidden grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Total Products
-            </span>
-            <span className="text-2xl font-black text-slate-900 dark:text-white font-mono mt-1 block">
-              {summaryStats.totalProducts}
-            </span>
-            <span className="text-[11px] text-slate-500">In master inventory</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#0984E3] flex items-center justify-center">
-            <Boxes className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Total Barcodes Generated
-            </span>
-            <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono mt-1 block">
-              {summaryStats.totalBarcodesGenerated}
-            </span>
-            <span className="text-[11px] text-slate-500">Active & POS scannable</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 flex items-center justify-center">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Products Without Barcode
-            </span>
-            <span className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono mt-1 block">
-              {summaryStats.productsWithoutBarcode}
-            </span>
-            <span className="text-[11px] text-slate-500">Ready for generation</span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center">
-            <Sparkles className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-[#1E272E] p-4 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-2xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Duplicate Barcode Warnings
-            </span>
-            <span
-              className={`text-2xl font-black font-mono mt-1 block ${
-                summaryStats.duplicateWarningsCount > 0
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : 'text-slate-900 dark:text-white'
-              }`}
-            >
-              {summaryStats.duplicateWarningsCount}
-            </span>
-            <span className="text-[11px] text-slate-500">
-              {summaryStats.duplicateWarningsCount === 0
-                ? 'Zero conflicts detected'
-                : 'Needs resolution'}
-            </span>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 flex items-center justify-center">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* 4 MODULE TABS NAVIGATION (Non-Print)                                  */}
-      {/* ===================================================================== */}
-      <div className="print:hidden bg-white dark:bg-[#1E272E] p-1.5 rounded-2xl border border-slate-200 dark:border-[#2A3642] flex flex-wrap gap-1.5 shadow-2xs">
-        {[
-          { id: 'generate', label: '1. Generate Barcode', icon: Sparkles },
-          { id: 'info', label: '2. Barcode Information', icon: Table2 },
-          { id: 'print', label: '3. Print Barcode Labels', icon: Printer },
-          { id: 'history', label: '4. Barcode History', icon: History },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isCurrent = activeTab === tab.id;
-          return (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={tab.id}
+              type="button"
+              onClick={() => handleTriggerPrintLabels(true)}
+              className="px-3.5 py-2 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-black flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Execute Bulk Print ({expandedLabelsToRender.length} Labels)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                downloadA4BarcodeSheetPdf(
+                  expandedLabelsToRender.map((item) => item.product),
+                  business.name,
+                  currentDesignConfig,
+                  false
+                );
+                celebrateTaskCompletion(
+                  `Batch A4 PDF (${expandedLabelsToRender.length} labels) downloaded!`
+                );
+              }}
+              className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Batch A4 PDF</span>
+            </button>
+
+            {activeTab !== 'print' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('print')}
+                className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                Configure Queue &amp; Layout
+              </button>
+            )}
+
+            <button
               type="button"
               onClick={() => {
                 playClickSound();
-                setActiveTab(tab.id as BarcodeTab);
+                setPrintQueue([]);
               }}
-              className={`flex-1 min-w-[160px] py-2.5 px-3.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-                isCurrent
-                  ? 'bg-[#0984E3] text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              className="px-2.5 py-2 rounded-lg text-slate-300 hover:text-rose-300 hover:bg-rose-500/10 text-xs font-semibold transition cursor-pointer"
+              title="Clear Batch Print Queue"
             >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
+              Clear
             </button>
-          );
-        })}
-      </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 2 (NEW): DEDICATED BARCODE DOWNLOAD & EXPORT STUDIO               */}
+      {/* ===================================================================== */}
+      {activeTab === 'download' && (
+        <section className="print:hidden space-y-4">
+          {/* Batch Export Packages */}
+          <div className="bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Bulk Barcode Download Packages
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Download your complete barcode library as vector SVG files, high-resolution PNG stickers, or an Excel-compatible CSV sheet.
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {summaryStats.totalBarcodesGenerated} active barcodes ready
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Option 1: Complete ZIP Archive */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex flex-col justify-between space-y-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    <span>ZIP ARCHIVE (SVG + CSV)</span>
+                    <span>{summaryStats.totalBarcodesGenerated} files</span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Complete Barcode ZIP Bundle
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Includes individual vector SVG barcode graphics for every product, a master CSV catalogue, and thermal printing instructions.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isZippingBarcodes || summaryStats.totalBarcodesGenerated === 0}
+                  onClick={async () => {
+                    setIsZippingBarcodes(true);
+                    setZipProgressPercent(0);
+                    try {
+                      await downloadAllBarcodesZip(products, business, (percent: number) => {
+                        setZipProgressPercent(Math.round(percent));
+                      });
+                    } finally {
+                      setIsZippingBarcodes(false);
+                    }
+                  }}
+                  className="w-full py-2.5 px-3.5 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {isZippingBarcodes
+                      ? `Packaging ZIP (${zipProgressPercent}%)...`
+                      : `Download All (${summaryStats.totalBarcodesGenerated} Barcodes ZIP)`}
+                  </span>
+                </button>
+              </div>
+
+              {/* Option 2: Master CSV / Excel Catalogue */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex flex-col justify-between space-y-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    <span>SPREADSHEET (UTF-8 CSV)</span>
+                    <span>{summaryStats.totalProducts} rows</span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Master Barcode &amp; SKU Sheet
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Export all product names, barcode numbers, formats, SKUs, MRP, selling prices, and stock counts for Excel or Zebra Designer.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="py-2.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-[#0984E3] bg-white dark:bg-[#182026] text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportExcelXlsx}
+                    className="py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Excel XLSX</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Option 3: Printable A4 / Thermal Sticker Sheet */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex flex-col justify-between space-y-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    <span>BATCH PRINT &amp; A4 PDF</span>
+                    <span>{expandedLabelsToRender.length} stickers</span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Batch Print &amp; A4 Label Studio
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Queue multiple products for a single bulk print job, customize fields (SKU, Price, Name), and export A4 PDF sheets.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('print')}
+                  className="w-full py-2.5 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-[#0984E3] bg-white dark:bg-[#182026] text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-[#0984E3]" />
+                  <span>Open Label Print Studio</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Individual Product Barcode Download Gallery */}
+          <div className="bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Individual Product Barcode Downloads ({downloadableProducts.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Preview any product's barcode below, download PNG/SVG, or queue multiple items for a bulk print job.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {downloadableProducts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBulkQueueProducts(
+                        downloadableProducts.map((p) => p.id),
+                        4
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Queue All ({downloadableProducts.length}) for Batch Print</span>
+                  </button>
+                )}
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={downloadSearchQuery}
+                    onChange={(e) => setDownloadSearchQuery(e.target.value)}
+                    placeholder="Search product, SKU, barcode..."
+                    className="vy-input-field pl-8 w-56"
+                  />
+                </div>
+
+                <select
+                  value={downloadFormatFilter}
+                  onChange={(e) => setDownloadFormatFilter(e.target.value as any)}
+                  className="vy-input-field font-medium"
+                >
+                  <option value="all">All Formats</option>
+                  <option value="CODE128">Code 128</option>
+                  <option value="EAN13">EAN-13</option>
+                  <option value="EAN8">EAN-8</option>
+                  <option value="UPCA">UPC-A</option>
+                  <option value="CODE39">Code 39</option>
+                </select>
+              </div>
+            </div>
+
+            {downloadableProducts.length === 0 ? (
+              <div className="py-12 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  No active barcodes match your filter.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('generate')}
+                  className="px-3.5 py-2 rounded-lg bg-[#0984E3] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Generate Barcodes Now
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {downloadableProducts.map((prod) => {
+                  const fmt = prod.barcodeFormat || detectBarcodeFormat(prod.barcode);
+                  const queuedItem = printQueue.find((q) => q.productId === prod.id && q.selected);
+                  return (
+                    <div
+                      key={prod.id}
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#182026] flex flex-col justify-between space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                            {prod.name}
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                            SKU: {prod.sku} · {fmt} · {formatCurrency(prod.sellingPrice)}
+                          </p>
+                        </div>
+                        {queuedItem && (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold shrink-0">
+                            Queued ×{queuedItem.quantity}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="py-2.5 px-2 rounded-lg bg-slate-50 dark:bg-[#12181F] border border-slate-100 dark:border-slate-800 flex items-center justify-center overflow-hidden">
+                        <BarcodeSvg
+                          value={prod.barcode}
+                          format={fmt}
+                          height={40}
+                          moduleWidth={1.45}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => downloadBarcodePng(prod, business.name)}
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                          title="Download High-Resolution PNG"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>PNG</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadDesignedStickerPng(
+                              prod,
+                              business.name,
+                              currentDesignConfig
+                            )
+                          }
+                          className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                          title="Download Designed Retail Sticker PNG"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Sticker PNG</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => downloadBarcodeSvg(prod, business.name)}
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:border-[#0984E3] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                          title="Download Crisp Vector SVG"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>SVG</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleAddProductToPrintQueue(prod.id, 4);
+                          }}
+                          className={`py-1.5 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                            queuedItem
+                              ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:border-indigo-700 dark:text-indigo-300'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-500 hover:text-indigo-600'
+                          }`}
+                          title="Add 4 copies to Batch Print Queue"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>{queuedItem ? '+4' : '+Queue'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* ===================================================================== */}
       {/* TAB 1: GENERATE BARCODE (SINGLE & BULK)                               */}
@@ -726,14 +1381,79 @@ export const BarcodeManagementView: React.FC = () => {
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              {/* Quick Download & A4 Design Actions right inside Generate Tab */}
+              {selectedProduct && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prodWithPreview = {
+                        ...selectedProduct,
+                        barcode: manualCodeInput.trim() || selectedProduct.barcode || 'VY26000101',
+                        barcodeFormat: selectedFormat,
+                      };
+                      downloadBarcodePng(prodWithPreview, business.name);
+                      celebrateTaskCompletion('Barcode PNG downloaded!');
+                    }}
+                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download PNG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prodWithPreview = {
+                        ...selectedProduct,
+                        barcode: manualCodeInput.trim() || selectedProduct.barcode || 'VY26000101',
+                        barcodeFormat: selectedFormat,
+                      };
+                      downloadBarcodeSvg(prodWithPreview, business.name);
+                      celebrateTaskCompletion('Barcode SVG downloaded!');
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-[#0984E3] text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download SVG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSaveSingleBarcode();
+                      handleAddProductToPrintQueue(selectedProduct.id, 4);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                    title="Save barcode and add 4 copies to the Batch Print Queue"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Queue Batch Print (4)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSaveSingleBarcode();
+                      handleAddProductToPrintQueue(selectedProduct.id, 4);
+                      setActiveTab('print');
+                    }}
+                    className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Label Designer &amp; A4</span>
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={handleSaveSingleBarcode}
-                className="px-6 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-md shadow-blue-600/20 transition cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-md shadow-blue-600/20 transition cursor-pointer ml-auto"
               >
                 <Check className="w-4 h-4" />
-                <span>Save & Link Barcode to Product</span>
+                <span>Save &amp; Link Barcode</span>
               </button>
             </div>
           </div>
@@ -744,10 +1464,10 @@ export const BarcodeManagementView: React.FC = () => {
               <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
                 <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
                   <Layers className="w-4 h-4 text-[#00CEC9]" />
-                  <span>Bulk Barcode Generator</span>
+                  <span>Bulk Barcode Generator &amp; Batch Queue</span>
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Generate unique barcodes for multiple products without barcodes in a single click. Existing manufacturer barcodes are never overwritten.
+                  Generate unique barcodes for multiple products in one click and automatically queue them for a single bulk print job.
                 </p>
               </div>
 
@@ -790,7 +1510,7 @@ export const BarcodeManagementView: React.FC = () => {
                 </div>
 
                 {productsWithoutBarcodesList.length === 0 ? (
-                  <div className="p-6 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 text-center space-y-1.5">
+                  <div className="p-6 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 text-center space-y-2">
                     <CheckCircle2 className="w-7 h-7 text-emerald-600 mx-auto" />
                     <p className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
                       100% Barcode Coverage Achieved!
@@ -798,6 +1518,20 @@ export const BarcodeManagementView: React.FC = () => {
                     <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
                       Every product in your inventory has an active scannable barcode.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allBarcodedIds = products
+                          .filter((p) => p.barcode && p.barcodeStatus !== 'inactive')
+                          .map((p) => p.id);
+                        handleBulkQueueProducts(allBarcodedIds, 4);
+                        setActiveTab('print');
+                      }}
+                      className="mt-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Queue All {summaryStats.totalBarcodesGenerated} Products for Batch Print</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -841,21 +1575,23 @@ export const BarcodeManagementView: React.FC = () => {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleBulkGenerate}
-              disabled={productsWithoutBarcodesList.length === 0}
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0984E3] to-[#00CEC9] hover:opacity-95 disabled:opacity-40 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>
-                Generate Barcodes for{' '}
-                {bulkSelectedIds.length > 0
-                  ? `${bulkSelectedIds.length} Selected`
-                  : `All ${productsWithoutBarcodesList.length} Missing`}{' '}
-                Products
-              </span>
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => handleBulkGenerate(true)}
+                disabled={productsWithoutBarcodesList.length === 0}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-40 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>
+                  Generate &amp; Queue{' '}
+                  {bulkSelectedIds.length > 0
+                    ? `${bulkSelectedIds.length} Selected`
+                    : `All ${productsWithoutBarcodesList.length} Missing`}{' '}
+                  for Batch Print
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -913,6 +1649,22 @@ export const BarcodeManagementView: React.FC = () => {
 
               <button
                 type="button"
+                onClick={() => {
+                  const activeFilteredIds = filteredInfoProducts
+                    .filter((p) => p.barcode && p.barcodeStatus !== 'inactive')
+                    .map((p) => p.id);
+                  if (activeFilteredIds.length > 0) {
+                    handleBulkQueueProducts(activeFilteredIds, 4);
+                  }
+                }}
+                className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Queue Filtered for Batch Print</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleExportCsv}
                 className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
               >
@@ -959,19 +1711,15 @@ export const BarcodeManagementView: React.FC = () => {
                         <p className="font-bold text-slate-900 dark:text-white">{p.name}</p>
                         <p className="text-[10px] text-slate-400 font-mono">ID: {p.id}</p>
                       </td>
-                      <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">
+                      <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                         {hasCode ? (
-                          <span className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                            {p.barcode}
-                          </span>
+                          <span>{p.barcode}</span>
                         ) : (
-                          <span className="text-amber-600 text-[11px] italic">Not Assigned</span>
+                          <span className="text-amber-600 text-[11px] font-sans">Not Assigned</span>
                         )}
                       </td>
-                      <td className="py-2.5 px-3">
-                        <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-[#0984E3] dark:text-[#00CEC9] font-mono text-[10px] font-bold">
-                          {fmt}
-                        </span>
+                      <td className="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-300">
+                        {fmt}
                       </td>
                       <td className="py-2.5 px-3">
                         <p className="font-mono font-semibold text-slate-700 dark:text-slate-300">
@@ -979,32 +1727,32 @@ export const BarcodeManagementView: React.FC = () => {
                         </p>
                         <p className="text-[10px] text-slate-500">{p.category}</p>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-500">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-500">
                         {formatCurrency(p.mrp)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 dark:text-white">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white">
                         {formatCurrency(p.sellingPrice)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                         {p.stock} {p.unit}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono">{p.gstRate}%</td>
-                      <td className="py-2.5 px-3 text-[11px] text-slate-500">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.gstRate}%</td>
+                      <td className="py-2.5 px-3 text-[11px] font-mono tabular-nums text-slate-500">
                         {formatDate(p.barcodeCreatedAt || p.createdAt)}
                       </td>
                       <td className="py-2.5 px-3">
                         {status === 'active' && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                          <span className="text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
                             Active
                           </span>
                         )}
                         {status === 'missing' && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 text-[10px] font-bold">
+                          <span className="text-amber-600 text-xs font-semibold">
                             No Barcode
                           </span>
                         )}
                         {status === 'inactive' && (
-                          <span className="px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500 text-[10px] font-bold">
+                          <span className="text-rose-500 text-xs font-semibold">
                             Deactivated
                           </span>
                         )}
@@ -1062,18 +1810,34 @@ export const BarcodeManagementView: React.FC = () => {
                             </button>
                           )}
 
-                          {/* Print Label */}
+                          {/* Download Individual PNG */}
+                          {hasCode && (
+                            <button
+                              type="button"
+                              onClick={() => downloadBarcodePng(p, business.name)}
+                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-600 cursor-pointer"
+                              title="Download Barcode PNG"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Queue for Batch Print */}
                           {hasCode && (
                             <button
                               type="button"
                               onClick={() => {
-                                handleAddProductToPrintQueue(p.id);
-                                setActiveTab('print');
+                                handleAddProductToPrintQueue(p.id, 4);
                               }}
-                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-600 cursor-pointer"
-                              title="Print Barcode Labels"
+                              className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                              title="Add 4 labels to Batch Print Queue"
                             >
-                              <Printer className="w-3.5 h-3.5" />
+                              <Printer className="w-3 h-3" />
+                              <span>
+                                {printQueue.some((q) => q.productId === p.id && q.selected)
+                                  ? `Queued (${printQueue.find((q) => q.productId === p.id)?.quantity})`
+                                  : '+ Queue'}
+                              </span>
                             </button>
                           )}
 
@@ -1128,132 +1892,244 @@ export const BarcodeManagementView: React.FC = () => {
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 3: BARCODE LABEL DESIGN & PRINTING (PART 5)                       */}
+      {/* TAB 3: BARCODE LABEL DESIGN STUDIO & A4 SHEET DOWNLOAD/PRINT          */}
       {/* ===================================================================== */}
       {activeTab === 'print' && (
         <div className="space-y-5">
           {/* Controls Panel (Hidden when printing) */}
           <div className="print:hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left 5 Cols: Template & Field Configuration */}
-            <div className="lg:col-span-5 bg-white dark:bg-[#1E272E] p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-4 text-xs">
+            {/* Left 5 Cols: Barcode Design Studio & A4 Sheet Configuration */}
+            <div className="lg:col-span-5 bg-white dark:bg-[#1E272E] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-4 text-xs">
               <div className="border-b border-slate-100 dark:border-slate-800 pb-2.5 flex items-center justify-between">
                 <span className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-[#0984E3]" />
-                  <span>Label Template & Fields</span>
+                  <span>Label Designer &amp; A4 PDF Sheet Studio</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-[#0984E3] text-[10px] font-bold">
+                  A4 PDF Designer
                 </span>
               </div>
 
-              {/* Template Size Selector */}
+              {/* 1. A4 Sheet Grid Presets */}
               <div className="space-y-1.5">
                 <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  Select Label Size Template
+                  1. Pick A4 Sheet Layout &amp; Sticker Size
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { id: 'small', label: 'Small Label', sub: '38 × 25 mm (65/A4)' },
-                    { id: 'standard', label: 'Standard Label', sub: '50 × 25 mm (40/A4)' },
-                    { id: 'large', label: 'Large Retail Tag', sub: '75 × 50 mm (24/A4)' },
-                    { id: 'custom', label: 'Custom Dimensions', sub: `${customWidthMm} × ${customHeightMm} mm` },
-                  ].map((tItem) => (
+                    { id: '65_per_a4', t: 'small', label: '65 Stickers / A4', sub: '5 × 13 Grid (38×21mm)' },
+                    { id: '40_per_a4', t: 'standard', label: '40 Stickers / A4', sub: '4 × 10 Grid (50×25mm)' },
+                    { id: '24_per_a4', t: 'large', label: '24 Stickers / A4', sub: '3 × 8 Grid (70×35mm)' },
+                    { id: '12_per_a4', t: 'custom', label: '12 Large Tags / A4', sub: '2 × 6 Grid (95×42mm)' },
+                  ].map((item) => (
                     <button
-                      key={tItem.id}
+                      key={item.id}
                       type="button"
-                      onClick={() => setLabelTemplate(tItem.id as LabelTemplateSize)}
+                      onClick={() => {
+                        setA4Preset(item.id as A4SheetPreset);
+                        setLabelTemplate(item.t as LabelTemplateSize);
+                      }}
                       className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                        labelTemplate === tItem.id
+                        a4Preset === item.id
                           ? 'border-[#0984E3] bg-blue-50/70 dark:bg-blue-950/40 ring-1 ring-[#0984E3]'
                           : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <p className="font-bold text-slate-900 dark:text-white">{tItem.label}</p>
-                      <p className="text-[10px] text-slate-500">{tItem.sub}</p>
+                      <p className="font-bold text-slate-900 dark:text-white">{item.label}</p>
+                      <p className="text-[10px] text-slate-500">{item.sub}</p>
                     </button>
                   ))}
                 </div>
               </div>
 
-              {labelTemplate === 'custom' && (
-                <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800">
+              {/* 2. Barcode Visual Theme */}
+              <div className="space-y-1.5">
+                <label className="block font-bold text-slate-700 dark:text-slate-300">
+                  2. Barcode Sticker Design Style
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'classic', label: 'Classic Retail', sub: 'Clean standard store sticker' },
+                    { id: 'modern_accent', label: 'Modern Header Band', sub: 'Colored top brand banner' },
+                    { id: 'discount_tag', label: 'Discount Price Tag', sub: 'Highlights MRP vs Save ₹' },
+                    { id: 'boutique', label: 'Boutique Minimal', sub: 'Apparel & gift tag look' },
+                  ].map((th) => (
+                    <button
+                      key={th.id}
+                      type="button"
+                      onClick={() => setVisualTheme(th.id as BarcodeVisualTheme)}
+                      className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                        visualTheme === th.id
+                          ? 'border-[#0984E3] bg-blue-50/70 dark:bg-blue-950/40 font-bold ring-1 ring-[#0984E3]'
+                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <p className="text-slate-900 dark:text-white font-bold">{th.label}</p>
+                      <p className="text-[10px] text-slate-500 font-normal">{th.sub}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Accent Color, Border Style & Bar Height */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Brand / Price Color
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {['#0984E3', '#0F172A', '#059669', '#E11D48', '#7C3AED'].map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => setAccentColor(col)}
+                        style={{ backgroundColor: col }}
+                        className={`w-6 h-6 rounded-full cursor-pointer transition ${
+                          accentColor === col ? 'ring-2 ring-offset-2 ring-[#0984E3] scale-110' : 'opacity-80'
+                        }`}
+                        title={`Select ${col}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Sticker Border Style
+                  </label>
+                  <select
+                    value={borderStyle}
+                    onChange={(e) => setBorderStyle(e.target.value as BarcodeBorderStyle)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold"
+                  >
+                    <option value="dashed">Dashed Cut Line</option>
+                    <option value="solid">Solid Frame</option>
+                    <option value="rounded">Rounded Tag</option>
+                    <option value="none">Borderless</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* 4. Custom Fields Configuration (Name, SKU, Price, Custom Tagline) */}
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <label className="block font-bold text-slate-800 dark:text-slate-200">
+                  3. Custom Fields (Name, SKU, Price &amp; Tagline)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
-                      Width (mm)
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                      Name Prefix (Optional)
                     </label>
                     <input
-                      type="number"
-                      min={25}
-                      max={110}
-                      value={customWidthMm}
-                      onChange={(e) => setCustomWidthMm(Number(e.target.value) || 50)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono"
+                      type="text"
+                      value={customNamePrefix}
+                      onChange={(e) => setCustomNamePrefix(e.target.value)}
+                      placeholder="e.g. [NEW] or Brand"
+                      className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
-                      Height (mm)
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                      SKU Field Label
                     </label>
                     <input
-                      type="number"
-                      min={18}
-                      max={90}
-                      value={customHeightMm}
-                      onChange={(e) => setCustomHeightMm(Number(e.target.value) || 30)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono"
+                      type="text"
+                      value={customSkuPrefix}
+                      onChange={(e) => setCustomSkuPrefix(e.target.value)}
+                      placeholder="SKU:"
+                      className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                      Price Field Label
+                    </label>
+                    <input
+                      type="text"
+                      value={customPriceLabel}
+                      onChange={(e) => setCustomPriceLabel(e.target.value)}
+                      placeholder="Price: or Offer:"
+                      className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                      Custom Extra Field
+                    </label>
+                    <input
+                      type="text"
+                      value={customExtraField}
+                      onChange={(e) => setCustomExtraField(e.target.value)}
+                      placeholder="e.g. Batch #A1 / Mfg 2026"
+                      className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs"
                     />
                   </div>
                 </div>
-              )}
 
-              {/* Sheet / Printer Layout Mode */}
-              <div className="space-y-1.5">
-                <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  Printer Output Layout
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaperMode('a4_sheet')}
-                    className={`p-2.5 rounded-xl border text-left cursor-pointer ${
-                      paperMode === 'a4_sheet'
-                        ? 'border-[#0984E3] bg-blue-50/70 dark:bg-blue-950/40 font-bold'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    <p className="text-slate-900 dark:text-white">A4 Sticker Sheet</p>
-                    <p className="text-[10px] text-slate-500">Multi-column grid sheet</p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPaperMode('thermal_roll')}
-                    className={`p-2.5 rounded-xl border text-left cursor-pointer ${
-                      paperMode === 'thermal_roll'
-                        ? 'border-[#0984E3] bg-blue-50/70 dark:bg-blue-950/40 font-bold'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    <p className="text-slate-900 dark:text-white">Thermal Barcode Roll</p>
-                    <p className="text-[10px] text-slate-500">TSC / Zebra / POS label roll</p>
-                  </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                      Footer Note / Tagline
+                    </label>
+                    <input
+                      type="text"
+                      value={customFooterText}
+                      onChange={(e) => setCustomFooterText(e.target.value)}
+                      placeholder="e.g. Best Quality • Fixed Price"
+                      className="w-full px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                      Paper Mode
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPaperMode('a4_sheet')}
+                        className={`py-1 px-2 rounded-lg border text-center font-bold cursor-pointer ${
+                          paperMode === 'a4_sheet'
+                            ? 'border-[#0984E3] bg-blue-50 dark:bg-blue-950/40 text-[#0984E3]'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                        }`}
+                      >
+                        A4 Sheet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaperMode('thermal_roll')}
+                        className={`py-1 px-2 rounded-lg border text-center font-bold cursor-pointer ${
+                          paperMode === 'thermal_roll'
+                            ? 'border-[#0984E3] bg-blue-50 dark:bg-blue-950/40 text-[#0984E3]'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                        }`}
+                      >
+                        Thermal Roll
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
               {/* Configurable Label Fields */}
-              <div className="space-y-2 pt-1">
+              <div className="space-y-1.5 pt-1">
                 <label className="block font-bold text-slate-700 dark:text-slate-300">
-                  Configurable Label Fields
+                  4. Toggle Label Fields (Name, SKU, Price, Barcode)
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    { label: 'Business Name', state: showBusinessName, setter: setShowBusinessName },
+                    { label: 'Shop Name', state: showBusinessName, setter: setShowBusinessName },
                     { label: 'Product Name', state: showProductName, setter: setShowProductName },
-                    { label: 'Barcode Graphic', state: showBarcodeGraphic, setter: setShowBarcodeGraphic },
-                    { label: 'Barcode Number', state: showHumanReadable, setter: setShowHumanReadable },
-                    { label: 'MRP', state: showMrp, setter: setShowMrp },
+                    { label: 'Barcode Bars', state: showBarcodeGraphic, setter: setShowBarcodeGraphic },
+                    { label: 'Barcode Digits', state: showHumanReadable, setter: setShowHumanReadable },
+                    { label: 'MRP Price', state: showMrp, setter: setShowMrp },
                     { label: 'Selling Price', state: showSellingPrice, setter: setShowSellingPrice },
+                    { label: 'Save ₹ Badge', state: showDiscountBadge, setter: setShowDiscountBadge },
                     { label: 'SKU Code', state: showSku, setter: setShowSku },
                   ].map((field) => (
                     <label
                       key={field.label}
-                      className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 cursor-pointer"
+                      className="flex items-center gap-2 p-1.5 rounded-lg bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 cursor-pointer"
                     >
                       <input
                         type="checkbox"
@@ -1270,51 +2146,121 @@ export const BarcodeManagementView: React.FC = () => {
               </div>
             </div>
 
-            {/* Right 7 Cols: Label Print Queue & Quantities */}
-            <div className="lg:col-span-7 bg-white dark:bg-[#1E272E] p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex flex-col justify-between space-y-4 text-xs">
+            {/* Right 7 Cols: Batch Print Job Queue, Quantities & Direct A4 Sheet Downloads */}
+            <div className="lg:col-span-7 bg-white dark:bg-[#1E272E] p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs flex flex-col justify-between space-y-4 text-xs">
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div>
-                    <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                      Product Label Queue & Quantities
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>Batch Print Job Queue ({printQueue.filter((q) => q.selected).length} Products)</span>
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      Select products and set how many barcode stickers to print for each item.
+                      Queue multiple generated barcode labels, adjust copy counts, and run a single bulk print job.
                     </p>
                   </div>
 
-                  {/* Quick Add Product to Print Queue */}
+                  {/* Quick Batch Queue Presets */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allBarcodedIds = products
+                          .filter((p) => p.barcode && p.barcodeStatus !== 'inactive')
+                          .map((p) => p.id);
+                        handleBulkQueueProducts(allBarcodedIds, 4);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold text-[11px] cursor-pointer"
+                    >
+                      + Queue All Products
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleMatchStockQuantities}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold text-[11px] cursor-pointer"
+                      title="Set each product's label count equal to its inventory stock"
+                    >
+                      Match Stock Qty
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetTotal =
+                          a4Preset === '65_per_a4'
+                            ? 65
+                            : a4Preset === '40_per_a4'
+                            ? 40
+                            : a4Preset === '24_per_a4'
+                            ? 24
+                            : 12;
+                        const selectedCount = printQueue.filter((q) => q.selected).length || 1;
+                        const perItem = Math.max(1, Math.floor(targetTotal / selectedCount));
+                        setPrintQueue((prev) =>
+                          prev.map((q) => (q.selected ? { ...q, quantity: perItem } : q))
+                        );
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-[#0984E3] border border-blue-200 dark:border-blue-800 font-bold text-[11px] cursor-pointer"
+                    >
+                      Auto-Fill Full A4 Page
+                    </button>
+                  </div>
+                </div>
+
+                {/* Secondary Batch Controls Strip: Add Single Product, Bulk Copy Setters, Select/Clear */}
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-[#12181F] p-2 rounded-xl border border-slate-200 dark:border-slate-800">
                   <select
                     defaultValue=""
                     onChange={(e) => {
                       if (e.target.value) {
-                        handleAddProductToPrintQueue(e.target.value);
+                        handleAddProductToPrintQueue(e.target.value, 4);
                         e.target.value = '';
                       }
                     }}
-                    className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-700 font-semibold text-slate-800 dark:text-slate-200"
+                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold text-slate-800 dark:text-slate-200 text-xs"
                   >
-                    <option value="">+ Add Product to Print Queue...</option>
+                    <option value="">+ Add Product to Batch Queue...</option>
                     {products
                       .filter((p) => p.barcode && p.barcodeStatus !== 'inactive')
                       .map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} ({p.barcode})
+                          {p.name} ({p.barcode}) — Stock: {p.stock}
                         </option>
                       ))}
                   </select>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-slate-500 font-semibold">Set Copies:</span>
+                    {[1, 4, 10].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => handleSetAllQueueCopies(cnt)}
+                        className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold hover:border-[#0984E3] cursor-pointer"
+                      >
+                        ×{cnt}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setPrintQueue([])}
+                      className="px-2 py-1 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold cursor-pointer ml-1"
+                    >
+                      Clear Queue
+                    </button>
+                  </div>
                 </div>
 
-                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
                   {printQueue.map((item) => {
                     const prod = products.find((p) => p.id === item.productId);
                     if (!prod) return null;
                     return (
                       <div
                         key={item.productId}
-                        className="p-3 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                        className="p-2.5 sm:p-3 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40"
                       >
-                        <label className="flex items-center gap-2.5 min-w-0 cursor-pointer">
+                        <label className="flex items-center gap-2.5 min-w-0 cursor-pointer flex-1">
                           <input
                             type="checkbox"
                             checked={item.selected}
@@ -1333,19 +2279,31 @@ export const BarcodeManagementView: React.FC = () => {
                             <p className="font-bold text-slate-900 dark:text-white truncate">
                               {prod.name}
                             </p>
-                            <p className="text-[10px] font-mono text-slate-500">
-                              Barcode: {prod.barcode} • SKU: {prod.sku} • Sale:{' '}
-                              {formatCurrency(prod.sellingPrice)}
+                            <p className="text-[10px] font-mono text-slate-500 truncate">
+                              {prod.barcode} • SKU: {prod.sku} • ₹{prod.sellingPrice}
                             </p>
                           </div>
                         </label>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] text-slate-500">Copies:</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadDesignedStickerPng(prod, business.name, currentDesignConfig);
+                              celebrateTaskCompletion(`Downloaded designed sticker for ${prod.name}!`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold text-[10px] flex items-center gap-1 cursor-pointer"
+                            title="Download Single Designed Sticker PNG"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span className="hidden sm:inline">PNG</span>
+                          </button>
+
+                          <span className="text-[10px] text-slate-500">Qty:</span>
                           <input
                             type="number"
                             min={1}
-                            max={100}
+                            max={200}
                             value={item.quantity}
                             onChange={(e) =>
                               setPrintQueue((prev) =>
@@ -1356,7 +2314,7 @@ export const BarcodeManagementView: React.FC = () => {
                                 )
                               )
                             }
-                            className="w-16 px-2 py-1 text-center font-mono font-bold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                            className="w-14 px-1.5 py-1 text-center font-mono font-bold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
                           />
                           <button
                             type="button"
@@ -1365,7 +2323,7 @@ export const BarcodeManagementView: React.FC = () => {
                                 prev.filter((q) => q.productId !== item.productId)
                               )
                             }
-                            className="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                            className="p-1 text-slate-400 hover:text-rose-500 cursor-pointer"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -1376,186 +2334,392 @@ export const BarcodeManagementView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  Total Stickers Ready: <span className="text-[#0984E3] font-mono">{expandedLabelsToRender.length}</span>
-                </span>
+              {/* A4 Sheet Download & Print Action Bar */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#12181F] border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Total Designed Stickers on A4 Sheet:{' '}
+                    <span className="text-[#0984E3] font-mono font-black">
+                      {expandedLabelsToRender.length} Stickers
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Standard A4 (210mm × 297mm) High-Res Ready
+                  </span>
+                </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {/* 1. Generate & Download A4 PDF Sheet (.pdf) */}
+                  <button
+                    type="button"
+                    disabled={expandedLabelsToRender.length === 0}
+                    onClick={() => {
+                      downloadA4BarcodeSheetPdf(
+                        expandedLabelsToRender.map((item) => item.product),
+                        business.name,
+                        currentDesignConfig,
+                        false
+                      );
+                      celebrateTaskCompletion(
+                        `A4 Barcode PDF Sheet (${expandedLabelsToRender.length} stickers) downloaded!`
+                      );
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download A4 PDF Sheet</span>
+                  </button>
+
+                  {/* 2. Download Full A4 Sheet High-Res PNG */}
+                  <button
+                    type="button"
+                    disabled={expandedLabelsToRender.length === 0 || isDownloadingA4Sheet}
+                    onClick={async () => {
+                      setIsDownloadingA4Sheet(true);
+                      try {
+                        await downloadA4BarcodeSheetPng(
+                          expandedLabelsToRender.map((item) => item.product),
+                          business.name,
+                          currentDesignConfig
+                        );
+                        celebrateTaskCompletion(
+                          `A4 Barcode Sheet (${expandedLabelsToRender.length} stickers) PNG downloaded!`
+                        );
+                      } finally {
+                        setIsDownloadingA4Sheet(false);
+                      }
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {isDownloadingA4Sheet
+                        ? 'Generating A4...'
+                        : `Download A4 Sheet (PNG)`}
+                    </span>
+                  </button>
+
+                  {/* 3. Direct Print A4 Sheet */}
                   <button
                     type="button"
                     onClick={() => handleTriggerPrintLabels(true)}
                     disabled={expandedLabelsToRender.length === 0}
-                    className="px-4 py-2.5 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-40 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    className="py-2.5 px-3 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] disabled:opacity-40 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer"
                   >
                     <Printer className="w-4 h-4" />
-                    <span>Print Selected Labels ({expandedLabelsToRender.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerPrintLabels(false)}
-                    disabled={printQueue.length === 0}
-                    className="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>Print All in Queue</span>
+                    <span>Print A4 Sheet ({expandedLabelsToRender.length})</span>
                   </button>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* LIVE PRINT SHEET PREVIEW & PRINTABLE CANVAS */}
-          <div className="bg-white text-black p-6 rounded-2xl border border-slate-200 shadow-xs print:border-0 print:p-0 print:shadow-none">
-            <div className="print:hidden flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+          {/* LIVE DESIGNED A4 SHEET PREVIEW & PRINTABLE CANVAS */}
+          <div className="bg-white text-black p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-xs print:border-0 print:p-0 print:shadow-none">
+            <div className="print:hidden flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-4">
               <div>
                 <h3 className="text-sm font-black text-slate-900">
-                  Live Label Sheet Preview ({paperMode === 'a4_sheet' ? 'A4 Sticker Grid' : 'Thermal Roll Layout'})
+                  Live Label Designer — {paperMode === 'a4_sheet' ? 'A4 Barcode Sheet (210mm × 297mm)' : 'Thermal Roll'} Preview
                 </h3>
                 <p className="text-xs text-slate-500">
-                  High-contrast vector bars with proper quiet zones for optical & laser POS scanners.
+                  Theme: <strong className="uppercase">{visualTheme.replace('_', ' ')}</strong> • Layout:{' '}
+                  <strong>{a4Preset.replace(/_/g, ' ').toUpperCase()}</strong> • {expandedLabelsToRender.length} Stickers
                 </p>
               </div>
-              <span className="text-xs font-mono font-bold text-slate-600">
-                {expandedLabelsToRender.length} Labels
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadA4BarcodeSheetPdf(
+                      expandedLabelsToRender.map((item) => item.product),
+                      business.name,
+                      currentDesignConfig,
+                      false
+                    );
+                    celebrateTaskCompletion(
+                      `A4 Barcode PDF Sheet (${expandedLabelsToRender.length} stickers) downloaded!`
+                    );
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download A4 PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadA4BarcodeSheetPng(
+                      expandedLabelsToRender.map((item) => item.product),
+                      business.name,
+                      currentDesignConfig
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download A4 PNG</span>
+                </button>
+              </div>
             </div>
 
             <div
-              className={`flex flex-wrap gap-3 ${
-                paperMode === 'thermal_roll' ? 'flex-col items-center' : 'justify-start'
-              }`}
+              className={
+                paperMode === 'thermal_roll'
+                  ? 'flex flex-col items-center gap-3'
+                  : `grid gap-2.5 ${
+                      a4Preset === '65_per_a4'
+                        ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5'
+                        : a4Preset === '40_per_a4'
+                        ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'
+                        : a4Preset === '12_per_a4'
+                        ? 'grid-cols-1 sm:grid-cols-2'
+                        : 'grid-cols-2 sm:grid-cols-3'
+                    }`
+              }
             >
-              {expandedLabelsToRender.map(({ key, product }) => (
-                <div
-                  key={key}
-                  style={getLabelDimensionsStyle()}
-                  className="border border-dashed border-slate-300 print:border-slate-400 rounded-lg p-2 bg-white text-black flex flex-col items-center justify-between text-center break-inside-avoid"
-                >
-                  {showBusinessName && (
-                    <p className="text-[9px] font-black uppercase tracking-wider text-slate-700 truncate w-full">
-                      {business.name}
-                    </p>
-                  )}
-
-                  {showProductName && (
-                    <p className="text-[11px] font-extrabold text-black leading-tight line-clamp-1 w-full">
-                      {product.name}
-                    </p>
-                  )}
-
-                  {showBarcodeGraphic && (
-                    <div className="my-0.5">
-                      <BarcodeSvg
-                        value={product.barcode}
-                        format={product.barcodeFormat || detectBarcodeFormat(product.barcode)}
-                        height={labelTemplate === 'small' ? 28 : labelTemplate === 'large' ? 46 : 36}
-                        moduleWidth={labelTemplate === 'small' ? 1.2 : 1.45}
-                        showText={showHumanReadable}
-                        quietZoneModules={8}
-                      />
-                    </div>
-                  )}
-
-                  {!showBarcodeGraphic && showHumanReadable && (
-                    <p className="font-mono text-xs font-bold tracking-widest my-1">
-                      {product.barcode}
-                    </p>
-                  )}
-
-                  <div className="w-full flex items-center justify-around text-[10px] font-bold border-t border-slate-200 pt-1 mt-0.5">
-                    {showMrp && (
-                      <span className="text-slate-600 line-through">
-                        MRP: ₹{product.mrp}
-                      </span>
+              {expandedLabelsToRender.map(({ key, product }) => {
+                const savings = Math.max(0, (product.mrp || 0) - (product.sellingPrice || 0));
+                return (
+                  <div
+                    key={key}
+                    style={{
+                      ...(paperMode === 'thermal_roll' ? getLabelDimensionsStyle() : {}),
+                      borderColor:
+                        borderStyle === 'none'
+                          ? 'transparent'
+                          : visualTheme === 'modern_accent'
+                          ? accentColor
+                          : '#CBD5E1',
+                      borderStyle: borderStyle === 'none' ? 'none' : borderStyle === 'solid' ? 'solid' : 'dashed',
+                      borderWidth: borderStyle === 'none' ? 0 : borderStyle === 'solid' ? '1.5px' : '1px',
+                      borderRadius: borderStyle === 'rounded' ? '12px' : '6px',
+                    }}
+                    className="p-2 bg-white text-black flex flex-col items-center justify-between text-center break-inside-avoid overflow-hidden"
+                  >
+                    {showBusinessName && (
+                      <div
+                        style={
+                          visualTheme === 'modern_accent'
+                            ? { backgroundColor: accentColor, color: '#FFFFFF' }
+                            : { color: visualTheme === 'boutique' ? accentColor : '#334155' }
+                        }
+                        className="w-full py-0.5 px-1.5 rounded-xs text-[9px] font-black uppercase tracking-wider truncate mb-0.5"
+                      >
+                        {business.name}
+                      </div>
                     )}
-                    {showSellingPrice && (
-                      <span className="font-black text-black text-[11px]">
-                        ₹{product.sellingPrice}
-                      </span>
+
+                    {showProductName && (
+                      <p className="text-[11px] font-extrabold text-black leading-tight line-clamp-1 w-full">
+                        {customNamePrefix.trim() ? `${customNamePrefix.trim()} ` : ''}
+                        {product.name}
+                      </p>
+                    )}
+
+                    {showBarcodeGraphic && (
+                      <div className="my-0.5 max-w-full overflow-hidden">
+                        <BarcodeSvg
+                          value={product.barcode}
+                          format={product.barcodeFormat || detectBarcodeFormat(product.barcode)}
+                          height={a4Preset === '65_per_a4' ? 26 : a4Preset === '12_per_a4' ? 46 : 34}
+                          moduleWidth={a4Preset === '65_per_a4' ? 1.15 : 1.4}
+                          showText={showHumanReadable}
+                          quietZoneModules={7}
+                        />
+                      </div>
+                    )}
+
+                    {!showBarcodeGraphic && showHumanReadable && (
+                      <p className="font-mono text-xs font-bold tracking-widest my-1">
+                        {product.barcode}
+                      </p>
+                    )}
+
+                    {(showMrp || showSellingPrice) && (
+                      <div className="w-full flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-bold border-t border-slate-200 pt-1 mt-0.5">
+                        {showMrp && (
+                          <span className="text-slate-500 line-through">
+                            MRP: ₹{product.mrp}
+                          </span>
+                        )}
+                        {showSellingPrice && (
+                          <span
+                            style={{
+                              color: visualTheme === 'discount_tag' ? '#E11D48' : accentColor,
+                            }}
+                            className="font-black text-[11px]"
+                          >
+                            {customPriceLabel.trim() ? `${customPriceLabel.trim()} ` : ''}₹{product.sellingPrice}
+                          </span>
+                        )}
+                        {showDiscountBadge && savings > 0 && (
+                          <span className="px-1 py-0.2 rounded bg-rose-100 text-rose-700 text-[8.5px] font-extrabold">
+                            Save ₹{savings}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {(showSku || customExtraField.trim() || customFooterText.trim()) && (
+                      <p className="text-[8.5px] font-mono text-slate-500 leading-none mt-0.5 truncate w-full">
+                        {[
+                          showSku ? `${customSkuPrefix.trim() ? `${customSkuPrefix.trim()} ` : ''}${product.sku}` : '',
+                          customExtraField.trim(),
+                          customFooterText.trim(),
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </p>
                     )}
                   </div>
-
-                  {showSku && (
-                    <p className="text-[8.5px] font-mono text-slate-500 leading-none mt-0.5">
-                      SKU: {product.sku}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 4: BARCODE HISTORY & AUDIT TRAIL                                  */}
+      {/* TAB 5: BARCODE HISTORY LOG (WITH DATE, USER, PRODUCT & ACTION FILTERS)*/}
       {/* ===================================================================== */}
       {activeTab === 'history' && (
         <div className="print:hidden bg-white dark:bg-[#1E272E] p-5 rounded-2xl border border-slate-200 dark:border-[#2A3642] shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
             <div>
               <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <History className="w-4 h-4 text-[#0984E3]" />
-                <span>Barcode Generation & Print Audit Log ({barcodeHistory.length})</span>
+                <span>Barcode History &amp; Audit Trail ({barcodeHistory.length})</span>
               </h2>
               <p className="text-xs text-slate-500">
-                Complete chronological record of generated, manually assigned, regenerated, deactivated, and printed barcodes synced with Firebase.
+                Immutable chronological audit log of generated, edited, replaced, deactivated, downloaded, and printed barcodes.
               </p>
             </div>
+          </div>
+
+          {/* Audit Filters: Product, Action, User, Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={historyProductSearch}
+                onChange={(e) => setHistoryProductSearch(e.target.value)}
+                placeholder="Filter by Product, SKU, or Barcode..."
+                className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              />
+            </div>
+
+            <select
+              value={historyActionFilter}
+              onChange={(e) => setHistoryActionFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+            >
+              <option value="all">All Actions</option>
+              <option value="generated">Barcode Generated</option>
+              <option value="assigned">Barcode Assigned / Edited</option>
+              <option value="regenerated">Barcode Replaced</option>
+              <option value="deactivated">Barcode Deactivated</option>
+              <option value="printed">Barcode Labels Printed</option>
+            </select>
+
+            <input
+              type="text"
+              value={historyUserFilter === 'all' ? '' : historyUserFilter}
+              onChange={(e) => setHistoryUserFilter(e.target.value || 'all')}
+              placeholder="Filter by User / Staff..."
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+            />
+
+            <input
+              type="date"
+              value={historyDateFilter}
+              onChange={(e) => setHistoryDateFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+            />
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 dark:bg-[#12181F] text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="py-2.5 px-3">Timestamp</th>
-                  <th className="py-2.5 px-3">Product Name & SKU</th>
-                  <th className="py-2.5 px-3">Barcode Value</th>
+                  <th className="py-2.5 px-3">Date &amp; Time</th>
+                  <th className="py-2.5 px-3">User / Staff</th>
+                  <th className="py-2.5 px-3">Product &amp; SKU</th>
+                  <th className="py-2.5 px-3">New Barcode</th>
                   <th className="py-2.5 px-3">Format</th>
                   <th className="py-2.5 px-3">Action</th>
-                  <th className="py-2.5 px-3">Created By</th>
-                  <th className="py-2.5 px-3">Notes</th>
+                  <th className="py-2.5 px-3">Related Operation / Qty</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {barcodeHistory.map((h) => (
-                  <tr key={h.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
-                      {new Date(h.createdAt).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <p className="font-bold text-slate-900 dark:text-white">{h.productName}</p>
-                      <p className="text-[10px] font-mono text-slate-400">SKU: {h.sku}</p>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">
-                      {h.barcodeValue}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[10px] font-bold text-[#0984E3]">
-                      {h.barcodeFormat}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          h.action === 'generated' || h.action === 'assigned'
-                            ? 'bg-emerald-500/10 text-emerald-600'
-                            : h.action === 'printed'
-                            ? 'bg-blue-500/10 text-[#0984E3]'
-                            : h.action === 'deactivated'
-                            ? 'bg-rose-500/10 text-rose-500'
-                            : 'bg-amber-500/10 text-amber-600'
-                        }`}
-                      >
-                        {h.action}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-700 dark:text-slate-300">
-                      {h.createdBy}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-500">{h.notes || '-'}</td>
-                  </tr>
-                ))}
+                {barcodeHistory
+                  .filter((h) => {
+                    if (
+                      historyActionFilter !== 'all' &&
+                      h.action !== historyActionFilter
+                    ) {
+                      return false;
+                    }
+                    if (
+                      historyUserFilter !== 'all' &&
+                      !h.createdBy
+                        .toLowerCase()
+                        .includes(historyUserFilter.toLowerCase())
+                    ) {
+                      return false;
+                    }
+                    if (
+                      historyDateFilter &&
+                      !h.createdAt.startsWith(historyDateFilter)
+                    ) {
+                      return false;
+                    }
+                    if (historyProductSearch.trim()) {
+                      const q = historyProductSearch.toLowerCase();
+                      return (
+                        h.productName.toLowerCase().includes(q) ||
+                        h.sku.toLowerCase().includes(q) ||
+                        h.barcodeValue.toLowerCase().includes(q)
+                      );
+                    }
+                    return true;
+                  })
+                  .map((h) => (
+                    <tr key={h.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {new Date(h.createdAt).toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-700 dark:text-slate-300">
+                        {h.createdBy}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <p className="font-bold text-slate-900 dark:text-white">{h.productName}</p>
+                        <p className="text-[10px] font-mono text-slate-400">SKU: {h.sku}</p>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">
+                        {h.barcodeValue}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[10px] font-bold text-[#0984E3]">
+                        {h.barcodeFormat}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            h.action === 'generated' || h.action === 'assigned'
+                              ? 'bg-emerald-500/10 text-emerald-600'
+                              : h.action === 'printed'
+                              ? 'bg-blue-500/10 text-[#0984E3]'
+                              : h.action === 'deactivated'
+                              ? 'bg-rose-500/10 text-rose-500'
+                              : 'bg-amber-500/10 text-amber-600'
+                          }`}
+                        >
+                          {h.action}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-500">{h.notes || '-'}</td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -1601,7 +2765,23 @@ export const BarcodeManagementView: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => downloadBarcodeSvg(viewingProduct, business.name)}
+                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>SVG</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadBarcodePng(viewingProduct, business.name)}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>PNG Sticker</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1609,15 +2789,15 @@ export const BarcodeManagementView: React.FC = () => {
                   setViewingProduct(null);
                   setActiveTab('print');
                 }}
-                className="px-4 py-2 rounded-xl bg-[#0984E3] text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-[#0984E3] text-white font-bold flex items-center gap-1.5 cursor-pointer"
               >
-                <Printer className="w-4 h-4" />
-                <span>Print Label</span>
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewingProduct(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold cursor-pointer"
+                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-bold cursor-pointer"
               >
                 Close
               </button>

@@ -9,7 +9,13 @@ import {
 
 export type { PaymentMethod, PaymentStatus, DiscountMode, InvoiceItem, TaxBreakdownItem, StaffPermissions };
 
-export type InvoiceType = 'tax_invoice' | 'bill_of_supply' | 'proforma' | 'credit_note' | 'debit_note';
+export type InvoiceType =
+  | 'tax_invoice'
+  | 'bill_of_supply'
+  | 'commercial_invoice'
+  | 'proforma'
+  | 'credit_note'
+  | 'debit_note';
 
 export type SyncStatus = 'synced' | 'pending_sync' | 'syncing' | 'sync_failed' | 'conflict';
 
@@ -18,6 +24,8 @@ export interface LineItemInput {
   productName?: string;
   sku?: string;
   hsn?: string;
+  supplyNature?: 'goods' | 'services';
+  taxCategory?: 'taxable' | 'exempt' | 'nil_rated' | 'zero_rated' | 'non_gst';
   unitPrice: number;
   quantity: number;
   unit?: string;
@@ -26,6 +34,7 @@ export interface LineItemInput {
   gstRate: number;
   isInterState: boolean;
   taxMode?: 'exclusive' | 'inclusive';
+  gstRegistrationType?: 'regular' | 'composition' | 'unregistered';
 }
 
 export interface ComputedLineItem {
@@ -49,6 +58,8 @@ export interface BillCalculationInput {
     productName: string;
     sku?: string;
     hsn?: string;
+    supplyNature?: 'goods' | 'services';
+    taxCategory?: 'taxable' | 'exempt' | 'nil_rated' | 'zero_rated' | 'non_gst';
     unitPrice: number;
     quantity: number;
     unit?: string;
@@ -63,6 +74,7 @@ export interface BillCalculationInput {
   otherCharges?: number;
   isInterState: boolean;
   taxMode?: 'exclusive' | 'inclusive';
+  gstRegistrationType?: 'regular' | 'composition' | 'unregistered';
   roundOffEnabled?: boolean;
   amountPaid?: number | null | '';
   paymentMethod?: PaymentMethod;
@@ -99,6 +111,8 @@ export interface BillCalculationResult {
     productName: string;
     sku: string;
     hsn: string;
+    supplyNature?: 'goods' | 'services';
+    taxCategory?: 'taxable' | 'exempt' | 'nil_rated' | 'zero_rated' | 'non_gst';
     quantity: number;
     unit: string;
     price: number;

@@ -14,6 +14,7 @@ import { useShop } from '../context/ShopContext';
 import { Expense, ExpenseCategory } from '../types';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { celebrateTaskCompletion } from '../utils/motion';
+import { validateExpenseInput } from '../shared/validation';
 
 const CATEGORIES: ExpenseCategory[] = [
   'Rent',
@@ -43,6 +44,7 @@ export const ExpensesView: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'bank_transfer'>('upi');
   const [description, setDescription] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Filtered
   const filteredExpenses = useMemo(() => {
@@ -78,16 +80,26 @@ export const ExpensesView: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !amount) return;
+    const validation = validateExpenseInput({
+      category,
+      amount,
+      description: title,
+      date,
+    });
+    if (!validation.valid) {
+      setFormError(validation.firstError || 'Please check the expense fields.');
+      return;
+    }
+    setFormError(null);
 
     addExpense({
-      title,
+      title: title.trim(),
       amount: Number(amount),
       category,
       date,
       paymentMethod,
-      description,
-      referenceNo,
+      description: description.trim(),
+      referenceNo: referenceNo.trim(),
     });
 
     celebrateTaskCompletion('Expense recorded successfully!');
@@ -303,6 +315,12 @@ export const ExpensesView: React.FC = () => {
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Record Business Expense
             </h3>
+
+            {formError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-bold">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>

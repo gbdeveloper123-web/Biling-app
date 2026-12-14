@@ -1,170 +1,359 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   LayoutDashboard,
-  CreditCard,
-  TrendingUp,
-  ShoppingCart,
-  ShoppingBag,
+  Receipt,
+  FileText,
+  FileSpreadsheet,
   Boxes,
   Users,
-  Building2,
+  Truck,
   BookOpen,
-  Receipt,
+  ShoppingBag,
+  Wallet,
   RotateCcw,
   BarChart3,
-  FileCheck2,
-  ShieldCheck,
-  ShieldAlert,
-  Bell,
+  Scale,
   Sparkles,
+  UserCheck,
   Settings,
-  Database,
   X,
-  Layers,
-  ChevronLeft,
-  ChevronRight,
-  LogOut,
+  PlusCircle,
   Barcode,
+  ShieldAlert,
+  Lock,
+  ShoppingCart,
   Crown,
-  FileSpreadsheet,
-  Activity,
-  History,
+  Puzzle,
+  Gauge,
+  CreditCard,
+  Briefcase,
+  Headphones,
+  Gift,
+  ClipboardList,
+  Search,
+  PanelLeftClose,
+  GitBranch,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
-import { playClickSound, triggerHaptic } from '../utils/motion';
 import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
-import { mapViewToPermissionModule } from '../shared/staffPermissions';
+import { PermissionModuleId } from '../shared/staffPermissions';
 
-interface Props {
+interface SidebarProps {
   isOpenMobile: boolean;
   onCloseMobile: () => void;
 }
 
-export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
+interface NavItemConfig {
+  id: AppView;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  count?: number;
+  countTone?: 'primary' | 'warning' | 'danger';
+  highlight?: boolean;
+  moduleKey?: PermissionModuleId;
+  keywords?: string[];
+}
+
+interface NavSectionConfig {
+  title: string;
+  items: NavItemConfig[];
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile }) => {
   const {
     activeView,
     setActiveView,
+    openAdditionalWork,
     analytics,
-    notifications,
-    business,
-    resetToDemoData,
-    desktopSidebarCollapsed,
-    setDesktopSidebarCollapsed,
-    logoutUser,
-    authUser,
     language,
     t,
-    cartCount,
-    quotations,
+    currentStaff,
     isCurrentStaffOwner,
     hasPermission,
+    authUser,
+    cartCount,
+    customers,
+    branches,
+    desktopSidebarCollapsed,
+    setDesktopSidebarCollapsed,
   } = useShop();
 
-  const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const [moduleFilter, setModuleFilter] = useState('');
 
-  const allNavItems: {
-    id: AppView;
-    label: string;
-    icon: React.ElementType;
-    badge?: string | number;
-    badgeColor?: string;
-  }[] = [
-    { id: 'dashboard', label: t('dashboard') || 'Dashboard', icon: LayoutDashboard },
-    { id: 'billing', label: t('billing') || 'Quick Billing / POS', icon: CreditCard, badge: 'Fast', badgeColor: 'bg-emerald-500' },
-    { id: 'invoices', label: t('invoices') || 'Invoices & Sales', icon: TrendingUp },
-    {
-      id: 'quotations',
-      label: 'Quotations & Estimates',
-      icon: FileSpreadsheet,
-      badge: quotations.length > 0 ? quotations.length : 'Quote',
-      badgeColor: 'bg-indigo-600',
-    },
-    { id: 'purchases', label: t('purchases') || 'Purchases & Bills', icon: ShoppingBag },
-    {
-      id: 'inventory',
-      label: t('inventory') || 'Inventory & Stock',
-      icon: Boxes,
-      badge: analytics.lowStockCount > 0 ? `${analytics.lowStockCount} Low` : undefined,
-      badgeColor: 'bg-rose-500',
-    },
-    { id: 'customers', label: t('customers') || 'Customers', icon: Users },
-    { id: 'suppliers', label: t('suppliers') || 'Suppliers', icon: Building2 },
-    {
-      id: 'khata',
-      label: t('khata') || 'Khata / Udhaar',
-      icon: BookOpen,
-      badge: analytics.pendingPayments > 0 ? 'Dues' : undefined,
-      badgeColor: 'bg-amber-500',
-    },
-    { id: 'expenses', label: t('expenses') || 'Expenses', icon: Receipt },
-    { id: 'returns', label: 'Returns & Credit Notes', icon: RotateCcw, badge: 'CN', badgeColor: 'bg-cyan-600' },
-    { id: 'reports', label: t('reports') || 'Reports & P&L', icon: BarChart3 },
-    { id: 'gst', label: t('gst') || 'GST Reports & ITC', icon: FileCheck2 },
-    {
-      id: 'barcode_manager',
-      label: 'GENERATE BARCODE & BARCODE INFO',
-      icon: Barcode,
-      badge: 'POS',
-      badgeColor: 'bg-blue-600',
-    },
-    { id: 'ai_assistant', label: t('ai_assistant') || 'Goldnifi AI', icon: Sparkles, badge: 'AI', badgeColor: 'bg-purple-600' },
-    {
-      id: 'cart',
-      label: 'Cart & Plans',
-      icon: ShoppingCart,
-      badge: cartCount > 0 ? cartCount : undefined,
-      badgeColor: 'bg-gradient-to-r from-[#0984E3] to-[#00CEC9]',
-    },
-    { id: 'staff', label: t('staff') || 'Staff & Roles', icon: ShieldCheck },
-    {
-      id: 'subscription',
-      label: 'Subscription Plans',
-      icon: Crown,
-      badge: 'PRO',
-      badgeColor: 'bg-gradient-to-r from-amber-500 to-orange-500',
-    },
-    {
-      id: 'usage_limits',
-      label: 'My Usage & Limits',
-      icon: Activity,
-    },
-    {
-      id: 'addons',
-      label: 'Add-ons',
-      icon: Layers,
-      badge: 'Store',
-      badgeColor: 'bg-indigo-600',
-    },
-    {
-      id: 'payment_history',
-      label: 'Payment History',
-      icon: History,
-    },
-    {
-      id: 'notifications',
-      label: t('notifications') || 'Notifications',
-      icon: Bell,
-      badge: unreadNotifs > 0 ? unreadNotifs : undefined,
-      badgeColor: 'bg-rose-500',
-    },
-    { id: 'settings', label: t('settings') || 'Settings & Profile', icon: Settings },
-    { id: 'super_admin', label: 'Super Admin (Owner Only)', icon: ShieldAlert, badge: 'Owner', badgeColor: 'bg-amber-600' },
-  ];
+  // Count customers with active credit balance for Khata indicator
+  const activeKhataCount = useMemo(() => {
+    return customers.filter((c) => (c.outstandingBalance || 0) > 0).length;
+  }, [customers]);
 
-  // Owner always sees every module ("owner ke pass sab acces ho sab kar sakta hai").
-  // Non-owner staff only see modules for which they have 'view' permission.
-  const navItems = allNavItems.filter((item) => {
-    if (isCurrentStaffOwner) return true;
-    if (item.id === 'super_admin') return false;
-    const modId = mapViewToPermissionModule(item.id);
-    if (!modId) return true;
-    return hasPermission(modId, 'view');
-  });
+  const sections: NavSectionConfig[] = useMemo(
+    () => [
+      {
+        title: language === 'hi' ? 'मुख्य संचालन और POS' : 'Core & POS',
+        items: [
+          {
+            id: 'dashboard',
+            label: t('dashboard'),
+            icon: LayoutDashboard,
+            moduleKey: 'dashboard',
+          },
+          {
+            id: 'billing',
+            label: t('billing'),
+            icon: Receipt,
+            highlight: true,
+            moduleKey: 'billing',
+          },
+          {
+            id: 'cart',
+            label: language === 'hi' ? 'POS कार्ट' : 'POS Cart',
+            icon: ShoppingCart,
+            count: cartCount > 0 ? cartCount : undefined,
+            countTone: 'primary',
+            moduleKey: 'billing',
+          },
+          {
+            id: 'branches',
+            label: language === 'hi' ? 'ब्रांच मैनेजमेंट' : 'Branch Management',
+            icon: GitBranch,
+            count: branches.length > 0 ? branches.length : undefined,
+            countTone: 'primary',
+            moduleKey: 'settings',
+            keywords: ['branch', 'branches', 'stock transfer', 'multi-store', 'outlet', 'company'],
+          },
+        ],
+      },
+      {
+        title: language === 'hi' ? 'बिक्री और ऑर्डर' : 'Sales & Orders',
+        items: [
+          {
+            id: 'invoices',
+            label: t('invoices'),
+            icon: FileText,
+            moduleKey: 'invoices',
+          },
+          {
+            id: 'orders',
+            label: language === 'hi' ? 'ऑर्डर और ऑफर्स' : 'Orders & Offers',
+            icon: ClipboardList,
+            moduleKey: 'invoices',
+          },
+          {
+            id: 'quotations',
+            label: t('quotations'),
+            icon: FileSpreadsheet,
+            moduleKey: 'invoices',
+          },
+          {
+            id: 'returns',
+            label: t('returns'),
+            icon: RotateCcw,
+            moduleKey: 'returns',
+          },
+        ],
+      },
+      {
+        title: language === 'hi' ? 'इन्वेंटरी और पार्टियां' : 'Inventory & Parties',
+        items: [
+          {
+            id: 'inventory',
+            label: t('inventory'),
+            icon: Boxes,
+            count: analytics.lowStockCount > 0 ? analytics.lowStockCount : undefined,
+            countTone: 'danger',
+            moduleKey: 'inventory',
+          },
+          {
+            id: 'barcode_manager',
+            label: language === 'hi' ? 'बारकोड मैनेजर' : 'Barcode Manager',
+            icon: Barcode,
+            moduleKey: 'inventory',
+          },
+          {
+            id: 'customers',
+            label: t('customers'),
+            icon: Users,
+            moduleKey: 'customers',
+          },
+          {
+            id: 'suppliers',
+            label: t('suppliers'),
+            icon: Truck,
+            moduleKey: 'suppliers',
+          },
+        ],
+      },
+      {
+        title: language === 'hi' ? 'खाता, GST और रिपोर्ट्स' : 'Accounting, GST & Reports',
+        items: [
+          {
+            id: 'khata',
+            label: t('khata'),
+            icon: BookOpen,
+            count: activeKhataCount > 0 ? activeKhataCount : undefined,
+            countTone: 'warning',
+            moduleKey: 'khata',
+          },
+          {
+            id: 'purchases',
+            label: t('purchases'),
+            icon: ShoppingBag,
+            moduleKey: 'purchases',
+          },
+          {
+            id: 'expenses',
+            label: t('expenses'),
+            icon: Wallet,
+            moduleKey: 'expenses',
+          },
+          {
+            id: 'reports',
+            label: t('reports'),
+            icon: BarChart3,
+            moduleKey: 'reports',
+          },
+          {
+            id: 'gst',
+            label: t('gst'),
+            icon: Scale,
+            moduleKey: 'gst',
+          },
+          {
+            id: 'ai_assistant',
+            label: t('ai_assistant'),
+            icon: Sparkles,
+            moduleKey: 'reports',
+          },
+        ],
+      },
+      {
+        title: language === 'hi' ? 'टीम और सब्सक्रिप्शन' : 'Team & Subscription',
+        items: [
+          {
+            id: 'staff',
+            label: t('staff'),
+            icon: UserCheck,
+            moduleKey: 'staff',
+          },
+          {
+            id: 'subscription',
+            label: language === 'hi' ? 'सब्सक्रिप्शन प्लान' : 'Subscription Plans',
+            icon: Crown,
+            moduleKey: 'settings',
+          },
+          {
+            id: 'addons',
+            label: language === 'hi' ? 'ऐड-ऑन मार्केटप्लेस' : 'Add-Ons Marketplace',
+            icon: Puzzle,
+            moduleKey: 'settings',
+          },
+          {
+            id: 'usage_limits',
+            label: language === 'hi' ? 'उपयोग और सीमाएं' : 'Usage & Limits',
+            icon: Gauge,
+            moduleKey: 'settings',
+          },
+          {
+            id: 'payment_history',
+            label: language === 'hi' ? 'पेमेंट हिस्ट्री' : 'Payment History',
+            icon: CreditCard,
+            moduleKey: 'settings',
+          },
+          {
+            id: 'referrals',
+            label: language === 'hi' ? 'रेफरल प्रोग्राम' : 'Referral Program',
+            icon: Gift,
+            moduleKey: 'settings',
+          },
+        ],
+      },
+      {
+        title: language === 'hi' ? 'अतिरिक्त कार्य, सहायता और सेटिंग्स' : 'Operations, Support & Settings',
+        items: [
+          {
+            id: 'additional_work',
+            label: language === 'hi' ? 'अतिरिक्त कार्य (Additional Work)' : 'Additional Work',
+            icon: Briefcase,
+            count: 4,
+            countTone: 'primary',
+            moduleKey: 'settings',
+            keywords: [
+              'data migration',
+              'opening balances',
+              'excel',
+              'csv',
+              'previous bills',
+              'branch',
+              'branches',
+              'stock transfer',
+              'multi-store',
+              'backup',
+              'json',
+              'restore',
+              'recovery',
+              'legal',
+              'privacy',
+              'terms',
+              'refund',
+              'grievance',
+              'dpa',
+              'document centre',
+            ],
+          },
+          {
+            id: 'support',
+            label: language === 'hi' ? 'सहायता और सपोर्ट' : 'Help & Support',
+            icon: Headphones,
+            moduleKey: 'dashboard',
+          },
+          {
+            id: 'settings',
+            label: t('settings'),
+            icon: Settings,
+            moduleKey: 'settings',
+            keywords: [
+              'business profile',
+              'gst',
+              'invoice template',
+              'bank',
+              'upi',
+              'whatsapp',
+              'firebase',
+              'subscription',
+              'account',
+              'security',
+              'delete account',
+            ],
+          },
+        ],
+      },
+    ],
+    [language, t, cartCount, branches.length, analytics.lowStockCount, activeKhataCount]
+  );
 
-  const handleSelect = (view: AppView) => {
-    playClickSound();
-    triggerHaptic('light');
-    setActiveView(view);
+  // Filter sections when user types in module filter box
+  const filteredSections = useMemo(() => {
+    const q = moduleFilter.trim().toLowerCase();
+    if (!q) return sections;
+    return sections
+      .map((sec) => ({
+        ...sec,
+        items: sec.items.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) ||
+            item.id.toLowerCase().includes(q) ||
+            sec.title.toLowerCase().includes(q) ||
+            (item.keywords && item.keywords.some((kw) => kw.toLowerCase().includes(q)))
+        ),
+      }))
+      .filter((sec) => sec.items.length > 0);
+  }, [sections, moduleFilter]);
+
+  const handleNav = (id: AppView) => {
+    if (id === 'additional_work') {
+      openAdditionalWork('overview');
+    } else {
+      setActiveView(id);
+    }
     onCloseMobile();
   };
 
@@ -173,156 +362,218 @@ export const Sidebar: React.FC<Props> = ({ isOpenMobile, onCloseMobile }) => {
       {/* Mobile Backdrop */}
       {isOpenMobile && (
         <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 lg:hidden transition-opacity"
           onClick={onCloseMobile}
-          className="fixed inset-0 z-40 bg-[#12181F]/70 backdrop-blur-xs transition-opacity animate-in fade-in duration-200 lg:hidden"
         />
       )}
 
-      {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 h-screen bg-white dark:bg-[#182026] text-[#2D3436] dark:text-[#F5F6FA] flex flex-col border-r border-[#DFE6E9] dark:border-[#2A3642] transition-all duration-300 ease-in-out print:hidden no-scrollbar ${
-          desktopSidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'
+        className={`fixed lg:static inset-y-0 left-0 z-50 bg-white dark:bg-[#151D24] border-r border-[#E2E8F0] dark:border-[#24303C] flex flex-col transition-all duration-200 ease-in-out shrink-0 ${
+          isOpenMobile ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'
         } ${
-          isOpenMobile ? 'w-72 max-w-[85vw] translate-x-0 shadow-2xl animate-drawer-left' : 'max-lg:-translate-x-full'
-        } lg:static lg:translate-x-0`}
+          desktopSidebarCollapsed
+            ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:opacity-0 lg:pointer-events-none'
+            : 'lg:w-64'
+        }`}
+        aria-label="Primary Workspace Navigation"
       >
-        {/* Brand Header */}
-        <div className="flex items-center justify-between h-16 px-3 sm:px-3.5 border-b border-[#DFE6E9] dark:border-[#2A3642] shrink-0 bg-white dark:bg-[#182026]">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <button
-              onClick={() => setActiveView('dashboard')}
-              className="flex items-center gap-2.5 text-left cursor-pointer transition hover:opacity-90"
-              title="VYAPARRISE Business"
-            >
-              <div className="w-9 h-9 rounded-xl overflow-hidden bg-white p-0.5 border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0 flex items-center justify-center">
-                <img
-                  src={LOGO_IMAGE_PATH}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-                  }}
-                  alt="VYAPARRISE"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-              
-              {/* Brand text (hidden on desktop if collapsed) */}
-              <div className={`overflow-hidden transition-opacity duration-200 ${desktopSidebarCollapsed ? 'lg:hidden' : 'block'}`}>
-                <div className="flex items-center gap-1.5 leading-tight">
-                  <VyapariseText size="sm" />
-                  <span className="text-[9px] font-black px-1 py-0.2 bg-blue-500/10 text-blue-600 dark:text-cyan-400 rounded">
-                    BIZ
-                  </span>
-                </div>
-                <p className="text-[9.5px] text-[#636E72] dark:text-[#B2BEC3] font-bold uppercase tracking-wider leading-none truncate mt-0.5">
-                  {language === 'hi' ? 'HAR BUSINESS KI UDAAN' : 'SMART GST BILLING & POS'}
-                </p>
-              </div>
-            </button>
+        {/* Top Sidebar Header with Close / Collapse Button */}
+        <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] dark:border-[#24303C] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src={LOGO_IMAGE_PATH}
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.src.endsWith(LOGO_FALLBACK_PATH)) {
+                  img.src = LOGO_FALLBACK_PATH;
+                }
+              }}
+              alt="VYAPARRISE"
+              className="w-7 h-7 object-contain shrink-0 lg:hidden"
+            />
+            <div className="lg:hidden min-w-0">
+              <VyapariseText className="text-base leading-none" />
+              <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                Har Business Ki Udaan
+              </p>
+            </div>
+            <span className="hidden lg:inline text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+              {language === 'hi' ? 'नेविगेशन मेन्यू' : 'Navigation'}
+            </span>
           </div>
 
-          {/* Desktop Collapse / Expand Toggle & Mobile Close */}
-          <div className="flex items-center gap-1">
-            {/* Desktop Toggle Button */}
-            <button
-              onClick={() => setDesktopSidebarCollapsed(!desktopSidebarCollapsed)}
-              className="hidden lg:flex items-center justify-center w-7 h-7 rounded-lg bg-[#F5F6FA] dark:bg-[#202B33] hover:bg-[#E9ECEF] dark:hover:bg-[#2A3642] text-[#636E72] hover:text-[#2D3436] dark:text-[#B2BEC3] dark:hover:text-white transition cursor-pointer"
-              title={desktopSidebarCollapsed ? 'Expand Sidebar (240px)' : 'Collapse Sidebar (72px)'}
-              aria-label={desktopSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
-            >
-              {desktopSidebarCollapsed ? (
-                <ChevronRight className="w-4 h-4" />
-              ) : (
-                <ChevronLeft className="w-4 h-4" />
-              )}
-            </button>
+          {/* Mobile Close Button */}
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="lg:hidden p-1.5 text-slate-500 hover:bg-[#F5F6FA] dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+            aria-label="Close navigation menu"
+            title={language === 'hi' ? 'मेन्यू बंद करें' : 'Close Sidebar'}
+          >
+            <X className="w-4 h-4" />
+          </button>
 
-            {/* Mobile Close Button */}
-            <button
-              onClick={onCloseMobile}
-              className="flex lg:hidden items-center justify-center w-8 h-8 rounded-xl bg-[#F5F6FA] dark:bg-[#202B33] hover:bg-[#FDEAEA] dark:hover:bg-[#D63031]/20 border border-[#DFE6E9] dark:border-[#2A3642] text-[#636E72] hover:text-[#D63031] dark:text-[#B2BEC3] dark:hover:text-[#FF7675] active:scale-90 transition shadow-2xs"
-              title="Close Menu"
-              aria-label="Close Sidebar"
-            >
-              <X className="w-4 h-4 stroke-[2.5]" />
-            </button>
+          {/* Desktop Close / Collapse Sidebar Button */}
+          <button
+            type="button"
+            onClick={() => setDesktopSidebarCollapsed(true)}
+            className="hidden lg:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0984E3] dark:hover:text-[#00CEC9] hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E] rounded-lg border border-transparent hover:border-[#E2E8F0] dark:hover:border-[#24303C] transition cursor-pointer shrink-0"
+            aria-label="Close Sidebar"
+            title={language === 'hi' ? 'साइडबार बंद करें' : 'Close Sidebar'}
+          >
+            <PanelLeftClose className="w-4 h-4" />
+            <span>{language === 'hi' ? 'बंद करें' : 'Hide'}</span>
+          </button>
+        </div>
+
+        {/* Primary Action CTA & Module Filter */}
+        <div className="p-3 space-y-2 border-b border-[#E2E8F0] dark:border-[#24303C]">
+          <button
+            type="button"
+            onClick={() => handleNav('billing')}
+            className="w-full py-2.5 px-3.5 rounded-lg bg-[#0984E3] hover:bg-[#0773C5] text-white font-bold text-xs shadow-2xs flex items-center justify-between transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <PlusCircle className="w-4 h-4 shrink-0" />
+              <span>{t('newBill')}</span>
+            </span>
+            <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-white/15 rounded text-white/90">
+              Ctrl+N
+            </kbd>
+          </button>
+
+          {/* Instant Module Filter */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={moduleFilter}
+              onChange={(e) => setModuleFilter(e.target.value)}
+              placeholder={language === 'hi' ? 'मॉड्यूल खोजें...' : 'Filter modules...'}
+              className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#F5F6FA] dark:bg-[#1E272E] border border-[#E2E8F0] dark:border-[#24303C] text-xs text-[#1E272E] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#0984E3]"
+            />
+            {moduleFilter && (
+              <button
+                type="button"
+                onClick={() => setModuleFilter('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Clear module filter"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Scrollable Navigation (no black scrollbar when scrolling up/down) */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-3 space-y-1 no-scrollbar">
-          {!desktopSidebarCollapsed && (
-            <p className="text-[10px] font-bold text-[#636E72] dark:text-[#B2BEC3] uppercase tracking-wider px-2.5 mb-1.5 hidden lg:block">
-              Main Menu
-            </p>
-          )}
+        {/* Grouped Business Domain Navigation */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-4">
+          {filteredSections.map((section) => (
+            <div key={section.title} className="space-y-0.5">
+              <p className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {section.title}
+              </p>
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  activeView === item.id ||
+                  (item.id === 'branches' && activeView === 'companies') ||
+                  (item.id === 'additional_work' &&
+                    (activeView === 'data_migration' || activeView === 'legal'));
 
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
-            const isAi = item.id === 'ai_assistant';
-            return (
+                const isRestricted =
+                  !isCurrentStaffOwner &&
+                  item.moduleKey &&
+                  !hasPermission(item.moduleKey, 'view');
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNav(item.id)}
+                    title={
+                      isRestricted
+                        ? `${item.label} (Restricted for ${currentStaff.role.toUpperCase()})`
+                        : item.label
+                    }
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer group ${
+                      isActive
+                        ? 'bg-[#0984E3]/10 dark:bg-[#0984E3]/20 text-[#0984E3] dark:text-[#00CEC9] font-bold'
+                        : isRestricted
+                        ? 'text-slate-400 dark:text-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        : 'text-[#1E272E] dark:text-slate-300 font-medium hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-1 h-4 rounded-full transition-opacity ${
+                          isActive ? 'bg-[#0984E3] dark:bg-[#00CEC9] opacity-100' : 'opacity-0'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive
+                            ? 'text-[#0984E3] dark:text-[#00CEC9]'
+                            : 'text-slate-500 dark:text-slate-400 group-hover:text-[#0984E3] dark:group-hover:text-[#00CEC9]'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </div>
+
+                    {isRestricted ? (
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    ) : typeof item.count === 'number' && item.count > 0 ? (
+                      <span
+                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${
+                          item.countTone === 'danger'
+                            ? 'bg-[#DC2626]/10 text-[#DC2626] dark:bg-[#DC2626]/20 dark:text-rose-300'
+                            : item.countTone === 'warning'
+                            ? 'bg-[#F59E0B]/15 text-amber-700 dark:text-amber-300'
+                            : 'bg-[#0984E3]/12 text-[#0984E3] dark:text-[#00CEC9]'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+
+          {/* Super Admin Console Link — Only shown for super_admin role */}
+          {authUser?.role === 'super_admin' && (
+            <div className="pt-2 border-t border-[#E2E8F0] dark:border-[#24303C]">
               <button
-                key={item.id}
-                onClick={() => handleSelect(item.id)}
-                title={desktopSidebarCollapsed ? item.label : undefined}
-                className={`w-full flex items-center rounded-xl text-xs font-semibold transition active:scale-[0.98] relative ${
-                  desktopSidebarCollapsed
-                    ? 'lg:justify-center lg:px-0 lg:py-2.5 px-3 py-2 justify-between'
-                    : 'justify-between px-3 py-2'
-                } ${
-                  isActive
-                    ? 'bg-[#0984E3] text-white shadow-xs'
-                    : 'text-[#636E72] dark:text-[#B2BEC3] hover:bg-[#F5F6FA] dark:hover:bg-[#202B33] hover:text-[#2D3436] dark:hover:text-white'
+                type="button"
+                onClick={() => handleNav('super_admin')}
+                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  activeView === 'super_admin'
+                    ? 'bg-[#1E272E] text-white'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-[#F5F6FA] dark:hover:bg-[#1E272E]'
                 }`}
               >
-                <div className={`flex items-center gap-2.5 min-w-0 ${desktopSidebarCollapsed ? 'lg:gap-0' : ''}`}>
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive
-                        ? 'text-white'
-                        : isAi
-                        ? 'text-[#00CEC9]'
-                        : 'text-[#636E72] dark:text-[#B2BEC3]'
-                    }`}
-                  />
-                  <span
-                    className={`truncate text-[13px] ${
-                      desktopSidebarCollapsed ? 'lg:hidden' : 'block'
-                    }`}
-                  >
-                    {item.label}
-                  </span>
+                <div className="flex items-center gap-2.5 truncate">
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-[#0984E3]" />
+                  <span className="truncate">Super Admin Console</span>
                 </div>
-
-                {/* Badge for Expanded Sidebar */}
-                {item.badge && !desktopSidebarCollapsed && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                      isAi
-                        ? 'bg-[#00CEC9] text-[#1E272E]'
-                        : item.id === 'inventory' || item.id === 'notifications'
-                        ? 'bg-[#D63031] text-white'
-                        : item.id === 'khata'
-                        ? 'bg-[#FDCB6E] text-[#1E272E]'
-                        : item.id === 'billing'
-                        ? 'bg-[#00B894] text-white'
-                        : 'bg-[#0984E3] text-white'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-
-                {/* Dot Badge for Collapsed Desktop Sidebar */}
-                {item.badge && desktopSidebarCollapsed && (
-                  <span className="hidden lg:block absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#00CEC9] ring-2 ring-white dark:ring-[#182026]" />
-                )}
               </button>
-            );
-          })}
+            </div>
+          )}
+        </nav>
+
+        {/* Footer Brand Identity Lockup */}
+        <div className="px-3.5 py-2.5 border-t border-[#E2E8F0] dark:border-[#24303C] bg-[#F5F6FA]/70 dark:bg-[#11181F] flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+          <div className="truncate">
+            <span className="font-bold text-[#1E272E] dark:text-slate-200">VYAPARRISE</span>
+            <span className="mx-1">•</span>
+            <span>GOLDEN BAZAAR</span>
+          </div>
+          <span className="font-mono text-[9.5px] text-[#16A34A] font-bold shrink-0">
+            GST Ready
+          </span>
         </div>
       </aside>
     </>
   );
 };
-

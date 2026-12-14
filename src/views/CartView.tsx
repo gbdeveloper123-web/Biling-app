@@ -29,12 +29,28 @@ import {
   Bot,
   Users,
   Layers,
+  Tag,
+  Gift,
+  PackageCheck,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { CartItem } from '../types';
+import { CouponOffer } from '../types/superAdmin';
 import { INDIAN_STATES } from '../utils/formatters';
 import { playClickSound, triggerHaptic } from '../utils/motion';
-import { GrandCurtainCelebration } from '../components/GrandCurtainCelebration';
+import {
+  PlatformOrderRecord,
+  fetchLivePlatformCoupons,
+  calculateCouponDiscount,
+  saveOrderToHistory,
+  setSelectedOrderForView,
+  AUTO_APPLY_COUPON_KEY,
+  APPLIED_REFERRAL_CODE_KEY,
+  generateMerchantReferralCode,
+  validateReferralCodeForTwoPercentDiscount,
+  recordNewReferralRedemption,
+} from '../utils/ordersAndOffersEngine';
+import { launchCashfreePayment } from '../services/cashfreeService';
 
 type CheckoutStep = 'address' | 'verify' | 'gateway';
 
@@ -79,6 +95,34 @@ export const CartView: React.FC = () => {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [orderReceipt, setOrderReceipt] = useState<any | null>(null);
 
+  // Live Super Admin Coupons & Offer Deals State
+  const [availableCoupons, setAvailableCoupons] = useState<CouponOffer[]>([]);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponOffer | null>(null);
+  const [couponMessage, setCouponMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Referral Code State (New User 2% Instant Discount)
+  const [referralInput, setReferralInput] = useState(() => {
+    try {
+      return localStorage.getItem(APPLIED_REFERRAL_CODE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [appliedReferralCode, setAppliedReferralCode] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem(APPLIED_REFERRAL_CODE_KEY);
+      if (saved) {
+        const check = validateReferralCodeForTwoPercentDiscount(saved, 1000);
+        return check.valid ? check.code : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  const [referralMessage, setReferralMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   // Step 1: Billing Address & Optional GST Form State
   const [billingName, setBillingName] = useState(business.name || '');
   const [billingPhone, setBillingPhone] = useState(business.phone || '');
@@ -115,15 +159,95 @@ export const CartView: React.FC = () => {
   const selectedCartItems = cart.filter((item) => selectedItemIds.includes(item.id));
   const activeCheckoutItems = selectedCartItems.length > 0 ? selectedCartItems : cart;
 
-  // Calculations based on selected items
+  // Calculations based on selected items + Admin Coupon Discount + 2% Referral Discount
   const subtotal = activeCheckoutItems.reduce((sum, item) => sum + item.price, 0);
   const totalOriginal = activeCheckoutItems.reduce(
     (sum, item) => sum + (item.originalPrice || item.price),
     0
   );
   const totalSavings = Math.max(0, totalOriginal - subtotal);
-  const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
-  const grandTotal = Math.round((subtotal + gstAmount) * 100) / 100;
+
+  const couponEval = calculateCouponDiscount(appliedCoupon, subtotal);
+  const couponDiscountAmount = couponEval.valid ? couponEval.discountAmount : 0;
+  const referralDiscountAmount = appliedReferralCode
+    ? Math.round(subtotal * 0.02 * 100) / 100
+    : 0;
+  const discountedSubtotal = Math.max(
+    0,
+    subtotal - couponDiscountAmount - referralDiscountAmount
+  );
+  const gstAmount = Math.round(discountedSubtotal * 0.18 * 100) / 100;
+  const grandTotal = Math.round((discountedSubtotal + gstAmount) * 100) / 100;
+
+  // Load live Super Admin coupons and auto-apply if user clicked "Apply in Cart" from Orders/Deals
+  useEffect(() => {
+    const loadCoupons = async () => {
+      const list = await fetchLivePlatformCoupons();
+      const activeList = list.filter((c) => c.active && c.remainingCount > 0);
+      setAvailableCoupons(activeList);
+
+      try {
+        const pendingCode = localStorage.getItem(AUTO_APPLY_COUPON_KEY);
+        if (pendingCode) {
+          localStorage.removeItem(AUTO_APPLY_COUPON_KEY);
+          const found = activeList.find(
+            (c) => c.code.toUpperCase() === pendingCode.toUpperCase().trim()
+          );
+          if (found) {
+            setCouponInput(found.code);
+            setAppliedCoupon(found);
+            setCouponMessage({
+              type: 'success',
+              text: `Offer ${found.code} applied!`,
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    loadCoupons();
+    window.addEventListener('vyapar_coupons_updated', loadCoupons);
+    return () => window.removeEventListener('vyapar_coupons_updated', loadCoupons);
+  }, []);
+
+  const handleApplyCouponCode = (codeToApply?: string) => {
+    playClickSound();
+    const raw = (codeToApply ?? couponInput).trim().toUpperCase();
+    if (!raw) {
+      setCouponMessage({ type: 'error', text: 'Please enter a coupon code.' });
+      return;
+    }
+    const matched = availableCoupons.find((c) => c.code.toUpperCase() === raw);
+    if (!matched) {
+      setCouponMessage({
+        type: 'error',
+        text: `Invalid or expired coupon code "${raw}". Check active Admin deals above.`,
+      });
+      return;
+    }
+    const check = calculateCouponDiscount(matched, subtotal);
+    if (!check.valid) {
+      setCouponMessage({
+        type: 'error',
+        text: check.reason || 'Coupon conditions not met for current cart.',
+      });
+      return;
+    }
+    setCouponInput(matched.code);
+    setAppliedCoupon(matched);
+    setCouponMessage({
+      type: 'success',
+      text: `Coupon ${matched.code} applied! You saved ₹${check.discountAmount.toLocaleString('en-IN')}.`,
+    });
+  };
+
+  const handleRemoveCoupon = () => {
+    playClickSound();
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponMessage(null);
+  };
 
   const selectedStateObj =
     INDIAN_STATES.find((s) => s.code === billingStateCode) ||
@@ -203,7 +327,7 @@ export const CartView: React.FC = () => {
     setCheckoutStep('verify');
   };
 
-  // Validate Step 2 ("PROCEED" typed) -> Advance to Step 3 (Payment Gateway)
+  // Validate Step 2 ("PROCEED" typed) -> Advance to Step 3 & Launch Real Cashfree Gateway
   const handleVerificationProceed = (e: React.FormEvent) => {
     e.preventDefault();
     playClickSound();
@@ -217,18 +341,14 @@ export const CartView: React.FC = () => {
 
     triggerHaptic('light');
     setCheckoutStep('gateway');
+    // Immediately launch the real Cashfree V3 Checkout Popup Modal
+    setTimeout(() => {
+      handleExecuteCheckout();
+    }, 100);
   };
 
-  // Execute Step 3: Payment Settlement & Open Theatrical Velvet Curtain
+  // Execute Step 3: Launch Real Cashfree Production Checkout Modal & Verify Payment
   const handleExecuteCheckout = async () => {
-    if (paymentMethod === 'card') {
-      if (cardNumber.replace(/\D/g, '').length < 12 || !cardExpiry.trim() || cardCvv.length < 3) {
-        setCheckoutError('Please enter valid card details or switch to UPI QR payment.');
-        triggerHaptic('warning');
-        return;
-      }
-    }
-
     setIsProcessing(true);
     setCheckoutError(null);
     playClickSound();
@@ -237,7 +357,28 @@ export const CartView: React.FC = () => {
       const token =
         localStorage.getItem('vyaprix_auth_token') ||
         sessionStorage.getItem('vyaprix_auth_token');
-      const fakeTxnRef = `${paymentMethod.toUpperCase()}-TXN-${Date.now().toString().slice(-8)}`;
+
+      // 1. Launch Real Cashfree V3 Production Checkout Modal & Verify Order Status
+      const cfResult = await launchCashfreePayment({
+        amount: grandTotal,
+        customerId: business.id,
+        customerName: billingName.trim() || business.ownerName || business.name,
+        customerPhone: billingPhone.trim() || business.phone || '9876543210',
+        customerEmail: business.email || 'owner@vyaparise.in',
+        orderNote: `VYAPARRISE Cart Checkout (${activeCheckoutItems.length} item(s))`,
+      });
+
+      if (!cfResult.paid) {
+        setCheckoutError(
+          cfResult.error ||
+            'Payment was not completed on Cashfree Payment Gateway. Please complete payment to activate your order.'
+        );
+        triggerHaptic('warning');
+        setIsProcessing(false);
+        return;
+      }
+
+      const fakeTxnRef = cfResult.transactionRef;
 
       const billingDetailsPayload = {
         billingName: billingName.trim(),
@@ -250,7 +391,7 @@ export const CartView: React.FC = () => {
         gstin: billingGstin.trim().toUpperCase() || null,
       };
 
-      const idempotencyKey = `chk_${business.id}_${activeCheckoutItems.map((i) => `${i.itemId}:${i.quantity || 1}`).join('_')}_${Math.floor(Date.now() / 10000)}`;
+      const idempotencyKey = `chk_${business.id}_${cfResult.orderId}`;
 
       const res = await fetch('/api/cart/checkout', {
         method: 'POST',
@@ -260,11 +401,13 @@ export const CartView: React.FC = () => {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          paymentMethod,
+          paymentMethod: cfResult.paymentMethod || 'CASHFREE',
           transactionRef: fakeTxnRef,
           billingDetails: billingDetailsPayload,
           idempotencyKey,
           selectedCartItemIds: activeCheckoutItems.map((i) => i.id),
+          couponCode: appliedCoupon && couponEval.valid ? appliedCoupon.code : undefined,
+          couponDiscount: couponDiscountAmount,
         }),
       });
 
@@ -301,13 +444,75 @@ export const CartView: React.FC = () => {
           });
         }
         await refreshSubscriptionSummary();
-        // Triggers theatrical velvet curtain opening celebration ("parda wala animation")
-        setOrderReceipt({
-          ...data.receipt,
-          billingDetails: billingDetailsPayload,
-          totalPaidWithGst: grandTotal,
-        });
+
+        // Save order to persistent Orders History & navigate directly to the Order Details page (no curtain/parda interface)
+        const nowIso = new Date().toISOString();
+        const generatedOrderId =
+          data.receipt?.orderId || `ORD-${Date.now().toString().slice(-6).toUpperCase()}`;
+        const rawInvSeq = data.receipt?.invoiceNumber || `00${Date.now().toString().slice(-4)}`;
+        const generatedInvoiceNo = rawInvSeq.startsWith('GB/')
+          ? rawInvSeq
+          : `GB/VY/2026-27/${rawInvSeq.replace(/[^0-9A-Z]/gi, '').slice(-6).toUpperCase()}`;
+
+        const newOrderRecord: PlatformOrderRecord = {
+          orderId: generatedOrderId.replace(/^#/, ''),
+          invoiceNumber: generatedInvoiceNo,
+          businessId: business.id,
+          businessName: billingName.trim() || business.name,
+          customerName: business.ownerName || billingName.trim() || business.name,
+          customerEmail: business.email || 'owner@vyaparise.in',
+          customerPhone: billingPhone.trim() || business.phone || '',
+          customerGstin: billingGstin.trim().toUpperCase() || business.gstin || '',
+          billingAddress: `${billingAddress.trim()}, ${billingCity.trim()}, ${selectedStateObj.name} - ${billingPinCode.trim()}`,
+          createdAt: nowIso,
+          status: 'Confirmed',
+          paymentStatus: 'Paid',
+          paymentMethod: paymentMethod.toUpperCase(),
+          transactionRef: data.receipt?.transactionRef || fakeTxnRef,
+          subtotal,
+          gstAmount,
+          originalGrandTotal: subtotal + gstAmount,
+          couponCode: appliedCoupon && couponEval.valid ? appliedCoupon.code : undefined,
+          couponDiscount: couponDiscountAmount,
+          grandTotal,
+          items: activeCheckoutItems.map((it) => ({
+            ...it,
+            unitPrice: it.unitPrice || it.price || 0,
+            quantity: it.quantity || 1,
+            billingPeriod: (it.billingPeriod || 'monthly') as any,
+          })),
+          timeline: [
+            {
+              step: 'Order Placed',
+              description: `Order created with ${activeCheckoutItems.length} item(s).`,
+              timestamp: nowIso,
+              completed: true,
+            },
+            {
+              step: 'Payment Confirmed',
+              description: `Paid ₹${grandTotal.toLocaleString('en-IN')} via ${paymentMethod.toUpperCase()} (${fakeTxnRef}).`,
+              timestamp: nowIso,
+              completed: true,
+            },
+            {
+              step: 'Entitlements Activated',
+              description: 'Subscription plans, add-ons, and templates unlocked immediately.',
+              timestamp: nowIso,
+              completed: true,
+            },
+            {
+              step: 'GOLDEN BAZAAR GST Invoice Ready',
+              description: `GOLDEN BAZAAR Tax Invoice ${generatedInvoiceNo} (GSTIN: 09MSHPK3722J1Z9, SAC: 997331) generated and ready for PDF download & email.`,
+              timestamp: nowIso,
+              completed: true,
+            },
+          ],
+        };
+
+        saveOrderToHistory(business.id, newOrderRecord);
+        setSelectedOrderForView(newOrderRecord.orderId);
         await clearCart();
+        setActiveView('orders');
       } else {
         setCheckoutError(data.error || 'Checkout verification failed. Please try again.');
         triggerHaptic('warning');
@@ -370,7 +575,7 @@ export const CartView: React.FC = () => {
   }
 
   return (
-    <div className="p-3 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6 animate-in fade-in pb-28 lg:pb-8">
+    <div className="vy-view-container w-full max-w-none mx-auto p-4 sm:p-6 lg:p-8 space-y-6 animate-in fade-in pb-28 lg:pb-8">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#DFE6E9] dark:border-[#2A3642]">
         <div className="space-y-1">
@@ -452,14 +657,75 @@ export const CartView: React.FC = () => {
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-[#2D3436] dark:text-white truncate">
-              Payment Gateway &amp; Curtain Reveal
+              Payment Gateway &amp; Order Details
             </p>
             <p className="text-[10px] text-slate-400 truncate">
-              Theatrical parda animation &amp; Dashboard
+              Instant activation &amp; Order Detail Invoice
             </p>
           </div>
         </div>
       </div>
+
+      {/* LIVE SUPER ADMIN OFFER DEALS & COUPON BANNER */}
+      {availableCoupons.length > 0 && (
+        <div className="bg-gradient-to-r from-[#0B192C] via-[#102A45] to-[#0D3B66] text-white rounded-2xl p-4 sm:p-5 border border-cyan-500/30 shadow-md">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/30 text-amber-300 text-[10px] font-black uppercase tracking-wider">
+                <Gift className="w-3.5 h-3.5" />
+                <span>{availableCoupons[0].badgeText || 'EXCLUSIVE ADMIN DEAL'}</span>
+              </div>
+              <h3 className="text-sm sm:text-base font-black text-white">
+                {availableCoupons[0].bannerTitle ||
+                  `Save ${
+                    availableCoupons[0].discountType === 'percentage'
+                      ? `${availableCoupons[0].discountValue}% OFF`
+                      : `₹${availableCoupons[0].discountValue} OFF`
+                  } with code ${availableCoupons[0].code}`}
+              </h3>
+              <p className="text-xs text-slate-200">
+                {availableCoupons[0].bannerSubtitle ||
+                  `Click any Super Admin coupon below to apply instant discount to your Cart order!`}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {availableCoupons.map((cpn) => {
+                const isApplied = appliedCoupon?.code === cpn.code;
+                return (
+                  <button
+                    key={cpn.id}
+                    type="button"
+                    onClick={() => handleApplyCouponCode(cpn.code)}
+                    className={`px-3 py-2 rounded-xl border text-left transition cursor-pointer flex items-center gap-2.5 ${
+                      isApplied
+                        ? 'bg-emerald-500/20 border-emerald-400 text-white shadow-sm'
+                        : 'bg-white/10 hover:bg-white/15 border-white/20 text-white'
+                    }`}
+                  >
+                    <Tag className="w-4 h-4 text-amber-300 shrink-0" />
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-black text-amber-300">
+                          {cpn.code}
+                        </span>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-emerald-500/30 text-emerald-200">
+                          {cpn.discountType === 'percentage'
+                            ? `${cpn.discountValue}% OFF`
+                            : `₹${cpn.discountValue} OFF`}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-300">
+                        {isApplied ? '✓ Applied to Cart' : `Min ₹${cpn.minAmount || 0} • Tap to Apply`}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Grid: Cart Items (Left) & Order Summary (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -685,7 +951,7 @@ export const CartView: React.FC = () => {
                 100% Secure 3-Step Verified Checkout
               </p>
               <p className="text-[10.5px] sm:text-[11px] mt-0.5">
-                First enter Billing Address &amp; Optional GSTIN, verify and type PROCEED, then pay securely to unlock the theatrical royal celebration!
+                First enter Billing Address &amp; Optional GSTIN, verify and type PROCEED, then complete payment to view your instant Order Details &amp; GST Invoice!
               </p>
             </div>
           </div>
@@ -698,6 +964,138 @@ export const CartView: React.FC = () => {
               <span>Order Summary</span>
               <span className="text-xs font-mono font-bold text-slate-400">INR (₹)</span>
             </h2>
+
+            {/* Coupon Code Box */}
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-[#202B33] border border-slate-200 dark:border-slate-700/80 space-y-2">
+              <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-[#0984E3]" />
+                <span>Have an Admin Offer / Coupon Code?</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="Enter code (e.g. WELCOME30)"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold uppercase text-slate-900 dark:text-white focus:outline-none focus:border-[#0984E3]"
+                />
+                {appliedCoupon ? (
+                  <button
+                    type="button"
+                    onClick={handleRemoveCoupon}
+                    className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyCouponCode()}
+                    className="px-3.5 py-2 rounded-xl bg-[#0984E3] hover:bg-[#0770C2] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                )}
+              </div>
+              {couponMessage && (
+                <p
+                  className={`text-[11px] font-bold ${
+                    couponMessage.type === 'success'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {couponMessage.text}
+                </p>
+              )}
+            </div>
+
+            {/* Referral Code Box (2% New User Discount) */}
+            <div className="p-3 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/70 space-y-2">
+              <label className="block text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center justify-between gap-1.5">
+                <span className="flex items-center gap-1.5">
+                  <Gift className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Referral Code (2% Instant OFF)</span>
+                </span>
+                <span className="text-[9px] font-bold">New User 2% छूट</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={referralInput}
+                  onChange={(e) => setReferralInput(e.target.value.toUpperCase())}
+                  placeholder="Enter Referral (e.g. VYREF-AB12CD)"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#182026] border border-emerald-200 dark:border-emerald-800 text-xs font-mono font-bold uppercase text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                />
+                {appliedReferralCode ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setAppliedReferralCode(null);
+                      setReferralInput('');
+                      setReferralMessage(null);
+                      try {
+                        localStorage.removeItem(APPLIED_REFERRAL_CODE_KEY);
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      const check = validateReferralCodeForTwoPercentDiscount(
+                        referralInput,
+                        subtotal || 1000
+                      );
+                      if (!check.valid) {
+                        setReferralMessage({
+                          type: 'error',
+                          text: check.message || 'Invalid referral code.',
+                        });
+                        return;
+                      }
+                      setAppliedReferralCode(check.code);
+                      setReferralInput(check.code);
+                      try {
+                        localStorage.setItem(APPLIED_REFERRAL_CODE_KEY, check.code);
+                      } catch {
+                        // ignore
+                      }
+                      recordNewReferralRedemption(
+                        business.id,
+                        business.name,
+                        business.name || 'New Merchant User'
+                      );
+                      setReferralMessage({
+                        type: 'success',
+                        text: `Referral ${check.code} applied! Extra 2% Instant Discount unlocked.`,
+                      });
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Apply 2%
+                  </button>
+                )}
+              </div>
+              {referralMessage && (
+                <p
+                  className={`text-[11px] font-bold ${
+                    referralMessage.type === 'success'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {referralMessage.text}
+                </p>
+              )}
+            </div>
 
             {/* Calculations Breakdown */}
             <div className="space-y-3 text-xs border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -712,6 +1110,26 @@ export const CartView: React.FC = () => {
                 <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
                   <span>Plan Discount Savings</span>
                   <span className="font-mono">- ₹{totalSavings.toLocaleString('en-IN')}</span>
+                </div>
+              )}
+
+              {couponDiscountAmount > 0 && appliedCoupon && (
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-bold">
+                  <span>
+                    Coupon ({appliedCoupon.code} •{' '}
+                    {appliedCoupon.discountType === 'percentage'
+                      ? `${appliedCoupon.discountValue}%`
+                      : `Flat ₹${appliedCoupon.discountValue}`}
+                    )
+                  </span>
+                  <span className="font-mono">- ₹{couponDiscountAmount.toLocaleString('en-IN')}</span>
+                </div>
+              )}
+
+              {referralDiscountAmount > 0 && appliedReferralCode && (
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-bold">
+                  <span>Referral 2% OFF ({appliedReferralCode})</span>
+                  <span className="font-mono">- ₹{referralDiscountAmount.toLocaleString('en-IN')}</span>
                 </div>
               )}
 
@@ -1130,20 +1548,20 @@ export const CartView: React.FC = () => {
               </form>
             )}
 
-            {/* STEP 3: PAYMENT GATEWAY (UPI QR, CARD, NET BANKING) */}
+            {/* STEP 3: OFFICIAL CASHFREE PRODUCTION PAYMENT GATEWAY */}
             {checkoutStep === 'gateway' && (
-              <div className="space-y-3.5">
+              <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-base sm:text-xl font-black text-[#2D3436] dark:text-white">
-                      Payment Gateway
+                      Cashfree Payments — Secure Checkout
                     </h3>
                     <p className="text-xs text-slate-500">
                       Amount Payable:{' '}
                       <strong className="text-[#0984E3] dark:text-[#00CEC9] font-mono text-sm">
                         ₹{grandTotal.toLocaleString('en-IN')}
                       </strong>{' '}
-                      (Verified for {billingName})
+                      • Production Gateway ({billingName})
                     </p>
                   </div>
                   <button
@@ -1156,161 +1574,52 @@ export const CartView: React.FC = () => {
                   </button>
                 </div>
 
-                {/* Payment Mode Selection */}
-                <div className="space-y-2">
-                  <label className="block text-[10.5px] font-bold text-[#2D3436] dark:text-white uppercase tracking-wider">
-                    Select Payment Method
-                  </label>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('upi')}
-                      className={`p-2.5 sm:p-3 rounded-2xl border text-xs font-bold flex flex-col items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 ${
-                        paymentMethod === 'upi'
-                          ? 'border-[#0984E3] bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] shadow-xs'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-                      }`}
-                    >
-                      <QrCode className="w-5 h-5" />
-                      <span>UPI &amp; QR</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('card')}
-                      className={`p-2.5 sm:p-3 rounded-2xl border text-xs font-bold flex flex-col items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 ${
-                        paymentMethod === 'card'
-                          ? 'border-[#0984E3] bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] shadow-xs'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-                      }`}
-                    >
-                      <CreditCard className="w-5 h-5" />
-                      <span>Card</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPaymentMethod('netbanking')}
-                      className={`p-2.5 sm:p-3 rounded-2xl border text-xs font-bold flex flex-col items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 ${
-                        paymentMethod === 'netbanking'
-                          ? 'border-[#0984E3] bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] shadow-xs'
-                          : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-                      }`}
-                    >
-                      <Smartphone className="w-5 h-5" />
-                      <span>Net Banking</span>
-                    </button>
+                {/* Official Cashfree V3 Gateway Summary Box */}
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#F5F6FA] dark:bg-[#202B33] border border-[#DFE6E9] dark:border-[#2A3642] space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-10 h-10 rounded-xl bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] flex items-center justify-center">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-xs sm:text-sm font-black text-[#2D3436] dark:text-white">
+                          Cashfree PG V3 (Live Production)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          UPI QR • Google Pay • PhonePe • Paytm • Cards • Net Banking
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-black text-[10px] uppercase">
+                      256-Bit SSL
+                    </span>
                   </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-[#182026] border border-slate-200/80 dark:border-slate-800">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                        Billed To
+                      </span>
+                      <span className="font-bold text-[#2D3436] dark:text-white truncate block">
+                        {billingName}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-[#182026] border border-slate-200/80 dark:border-slate-800">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                        Total Payable (Incl. GST)
+                      </span>
+                      <span className="font-mono font-black text-[#0984E3] dark:text-[#00CEC9] text-sm">
+                        ₹{grandTotal.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Click the button below to open the official <strong>Cashfree Payment Gateway</strong> window. Once your payment is completed and verified by Cashfree, your subscription and GST invoice will be activated automatically.
+                  </p>
                 </div>
 
-                {/* Option A: UPI QR */}
-                {paymentMethod === 'upi' && (
-                  <div className="p-3.5 sm:p-4 rounded-2xl bg-[#F5F6FA] dark:bg-[#202B33] border border-[#DFE6E9] dark:border-[#2A3642] text-center space-y-2.5">
-                    <div className="mx-auto w-32 h-32 sm:w-36 sm:h-36 bg-white p-2 rounded-2xl shadow-sm border border-slate-200 flex flex-col items-center justify-center">
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(
-                          `upi://pay?pa=vyaparise.billing@okhdfcbank&pn=VYAPARISE%20Business&am=${grandTotal}&cu=INR&tn=Cart%20Checkout`
-                        )}`}
-                        alt="UPI QR Code"
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
-                    <div className="text-xs space-y-0.5">
-                      <p className="font-bold text-[#2D3436] dark:text-white">
-                        Scan with any UPI App to Pay ₹{grandTotal.toLocaleString('en-IN')}
-                      </p>
-                      <p className="text-[10px] sm:text-[11px] text-slate-400">
-                        Google Pay • PhonePe • Paytm • BHIM • CRED
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Option B: Debit / Credit Card */}
-                {paymentMethod === 'card' && (
-                  <div className="p-3.5 sm:p-4 rounded-2xl bg-[#F5F6FA] dark:bg-[#202B33] border border-[#DFE6E9] dark:border-[#2A3642] space-y-2.5">
-                    <div>
-                      <label className="block text-[9.5px] font-bold text-slate-400 uppercase mb-1">
-                        Card Number
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={19}
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
-                        placeholder="4532 •••• •••• 8891"
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-[#2D3436] dark:text-white"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[9.5px] font-bold text-slate-400 uppercase mb-1">
-                          Expiry (MM/YY)
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={5}
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
-                          placeholder="08/29"
-                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-[#2D3436] dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[9.5px] font-bold text-slate-400 uppercase mb-1">
-                          CVV
-                        </label>
-                        <input
-                          type="password"
-                          maxLength={4}
-                          value={cardCvv}
-                          onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
-                          placeholder="•••"
-                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-[#2D3436] dark:text-white"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[9.5px] font-bold text-slate-400 uppercase mb-1">
-                        Cardholder Name
-                      </label>
-                      <input
-                        type="text"
-                        value={cardHolder}
-                        onChange={(e) => setCardHolder(e.target.value)}
-                        placeholder="Name on Card"
-                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#182026] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#2D3436] dark:text-white"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Option C: Net Banking */}
-                {paymentMethod === 'netbanking' && (
-                  <div className="p-3.5 sm:p-4 rounded-2xl bg-[#F5F6FA] dark:bg-[#202B33] border border-[#DFE6E9] dark:border-[#2A3642] space-y-2">
-                    <label className="block text-[9.5px] font-bold text-slate-400 uppercase">
-                      Select Your Bank
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {['HDFC Bank', 'State Bank of India', 'ICICI Bank', 'Axis Bank'].map((bank) => (
-                        <button
-                          key={bank}
-                          type="button"
-                          onClick={() => setSelectedBank(bank)}
-                          className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
-                            selectedBank === bank
-                              ? 'border-[#0984E3] bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9]'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#182026] text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          <Landmark className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate text-[11px]">{bank}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Complete Payment Action */}
+                {/* Launch Real Cashfree V3 Modal Button */}
                 <div className="space-y-2 pt-1">
                   <button
                     type="button"
@@ -1321,41 +1630,23 @@ export const CartView: React.FC = () => {
                     {isProcessing ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Verifying Payment with Server...</span>
+                        <span>Opening Cashfree Payment Gateway...</span>
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Pay ₹{grandTotal.toLocaleString('en-IN')} &amp; Open Royal Celebration</span>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Pay ₹{grandTotal.toLocaleString('en-IN')} via Cashfree Gateway</span>
                       </>
                     )}
                   </button>
                   <p className="text-[10px] text-slate-400 text-center">
-                    Instant server verification • Automatically opens the Royal Curtain reveal and launches your Dashboard.
+                    Powered by Cashfree Payments India • Live Order &amp; Bank Reference Verification
                   </p>
                 </div>
               </div>
             )}
           </div>
         </div>
-      )}
-
-      {/* ===========================================================================
-          THEATRICAL ROYAL VELVET CURTAIN CELEBRATION ("PARDA WALA" ANIMATION)
-      =========================================================================== */}
-      {orderReceipt && (
-        <GrandCurtainCelebration
-          orderReceipt={orderReceipt}
-          onOpenDashboard={() => {
-            setOrderReceipt(null);
-            setActiveView('dashboard');
-          }}
-          onViewSubscriptions={() => {
-            setOrderReceipt(null);
-            setActiveView('subscription');
-          }}
-          onClose={() => setOrderReceipt(null)}
-        />
       )}
     </div>
   );
