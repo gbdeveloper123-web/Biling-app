@@ -228,18 +228,18 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
     <div className="min-h-screen w-full bg-[#F5F6FA] text-[#2D3436] font-sans selection:bg-[#0984E3] selection:text-white overflow-x-hidden">
       {/* 1. STICKY NAVIGATION HEADER */}
       <header className="sticky top-0 z-50 w-full bg-white/95 backdrop-blur-md border-b border-[#DFE6E9] shadow-2xs">
-        <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-3 lg:gap-5">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-8 h-16 sm:h-[68px] flex items-center justify-between gap-3 lg:gap-5">
           {/* Zone 1: Official Brand Logo & Wordmark */}
           <div className="flex items-center gap-2 shrink-0">
             <a href="#" className="flex items-center gap-2.5 group">
-              <div className="w-10 h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs group-hover:scale-105 transition flex items-center justify-center shrink-0">
+              <div className="h-12 w-16 sm:h-14 sm:w-[74px] rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs group-hover:scale-105 transition flex items-center justify-center shrink-0">
                 <img
                   src={branding.logoIconUrl}
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
                   }}
                   alt={`${branding.appName} Logo`}
-                  className="w-full h-full object-contain rounded-lg"
+                  className="w-full h-full object-contain scale-110 rounded-lg"
                 />
               </div>
               <div className="flex flex-col">
