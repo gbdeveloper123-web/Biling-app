@@ -12,7 +12,7 @@ import {
   MessageSquare,
   Percent,
 } from 'lucide-react';
-import { LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
+import { VyapariseText, LOGO_FALLBACK_PATH, usePlatformBranding } from './VyapariseLogo';
 
 interface VyaprixBrandingGraphicProps {
   mode: 'login' | 'signup' | 'otp_verify' | 'forgot_password' | 'reset_password' | 'signup_success';
@@ -28,6 +28,7 @@ const HERO_FEATURES = [
 ];
 
 export const VyaprixBrandingGraphic: React.FC<VyaprixBrandingGraphicProps> = ({ mode }) => {
+  const branding = usePlatformBranding();
   return (
     <div className="w-full h-full px-8 py-8 lg:px-10 xl:px-14 xl:py-10 flex flex-col justify-between relative overflow-hidden bg-gradient-to-br from-[#0052CC] via-[#0074E8] to-[#00AEF2] text-white select-none">
       {/* Layered Sweeping Organic Blue/Cyan Waves */}
@@ -67,21 +68,19 @@ export const VyaprixBrandingGraphic: React.FC<VyaprixBrandingGraphicProps> = ({ 
 
       {/* TOP: Brand Identity */}
       <div className="relative z-10 flex items-center gap-3.5 pt-4 lg:pt-2">
-        <div className="w-11 h-11 rounded-xl bg-white/95 p-1 shadow-md border border-white/40 flex items-center justify-center shrink-0 overflow-hidden">
+        <div className="w-12 h-12 rounded-xl bg-white p-1 shadow-md border border-white/40 flex items-center justify-center shrink-0 overflow-hidden">
           <img
-            src={LOGO_IMAGE_PATH}
+            src={branding.logoIconUrl}
             onError={(e) => {
               (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
             }}
-            alt="VYAPARRISE Logo"
+            alt={`${branding.appName} Logo`}
             className="w-full h-full object-contain rounded-lg"
           />
         </div>
         <div className="flex flex-col text-left">
-          <span className="text-2xl font-extrabold tracking-tight text-white leading-none">
-            VYAPARRISE
-          </span>
-          <span className="text-xs font-medium text-white/80 mt-1 tracking-wide">
+          <VyapariseText size="md" theme="on-dark" />
+          <span className="text-xs font-medium text-white/85 mt-1 tracking-wide">
             Run Your Business Smarter
           </span>
         </div>

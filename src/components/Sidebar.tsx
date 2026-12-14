@@ -35,7 +35,7 @@ import {
   GitBranch,
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
-import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
+import { VyapariseText, LOGO_FALLBACK_PATH, usePlatformBranding } from './VyapariseLogo';
 import { PermissionModuleId } from '../shared/staffPermissions';
 
 interface SidebarProps {
@@ -78,6 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
     setDesktopSidebarCollapsed,
   } = useShop();
 
+  const branding = usePlatformBranding();
   const [moduleFilter, setModuleFilter] = useState('');
 
   // Count customers with active credit balance for Khata indicator
@@ -380,19 +381,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpenMobile, onCloseMobile })
         {/* Top Sidebar Header with Close / Collapse Button */}
         <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] dark:border-[#24303C] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <img
-              src={LOGO_IMAGE_PATH}
-              onError={(e) => {
-                const img = e.currentTarget;
-                if (!img.src.endsWith(LOGO_FALLBACK_PATH)) {
-                  img.src = LOGO_FALLBACK_PATH;
-                }
-              }}
-              alt="VYAPARRISE"
-              className="w-7 h-7 object-contain shrink-0 lg:hidden"
-            />
+            <div className="w-8 h-8 rounded-lg bg-white border border-slate-200/80 dark:border-slate-700 p-0.5 flex items-center justify-center shrink-0 lg:hidden overflow-hidden">
+              <img
+                src={branding.logoIconUrl}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.src.endsWith(LOGO_FALLBACK_PATH)) {
+                    img.src = LOGO_FALLBACK_PATH;
+                  }
+                }}
+                alt={branding.appName}
+                className="w-full h-full object-contain"
+              />
+            </div>
             <div className="lg:hidden min-w-0">
-              <VyapariseText className="text-base leading-none" />
+              <VyapariseText size="sm" />
               <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                 Har Business Ki Udaan
               </p>

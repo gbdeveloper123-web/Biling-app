@@ -14,7 +14,7 @@ import {
   Fingerprint,
 } from 'lucide-react';
 import { safeApiJsonFetch } from '../../utils/clientAuthEngine';
-import { LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../../components/VyapariseLogo';
+import { VyapariseLogo } from '../../components/VyapariseLogo';
 
 interface SuperAdminLoginProps {
   onLoginSuccess: (token: string, profile: any) => void;
@@ -155,16 +155,7 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
       {/* Top Bar: Return to Merchant App */}
       <div className="w-full max-w-5xl mx-auto flex items-center justify-between z-10">
         <div className="flex items-center gap-2.5">
-          <div className="h-11 bg-white px-2 py-1 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-center shrink-0">
-            <img
-              src={LOGO_IMAGE_PATH}
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-              }}
-              alt="VYAPARRISE"
-              className="h-full w-auto object-contain"
-            />
-          </div>
+          <VyapariseLogo variant="full" size="md" theme="light" />
           <span className="text-[11px] font-extrabold text-[#0984E3] px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200">
             SUPER ADMIN
           </span>
@@ -184,15 +175,8 @@ export const SuperAdminLogin: React.FC<SuperAdminLoginProps> = ({ onLoginSuccess
         <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xl relative">
           {/* Brand & Badge Header */}
           <div className="text-center space-y-2.5 mb-6">
-            <div className="h-16 bg-white px-3 py-1 rounded-2xl flex items-center justify-center mx-auto w-fit">
-              <img
-                src={LOGO_IMAGE_PATH}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-                }}
-                alt="VYAPARRISE Logo"
-                className="h-full w-auto object-contain"
-              />
+            <div className="flex items-center justify-center mx-auto">
+              <VyapariseLogo variant="full" size="lg" theme="light" />
             </div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-blue-50 border border-blue-200 text-[#0984E3] text-xs font-bold">
               <Lock className="w-3.5 h-3.5" />

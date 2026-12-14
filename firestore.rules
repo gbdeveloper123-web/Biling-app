@@ -339,6 +339,19 @@ service cloud.firestore {
       allow create, update, delete: if isSuperAdmin();
     }
 
+    // Platform Global Branding (Logo Icon & Wordmark URLs): Public Read, Super Admin Write
+    match /platform_settings/branding {
+      allow get: if true;
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.logoIconUrl is string
+        && request.resource.data.logoIconUrl.size() > 0
+        && request.resource.data.logoIconUrl.size() <= 1000
+        && request.resource.data.wordmarkUrl is string
+        && request.resource.data.wordmarkUrl.size() > 0
+        && request.resource.data.wordmarkUrl.size() <= 1000;
+      allow delete: if false;
+    }
+
     // =========================================================================
     // ONE-TIME REFERRAL COMMISSION COLLECTIONS (Strict RBAC & Anti-Tampering)
     // =========================================================================

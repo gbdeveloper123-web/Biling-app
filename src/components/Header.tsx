@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useShop, AppView } from '../context/ShopContext';
 import { formatCurrency } from '../utils/formatters';
-import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from './VyapariseLogo';
+import { VyapariseText, LOGO_FALLBACK_PATH, usePlatformBranding } from './VyapariseLogo';
 
 interface HeaderProps {
   onToggleSidebarMobile: () => void;
@@ -106,6 +106,7 @@ export const Header: React.FC<HeaderProps> = ({
     getBranchStock,
   } = useShop();
 
+  const branding = usePlatformBranding();
   const [globalSearch, setGlobalSearch] = useState('');
   const [showStaffDropdown, setShowStaffDropdown] = useState(false);
   const [showBranchDropdown, setShowBranchDropdown] = useState(false);
@@ -240,20 +241,22 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => setActiveView('dashboard')}
           className="flex items-center gap-2.5 cursor-pointer group shrink-0"
         >
-          <img
-            src={LOGO_IMAGE_PATH}
-            onError={(e) => {
-              const img = e.currentTarget;
-              if (!img.src.endsWith(LOGO_FALLBACK_PATH)) {
-                img.src = LOGO_FALLBACK_PATH;
-              }
-            }}
-            alt="VYAPARRISE"
-            className="w-8 h-8 object-contain shrink-0"
-          />
+          <div className="w-9 h-9 rounded-lg bg-white border border-slate-200/80 dark:border-slate-700 p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+            <img
+              src={branding.logoIconUrl}
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.src.endsWith(LOGO_FALLBACK_PATH)) {
+                  img.src = LOGO_FALLBACK_PATH;
+                }
+              }}
+              alt={branding.appName}
+              className="w-full h-full object-contain"
+            />
+          </div>
 
           <div className="flex flex-col justify-center leading-none">
-            <VyapariseText className="text-[16px] sm:text-[18px] leading-none" />
+            <VyapariseText size="sm" />
             <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 tracking-tight mt-0.5">
               Powered by GOLDEN BAZAAR
             </span>

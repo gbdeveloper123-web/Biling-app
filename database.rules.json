@@ -59,6 +59,13 @@
     "platform_files": {
       ".read": "auth != null",
       ".write": "auth != null && auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true"
+    },
+
+    "platform": {
+      "branding": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email === 'gbdeveloper123@gmail.com' && auth.token.email_verified === true"
+      }
     }
   }
 }

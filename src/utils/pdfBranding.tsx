@@ -1,6 +1,14 @@
 import React from 'react';
 import { Business, Purchase, SubscriptionPaymentEntry } from '../types';
 import { formatCurrency, formatDate, numberToIndianWords } from './formatters';
+import {
+  DEFAULT_LOGO_ICON_PATH,
+  DEFAULT_LOGO_ICON_FALLBACK,
+  DEFAULT_WORDMARK_PATH,
+  DEFAULT_WORDMARK_FALLBACK,
+  getCurrentPlatformBranding,
+  usePlatformBranding,
+} from '../services/platformBrandingService';
 
 export interface PrintableReturnNotePayload {
   id: string;
@@ -26,9 +34,14 @@ export interface PrintableReturnNotePayload {
   totalRefund: number;
 }
 
-export const VYAPARRISE_UPLOADED_LOGO_URL =
-  '/assets/aistudio/52e47829-616d-4dfe-85ce-f6ca73d8b004_4331d3cc.jpg';
-export const VYAPARRISE_PRIMARY_LOGO_URL = '/vyaparise-logo.jpg';
+export const VYAPARRISE_UPLOADED_LOGO_URL = DEFAULT_LOGO_ICON_PATH;
+export const VYAPARRISE_PRIMARY_LOGO_URL = DEFAULT_LOGO_ICON_FALLBACK;
+
+function resolveAbsoluteBrandUrl(rawUrl: string, origin: string): string {
+  if (!rawUrl) return `${origin}${DEFAULT_LOGO_ICON_FALLBACK}`;
+  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) return rawUrl;
+  return `${origin}${rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`}`;
+}
 
 /**
  * Generates the business owner's uploaded logo HTML for PDF document headers.
@@ -43,13 +56,16 @@ export function getBusinessHeaderLogoHtml(business?: Partial<Business>): string 
 
 /**
  * Generates the consistent VYAPARRISE + Powered by GOLDEN BAZAAR footer HTML
- * for every A4 / printable PDF document in VYAPARRISE.
+ * for every A4 / printable PDF document in VYAPARRISE using the live Firebase logo & wordmark.
  */
 export function getVyaparisePdfFooterHtml(): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-  const logoSrc = `${origin}${VYAPARRISE_UPLOADED_LOGO_URL}`;
-  const fallbackSrc = `${origin}${VYAPARRISE_PRIMARY_LOGO_URL}`;
+  const branding = getCurrentPlatformBranding();
+  const logoSrc = resolveAbsoluteBrandUrl(branding.logoIconUrl || DEFAULT_LOGO_ICON_PATH, origin);
+  const fallbackSrc = `${origin}${DEFAULT_LOGO_ICON_FALLBACK}`;
+  const wordmarkSrc = resolveAbsoluteBrandUrl(branding.wordmarkUrl || DEFAULT_WORDMARK_PATH, origin);
+  const wordmarkFallback = `${origin}${DEFAULT_WORDMARK_FALLBACK}`;
 
   return `
   <div style="margin-top:18px;padding-top:10px;border-top:1.5px solid #cbd5e1;display:flex;align-items:center;justify-content:space-between;gap:12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;page-break-inside:avoid;">
@@ -58,13 +74,16 @@ export function getVyaparisePdfFooterHtml(): string {
         src="${logoSrc}"
         onerror="this.onerror=null;this.src='${fallbackSrc}';"
         alt="VYAPARRISE"
-        style="height:24px;width:auto;object-fit:contain;border-radius:4px;background:#ffffff;border:1px solid #e2e8f0;padding:1.5px;"
+        style="height:24px;width:24px;object-fit:contain;border-radius:4px;background:#ffffff;border:1px solid #e2e8f0;padding:1.5px;"
       />
       <div style="display:flex;flex-direction:column;line-height:1.15;">
-        <div style="font-size:11px;font-weight:900;letter-spacing:0.03em;color:#0B1A2C;">
-          VYAPAR<span style="color:#0084FF;">RISE</span>
-        </div>
-        <div style="font-size:8.5px;font-weight:600;color:#64748b;letter-spacing:0.02em;">
+        <img
+          src="${wordmarkSrc}"
+          onerror="this.onerror=null;this.src='${wordmarkFallback}';"
+          alt="VYAPARRISE"
+          style="height:13px;width:auto;object-fit:contain;display:block;"
+        />
+        <div style="font-size:8.5px;font-weight:600;color:#64748b;letter-spacing:0.02em;margin-top:2px;">
           Official GST Billing &amp; Business Suite
         </div>
       </div>
@@ -77,27 +96,34 @@ export function getVyaparisePdfFooterHtml(): string {
 
 /**
  * React component for consistent VYAPARRISE + Powered by GOLDEN BAZAAR footer
- * inside printable modals (Invoices, Quotations, Previews).
+ * inside printable modals (Invoices, Quotations, Previews), synced live with Firebase.
  */
 export const VyaparisePdfFooter: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const branding = usePlatformBranding();
+
   return (
     <div
       className={`mt-5 pt-3 border-t border-slate-200 flex items-center justify-between gap-3 text-[10px] text-slate-600 select-none print:mt-4 print:pt-2.5 ${className}`}
     >
       <div className="flex items-center gap-2">
         <img
-          src={VYAPARRISE_UPLOADED_LOGO_URL}
+          src={branding.logoIconUrl}
           onError={(e) => {
-            (e.currentTarget as HTMLImageElement).src = VYAPARRISE_PRIMARY_LOGO_URL;
+            (e.currentTarget as HTMLImageElement).src = DEFAULT_LOGO_ICON_FALLBACK;
           }}
-          alt="VYAPARRISE"
-          className="h-6 w-auto object-contain rounded border border-slate-200 bg-white p-0.5 shrink-0"
+          alt={branding.appName}
+          className="h-6 w-6 object-contain rounded border border-slate-200 bg-white p-0.5 shrink-0"
         />
         <div className="leading-tight">
-          <div className="font-black tracking-wide text-[11px] text-[#0B1A2C]">
-            VYAPAR<span className="text-[#0084FF]">RISE</span>
-          </div>
-          <div className="text-[8.5px] font-semibold text-slate-400">
+          <img
+            src={branding.wordmarkUrl}
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).src = DEFAULT_WORDMARK_FALLBACK;
+            }}
+            alt={branding.appName}
+            className="h-3.5 w-auto object-contain"
+          />
+          <div className="text-[8.5px] font-semibold text-slate-400 mt-0.5">
             Official GST Billing &amp; Business Suite
           </div>
         </div>

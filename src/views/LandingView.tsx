@@ -38,7 +38,7 @@ import {
   Download,
   Share2,
 } from 'lucide-react';
-import { VyapariseText, LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../components/VyapariseLogo';
+import { VyapariseText, LOGO_FALLBACK_PATH, usePlatformBranding } from '../components/VyapariseLogo';
 import { celebrateTaskCompletion, playClickSound } from '../utils/motion';
 import { IndustryGuideModal, IndustryKey } from '../components/IndustryGuideModal';
 import { LegalPoliciesView } from './LegalPoliciesView';
@@ -50,6 +50,7 @@ interface LandingViewProps {
 }
 
 export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) => {
+  const branding = usePlatformBranding();
   const [language, setLanguage] = useState<'en' | 'hi'>('en');
   const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -231,20 +232,20 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
           {/* Zone 1: Official Brand Logo & Wordmark */}
           <div className="flex items-center gap-2 shrink-0">
             <a href="#" className="flex items-center gap-2.5 group">
-              <div className="h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs group-hover:scale-105 transition flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs group-hover:scale-105 transition flex items-center justify-center shrink-0">
                 <img
-                  src={LOGO_IMAGE_PATH}
+                  src={branding.logoIconUrl}
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
                   }}
-                  alt="VYAPARRISE Full Logo"
-                  className="h-full w-auto object-contain rounded-lg"
+                  alt={`${branding.appName} Logo`}
+                  className="w-full h-full object-contain rounded-lg"
                 />
               </div>
               <div className="flex flex-col">
-                <VyapariseText size="sm" />
-                <span className="text-[8.5px] font-bold text-[#0088FF] uppercase tracking-wider -mt-0.5">
-                  HAR BUSINESS KI UDAAN
+                <VyapariseText size="sm" theme="light" />
+                <span className="text-[8.5px] font-bold text-[#0088FF] uppercase tracking-wider mt-0.5">
+                  {branding.tagline}
                 </span>
               </div>
             </a>
@@ -1972,14 +1973,14 @@ export const LandingView: React.FC<LandingViewProps> = ({ onLogin, onSignUp }) =
           <div className="grid grid-cols-2 md:grid-cols-5 gap-8">
             <div className="col-span-2 space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl overflow-hidden bg-white p-0.5 border border-[#DFE6E9] shadow-2xs flex items-center justify-center shrink-0">
                   <img
-                    src={LOGO_IMAGE_PATH}
+                    src={branding.logoIconUrl}
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
                     }}
-                    alt="VYAPARRISE Logo"
-                    className="h-full w-auto object-contain rounded-lg"
+                    alt={`${branding.appName} Logo`}
+                    className="w-full h-full object-contain rounded-lg"
                   />
                 </div>
                 <VyapariseText size="lg" theme="light" />

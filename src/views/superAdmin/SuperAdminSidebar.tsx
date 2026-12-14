@@ -33,7 +33,7 @@ import {
   Scale,
 } from 'lucide-react';
 import { SuperAdminTab } from '../../types/superAdmin';
-import { LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../../components/VyapariseLogo';
+import { VyapariseLogo } from '../../components/VyapariseLogo';
 
 interface SuperAdminSidebarProps {
   activeTab: SuperAdminTab;
@@ -223,30 +223,14 @@ export const SuperAdminSidebar: React.FC<SuperAdminSidebarProps> = ({
         <div className="h-16 px-3.5 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white">
           {!collapsed ? (
             <div className="flex items-center gap-2 overflow-hidden">
-              <div className="h-11 px-1.5 py-0.5 bg-white rounded-xl flex items-center justify-center shrink-0">
-                <img
-                  src={LOGO_IMAGE_PATH}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-                  }}
-                  alt="VYAPARRISE"
-                  className="h-full w-auto max-w-[155px] object-contain"
-                />
-              </div>
+              <VyapariseLogo variant="full" size="sm" theme="light" />
               <span className="text-[10px] font-black text-[#0984E3] px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 shrink-0">
                 ADMIN
               </span>
             </div>
           ) : (
-            <div className="mx-auto w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0">
-              <img
-                src={LOGO_IMAGE_PATH}
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-                }}
-                alt="VR"
-                className="w-full h-full object-contain"
-              />
+            <div className="mx-auto shrink-0">
+              <VyapariseLogo variant="mark" size="md" theme="light" />
             </div>
           )}
 

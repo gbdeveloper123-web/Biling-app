@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { AuthUser } from '../../types/auth';
 import { VyaprixBrandingGraphic } from '../../components/VyaprixBrandingGraphic';
-import { LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../../components/VyapariseLogo';
+import { VyapariseText, LOGO_FALLBACK_PATH, usePlatformBranding } from '../../components/VyapariseLogo';
 import {
   safeApiJsonFetch,
   clientAuthenticateUser,
@@ -83,6 +83,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   initialMode = 'login',
   onBackToLanding,
 }) => {
+  const branding = usePlatformBranding();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [animating, setAnimating] = useState(false);
 
@@ -778,19 +779,19 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
       {/* MOBILE TOP BRAND STRIP (Shown only on < lg screens) */}
       <div className="lg:hidden w-full px-5 py-4 bg-gradient-to-r from-[#0052CC] via-[#0074E8] to-[#00AEF2] text-white flex items-center gap-3 shrink-0">
-        <div className="w-9 h-9 rounded-lg bg-white p-1 flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0">
           <img
-            src={LOGO_IMAGE_PATH}
+            src={branding.logoIconUrl}
             onError={(e) => {
               (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
             }}
-            alt="VYAPARRISE Logo"
+            alt={`${branding.appName} Logo`}
             className="w-full h-full object-contain rounded"
           />
         </div>
         <div>
-          <p className="text-base font-extrabold tracking-tight leading-none">VYAPARRISE</p>
-          <p className="text-[11px] text-white/85 mt-0.5">Run Your Business Smarter</p>
+          <VyapariseText size="sm" theme="on-dark" />
+          <p className="text-[11px] text-white/85 mt-1">Run Your Business Smarter</p>
         </div>
       </div>
 

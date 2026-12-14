@@ -1,4 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import {
+  DEFAULT_LOGO_ICON_PATH,
+  DEFAULT_LOGO_ICON_FALLBACK,
+  DEFAULT_WORDMARK_PATH,
+  DEFAULT_WORDMARK_FALLBACK,
+  usePlatformBranding,
+} from '../services/platformBrandingService';
 
 export interface VyapariseLogoProps {
   variant?: 'full' | 'text' | 'mark';
@@ -11,19 +18,42 @@ export interface VyapariseLogoProps {
   onClick?: () => void;
 }
 
-export const LOGO_IMAGE_PATH = '/vyaparise-logo.jpg';
-export const LOGO_FALLBACK_PATH = '/assets/aistudio/52e47829-616d-4dfe-85ce-f6ca73d8b004_4331d3cc.jpg';
+export const LOGO_IMAGE_PATH = DEFAULT_LOGO_ICON_PATH;
+export const LOGO_FALLBACK_PATH = DEFAULT_LOGO_ICON_FALLBACK;
+export const WORDMARK_IMAGE_PATH = DEFAULT_WORDMARK_PATH;
+export const WORDMARK_FALLBACK_PATH = DEFAULT_WORDMARK_FALLBACK;
+
+export { usePlatformBranding };
 
 /**
- * Text-only wordmark matching the exact typography and coloring written below the logo image:
- * "VYAPAR" in bold dark navy (or crisp white on dark) with cyan-accented 'A' + "RISE" in vibrant cyan-blue gradient.
+ * Official VYAPARRISE wordmark backed live by Firebase (`platform/branding.wordmarkUrl`).
+ * If the wordmark image is ever updated in Firebase, every instance across the app updates automatically.
+ * Falls back seamlessly to styled VYAPARRISE typography if an image cannot load.
  */
 export const VyapariseText: React.FC<{
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   className?: string;
   theme?: 'auto' | 'light' | 'dark' | 'on-dark';
 }> = ({ size = 'md', className = '', theme = 'auto' }) => {
-  const sizeClasses = {
+  const branding = usePlatformBranding();
+  const [imgSrc, setImgSrc] = useState<string>(branding.wordmarkUrl || DEFAULT_WORDMARK_PATH);
+  const [useTextFallback, setUseTextFallback] = useState(false);
+
+  useEffect(() => {
+    setImgSrc(branding.wordmarkUrl || DEFAULT_WORDMARK_PATH);
+    setUseTextFallback(false);
+  }, [branding.wordmarkUrl]);
+
+  const imgHeightClasses = {
+    xs: 'h-3.5',
+    sm: 'h-4 sm:h-[18px]',
+    md: 'h-5 sm:h-[22px]',
+    lg: 'h-6 sm:h-7',
+    xl: 'h-7 sm:h-8',
+    '2xl': 'h-9 sm:h-11',
+  }[size];
+
+  const textSizeClasses = {
     xs: 'text-xs tracking-tight',
     sm: 'text-sm tracking-tight',
     md: 'text-base sm:text-lg tracking-tight',
@@ -32,7 +62,6 @@ export const VyapariseText: React.FC<{
     '2xl': 'text-3xl sm:text-4xl tracking-tight',
   }[size];
 
-  // In 'on-dark', VYAPAR is pure white; in 'light', deep navy; in 'auto', reacts to dark: mode
   const vyaparColor =
     theme === 'on-dark' || theme === 'dark'
       ? 'text-white'
@@ -40,62 +69,91 @@ export const VyapariseText: React.FC<{
       ? 'text-[#0B1A2C]'
       : 'text-[#0B1A2C] dark:text-white';
 
+  if (useTextFallback) {
+    return (
+      <span
+        className={`inline-flex items-center font-black uppercase font-sans select-none leading-none ${textSizeClasses} ${className}`}
+        style={{ letterSpacing: '0.02em' }}
+      >
+        <span className={vyaparColor}>VYAP</span>
+        <span className={`relative inline-block ${vyaparColor}`}>
+          A
+          <span
+            className="absolute bottom-[8%] left-1/2 -translate-x-1/2 w-[34%] h-[24%] bg-gradient-to-t from-[#00C2FF] to-[#0084FF] rounded-xs pointer-events-none"
+            style={{ clipPath: 'polygon(50% 0%, 0% 100%, 100% 100%)' }}
+          />
+        </span>
+        <span className={vyaparColor}>R</span>
+        <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#0066FF] via-[#0088FF] to-[#00D4FF] drop-shadow-xs font-black">
+          RISE
+        </span>
+      </span>
+    );
+  }
+
+  const containerThemeClass =
+    theme === 'on-dark' || theme === 'dark'
+      ? 'bg-white/95 px-2 py-0.5 rounded-md shadow-2xs'
+      : theme === 'light'
+      ? ''
+      : 'dark:bg-white/95 dark:px-1.5 dark:py-0.5 dark:rounded-md';
+
   return (
-    <span
-      className={`inline-flex items-center font-black uppercase font-sans select-none leading-none ${sizeClasses} ${className}`}
-      style={{ letterSpacing: '0.02em' }}
-    >
-      {/* VYAP */}
-      <span className={vyaparColor}>VYAP</span>
-
-      {/* Styled 'A' with cyan bottom cut/arrow accent matching the logo artwork */}
-      <span className={`relative inline-block ${vyaparColor}`}>
-        A
-        <span
-          className="absolute bottom-[8%] left-1/2 -translate-x-1/2 w-[34%] h-[24%] bg-gradient-to-t from-[#00C2FF] to-[#0084FF] rounded-xs pointer-events-none"
-          style={{ clipPath: 'polygon(50% 0%, 0% 100%, 100% 100%)' }}
-        />
-      </span>
-
-      {/* R */}
-      <span className={vyaparColor}>R</span>
-
-      {/* RISE in vibrant electric blue/cyan gradient */}
-      <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#0066FF] via-[#0088FF] to-[#00D4FF] drop-shadow-xs font-black">
-        RISE
-      </span>
+    <span className={`inline-flex items-center select-none leading-none ${containerThemeClass} ${className}`}>
+      <img
+        src={imgSrc}
+        onError={() => {
+          if (imgSrc === DEFAULT_WORDMARK_FALLBACK) {
+            setUseTextFallback(true);
+          } else if (imgSrc === DEFAULT_WORDMARK_PATH) {
+            setImgSrc(DEFAULT_WORDMARK_FALLBACK);
+          } else {
+            setImgSrc(DEFAULT_WORDMARK_PATH);
+          }
+        }}
+        alt={branding.appName || 'VYAPARRISE'}
+        className={`${imgHeightClasses} w-auto object-contain select-none`}
+        draggable={false}
+      />
     </span>
   );
 };
 
 /**
- * Main Logo component:
- * - variant="full": Shows the complete logo (VR arrow icon + VYAPARRISE wordmark underneath)
- * - variant="text": Shows exclusively the text written underneath the image ("VYAPARRISE" with custom styling)
- * - variant="mark": Shows the iconic VR upward arrow mark (for collapsed views, avatars, favicons)
+ * Main Logo component synced live with Firebase (`biliing-app` -> `platform/branding`):
+ * - variant="full": Shows the VR arrow logo icon + official VYAPARRISE wordmark
+ * - variant="text": Shows the official VYAPARRISE wordmark
+ * - variant="mark": Shows the VR upward growth arrow logo icon
  */
 export const VyapariseLogo: React.FC<VyapariseLogoProps> = ({
   variant = 'full',
   size = 'md',
   className = '',
   showTagline = false,
-  taglineText = 'HAR BUSINESS KI UDAAN',
+  taglineText,
   theme = 'auto',
-  alt = 'VYAPARRISE',
+  alt,
   onClick,
 }) => {
-  // Dimension presets for full logo image
-  const fullSizeClasses = {
-    xs: 'h-6 sm:h-7',
-    sm: 'h-8 sm:h-9',
-    md: 'h-10 sm:h-12',
-    lg: 'h-14 sm:h-16',
-    xl: 'h-20 sm:h-24',
-    '2xl': 'h-28 sm:h-32',
-    custom: '',
-  }[size];
+  const branding = usePlatformBranding();
+  const [iconSrc, setIconSrc] = useState<string>(branding.logoIconUrl || DEFAULT_LOGO_ICON_PATH);
 
-  // Dimension presets for compact mark
+  useEffect(() => {
+    setIconSrc(branding.logoIconUrl || DEFAULT_LOGO_ICON_PATH);
+  }, [branding.logoIconUrl]);
+
+  const resolvedAlt = alt || branding.appName || 'VYAPARRISE';
+  const resolvedTagline = taglineText || branding.tagline || 'HAR BUSINESS KI UDAAN';
+
+  const handleIconError = () => {
+    if (iconSrc === DEFAULT_LOGO_ICON_FALLBACK) return;
+    if (iconSrc === DEFAULT_LOGO_ICON_PATH) {
+      setIconSrc(DEFAULT_LOGO_ICON_FALLBACK);
+    } else {
+      setIconSrc(DEFAULT_LOGO_ICON_PATH);
+    }
+  };
+
   const markSizeClasses = {
     xs: 'w-6 h-6',
     sm: 'w-8 h-8',
@@ -106,8 +164,9 @@ export const VyapariseLogo: React.FC<VyapariseLogoProps> = ({
     custom: '',
   }[size];
 
+  const textPreset = size === 'custom' ? 'md' : size;
+
   if (variant === 'text') {
-    const textPreset = size === 'custom' ? 'md' : size;
     return (
       <div
         onClick={onClick}
@@ -116,7 +175,7 @@ export const VyapariseLogo: React.FC<VyapariseLogoProps> = ({
         <VyapariseText size={textPreset} theme={theme} />
         {showTagline && (
           <span className="text-[9px] sm:text-[10px] font-bold text-[#0088FF] dark:text-[#00D4FF] tracking-wider uppercase mt-0.5">
-            {taglineText}
+            {resolvedTagline}
           </span>
         )}
       </div>
@@ -127,47 +186,48 @@ export const VyapariseLogo: React.FC<VyapariseLogoProps> = ({
     return (
       <div
         onClick={onClick}
-        className={`relative inline-flex items-center justify-center rounded-xl overflow-hidden bg-white dark:bg-[#1E272E] border border-slate-200/80 dark:border-slate-800 shadow-xs ${markSizeClasses} ${
+        className={`relative inline-flex items-center justify-center rounded-xl overflow-hidden bg-white border border-slate-200/80 dark:border-slate-700 shadow-xs p-0.5 ${markSizeClasses} ${
           onClick ? 'cursor-pointer hover:opacity-90' : ''
         } ${className}`}
-        title="VYAPARRISE"
+        title={resolvedAlt}
       >
         <img
-          src={LOGO_IMAGE_PATH}
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-          }}
-          alt={alt}
-          className="w-full h-full object-cover object-top scale-110"
+          src={iconSrc}
+          onError={handleIconError}
+          alt={resolvedAlt}
+          className="w-full h-full object-contain"
+          draggable={false}
         />
       </div>
     );
   }
 
-  // variant === 'full' (Full complete logo with VR symbol + VYAPARRISE underneath)
+  // variant === 'full' (VR icon logo + VYAPARRISE wordmark)
   return (
     <div
       onClick={onClick}
       className={`inline-flex items-center gap-2.5 ${onClick ? 'cursor-pointer' : ''} ${className}`}
     >
-      <div className="relative inline-flex items-center justify-center rounded-xl overflow-hidden bg-white px-2 py-1 transition">
+      <div
+        className={`relative inline-flex items-center justify-center rounded-xl overflow-hidden bg-white border border-slate-200/80 dark:border-slate-700 p-0.5 shrink-0 shadow-2xs ${markSizeClasses}`}
+      >
         <img
-          src={LOGO_IMAGE_PATH}
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-          }}
-          alt={alt}
-          className={`w-auto object-contain ${fullSizeClasses}`}
+          src={iconSrc}
+          onError={handleIconError}
+          alt={resolvedAlt}
+          className="w-full h-full object-contain"
+          draggable={false}
         />
       </div>
 
-      {showTagline && (
-        <div className="flex flex-col text-left">
-          <span className="text-[9px] font-bold text-[#0088FF] dark:text-[#00D4FF] tracking-wider uppercase">
-            {taglineText}
+      <div className="flex flex-col text-left justify-center">
+        <VyapariseText size={textPreset} theme={theme} />
+        {showTagline && (
+          <span className="text-[9px] font-bold text-[#0088FF] dark:text-[#00D4FF] tracking-wider uppercase mt-0.5">
+            {resolvedTagline}
           </span>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

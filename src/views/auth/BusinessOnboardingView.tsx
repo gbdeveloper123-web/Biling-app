@@ -21,6 +21,7 @@ import {
   GST_STATUTORY_RULES_CONFIG,
   validateIndianGstin,
 } from '../../shared/gstComplianceEngine';
+import { VyapariseLogo } from '../../components/VyapariseLogo';
 
 interface BusinessOnboardingViewProps {
   user: AuthUser;
@@ -228,21 +229,8 @@ export const BusinessOnboardingView: React.FC<BusinessOnboardingViewProps> = ({
     <div className="min-h-screen w-full flex items-center justify-center p-3 sm:p-6 bg-[#F8FAFC] dark:bg-[#12181F] text-[#2D3436] dark:text-[#F5F6FA] font-sans">
       <div className="w-full max-w-4xl bg-white dark:bg-[#1E272E] rounded-3xl border border-slate-200 dark:border-[#2A3642] shadow-xl p-6 sm:p-8 space-y-6">
         {/* Top Header & Brand */}
-        <div className="text-center space-y-1.5 flex flex-col items-center">
-          <div className="h-12 rounded-2xl bg-white p-1 border border-slate-200 dark:border-slate-700 flex items-center justify-center">
-            <img
-              src="/vyaparise-logo.jpg"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src =
-                  '/assets/aistudio/Screenshot_2026-10-21-21-53-26-20_96b26121e545231a3c569311a54cda96_8be828af.jpg';
-              }}
-              alt="VYAPARRISE Logo"
-              className="h-full w-auto object-contain rounded-xl"
-            />
-          </div>
-          <p className="text-xs font-bold text-[#0984E3] dark:text-[#00CEC9]">
-            VYAPARRISE · Har Business Ki Udaan
-          </p>
+        <div className="text-center space-y-2 flex flex-col items-center">
+          <VyapariseLogo variant="full" size="lg" showTagline />
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
             {step === 2
               ? 'Set Up Your Business Tax Profile'

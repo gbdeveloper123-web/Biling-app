@@ -10,7 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { SuperAdminProfile } from '../../types/superAdmin';
-import { LOGO_IMAGE_PATH, LOGO_FALLBACK_PATH } from '../../components/VyapariseLogo';
+import { VyapariseLogo } from '../../components/VyapariseLogo';
 
 interface SuperAdminHeaderProps {
   profile: SuperAdminProfile | null;
@@ -62,16 +62,7 @@ export const SuperAdminHeader: React.FC<SuperAdminHeaderProps> = ({
         </button>
 
         <div className="flex items-center gap-2.5">
-          <div className="h-10 bg-white px-1 py-0.5 rounded-xl flex items-center justify-center shrink-0">
-            <img
-              src={LOGO_IMAGE_PATH}
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = LOGO_FALLBACK_PATH;
-              }}
-              alt="VYAPARRISE"
-              className="h-full w-auto object-contain"
-            />
-          </div>
+          <VyapariseLogo variant="full" size="sm" theme="light" />
           <div className="hidden sm:block">
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] font-extrabold text-[#0984E3] px-2 py-0.5 bg-blue-50 rounded-md border border-blue-200 uppercase tracking-wider">
