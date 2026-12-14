@@ -29,7 +29,6 @@ import { useShop, AdditionalWorkSection } from '../context/ShopContext';
 import { BusinessDataMigrationView } from './BusinessDataMigrationView';
 import { BranchManagementView } from './BranchManagementView';
 import { LegalPoliciesView } from './LegalPoliciesView';
-import { FirebaseIntegrationPanel } from '../components/FirebaseIntegrationPanel';
 
 interface AdditionalWorkViewProps {
   forcedSection?: AdditionalWorkSection;
@@ -315,31 +314,31 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
       await triggerManualSync();
       appendBackupLog({
         action: 'cloud_sync',
-        fileName: 'Firebase Cloud Snapshot',
+        fileName: 'Cloud Backup Snapshot',
         summary: `Synced ${products.length} products, ${invoices.length} invoices & ledgers`,
         status: 'success',
       });
       setBackupNotice({
         type: 'success',
-        text: 'Business records synced with Firebase Cloud successfully.',
+        text: 'Business records synced with Cloud successfully.',
       });
     } catch (err: any) {
       appendBackupLog({
         action: 'cloud_sync',
-        fileName: 'Firebase Cloud Snapshot',
+        fileName: 'Cloud Backup Snapshot',
         summary: err?.message || 'Cloud sync failed',
         status: 'failed',
       });
       setBackupNotice({
         type: 'error',
-        text: 'Cloud sync encountered an error. Check your internet connection and Firebase setup.',
+        text: 'Cloud sync encountered an error. Please check your internet connection and try again.',
       });
     } finally {
       setCloudSyncingNow(false);
     }
   };
 
-  // 4. Restore from Firebase Cloud
+  // 4. Restore from Cloud Backup
   const handleCloudRestore = async () => {
     setCloudRestoring(true);
     setBackupNotice(null);
@@ -347,7 +346,7 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
       const ok = await restoreFromFirebaseCloud();
       appendBackupLog({
         action: 'cloud_restore',
-        fileName: 'Firebase Cloud Restore',
+        fileName: 'Cloud Backup Restore',
         summary: ok
           ? 'Restored latest cloud business snapshot'
           : 'No cloud backup found or cloud sync unavailable',
@@ -357,7 +356,7 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
         ok
           ? {
               type: 'success',
-              text: 'Latest cloud data snapshot restored from Firebase successfully.',
+              text: 'Latest cloud data snapshot restored successfully.',
             }
           : {
               type: 'info',
@@ -367,7 +366,7 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
     } catch {
       setBackupNotice({
         type: 'error',
-        text: 'Cloud restore failed. Please verify your Firebase Cloud connection.',
+        text: 'Cloud restore failed. Please check your internet connection and try again.',
       });
     } finally {
       setCloudRestoring(false);
@@ -680,7 +679,7 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
                 </div>
 
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Download complete portable JSON backups, restore records safely from JSON files, sync or recover snapshots from Firebase Cloud, and audit your backup &amp; restore history.
+                  Download complete portable JSON backups, restore records safely from JSON files, sync or recover snapshots from Cloud Backup, and audit your backup &amp; restore history.
                 </p>
 
                 {/* Live Real Stats */}
@@ -722,7 +721,7 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
                   </div>
                   <div className="flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-                    <span>Firebase Cloud Restore</span>
+                    <span>Cloud Backup &amp; Restore</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
@@ -1059,7 +1058,7 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
                   Cloud Backup &amp; Cloud Restore
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Push your current records to Firebase Cloud or recover the latest cloud snapshot directly onto this device.
+                  Push your current records to secure Cloud Backup or recover the latest cloud snapshot directly onto this device.
                 </p>
                 <p className="text-[11px] font-semibold text-slate-500">
                   Last synced:{' '}
@@ -1183,22 +1182,6 @@ export const AdditionalWorkView: React.FC<AdditionalWorkViewProps> = ({ forcedSe
                 </table>
               </div>
             )}
-          </div>
-
-          {/* Embedded Existing Firebase Cloud Integration Diagnostics & Sync Controls */}
-          <div className="bg-white dark:bg-[#161E26] border border-[#E2E8F0] dark:border-[#2A3642] rounded-2xl p-6 space-y-3">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0] dark:border-[#2A3642]">
-              <div>
-                <h3 className="text-sm font-black text-[#1E272E] dark:text-white flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#0984E3]" />
-                  <span>Firebase Cloud Sync &amp; Recovery Controls</span>
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Real-time cloud database status and recovery tools synced with your VYAPARRISE account.
-                </p>
-              </div>
-            </div>
-            <FirebaseIntegrationPanel />
           </div>
         </div>
       )}

@@ -16,9 +16,6 @@ import {
   Shield,
   ShoppingCart,
   Cloud,
-  RefreshCw,
-  CheckCircle2,
-  AlertCircle,
   ChevronRight,
   PanelLeftOpen,
   PanelLeftClose,
@@ -29,6 +26,7 @@ import {
 import { useShop, AppView } from '../context/ShopContext';
 import { formatCurrency } from '../utils/formatters';
 import { VyapariseText, LOGO_FALLBACK_PATH, usePlatformBranding } from './VyapariseLogo';
+import { SyncStatusCenter } from './SyncStatusCenter';
 
 interface HeaderProps {
   onToggleSidebarMobile: () => void;
@@ -94,9 +92,6 @@ export const Header: React.FC<HeaderProps> = ({
     logoutUser,
     cartCount,
     isOnline,
-    isSyncing,
-    lastSyncedAt,
-    triggerManualSync,
     desktopSidebarCollapsed,
     setDesktopSidebarCollapsed,
     branches,
@@ -673,34 +668,8 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="font-mono text-[11px] tabular-nums">{cartCount}</span>
         </button>
 
-        {/* Cloud Sync Indicator */}
-        <button
-          type="button"
-          onClick={() => triggerManualSync()}
-          title={
-            lastSyncedAt
-              ? `Cloud Synced (${new Date(lastSyncedAt).toLocaleTimeString()}) — Click to sync now`
-              : 'Sync data to Firebase Cloud'
-          }
-          className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-            isSyncing
-              ? 'bg-blue-50 dark:bg-blue-950/40 text-[#0984E3] border-blue-200 dark:border-blue-800'
-              : !isOnline
-              ? 'bg-amber-50 dark:bg-amber-950/40 text-[#F59E0B] border-amber-200 dark:border-amber-800'
-              : 'bg-[#F5F6FA] dark:bg-[#1E272E] text-slate-600 dark:text-slate-300 border-[#E2E8F0] dark:border-[#24303C] hover:border-[#0984E3]/40'
-          }`}
-        >
-          {isSyncing ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0984E3]" />
-          ) : !isOnline ? (
-            <AlertCircle className="w-3.5 h-3.5 text-[#F59E0B]" />
-          ) : (
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
-          )}
-          <span className="hidden lg:inline">
-            {isSyncing ? 'Syncing...' : !isOnline ? 'Offline' : 'Synced'}
-          </span>
-        </button>
+        {/* VYAPARRISE Offline & Cloud Data Sync Center */}
+        <SyncStatusCenter />
 
         {/* Language Toggle (EN / HI) */}
         <button

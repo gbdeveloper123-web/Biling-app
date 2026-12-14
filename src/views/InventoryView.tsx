@@ -1533,7 +1533,7 @@ export const InventoryView: React.FC = () => {
               {/* Product Images (Firebase Storage Gallery up to 9 images + External URL Fallback) */}
               <div className="space-y-3">
                 <FirebaseFileUploader
-                  label="Product Image Gallery (Firebase Storage)"
+                  label="Product Image Gallery"
                   category="product_image"
                   companyId={business.id}
                   userId={currentStaff?.id || 'usr_01'}

@@ -329,7 +329,7 @@ export const GrandCurtainCelebration: React.FC<Props> = ({
         {/* Verified Security Badge */}
         <div className="flex items-center justify-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
           <ShieldCheck className="w-4 h-4" />
-          <span>Realtime Cloud Entitlements Backed by Firestore</span>
+          <span>Realtime Cloud Entitlements Activated</span>
         </div>
 
         {/* Action Buttons: Thumb-friendly & Mobile-ready */}

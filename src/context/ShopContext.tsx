@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   Business,
   Product,
@@ -43,11 +44,13 @@ import {
   type SettlementCalculationInput,
 } from '../shared/salesReturnEngine';
 import { SupportedLanguage, TRANSLATIONS } from '../utils/translations';
-import { offlineSyncManager } from '../services/offlineSyncManager';
+import { offlineSyncManager, type OfflineSyncSnapshot } from '../services/offlineSyncManager';
+import { offlineStorageAdapter } from '../services/offlineStorageAdapter';
 import { FirebaseSyncService } from '../services/firebaseSyncService';
 import { logoutFromFirebase, syncFirebaseUserMembership } from '../services/firebaseAuthService';
 import { auth } from '../firebase';
-import { detectPlatform, PlatformType } from '../services/platformService';
+import { detectPlatform, getDeviceShortCode, PlatformType } from '../services/platformService';
+import type { SyncConflictRecord, LocalDraftRecord } from '../shared/businessLogic/syncQueueTypes';
 import {
   detectBarcodeFormat,
   validateBarcodeValue,
@@ -821,7 +824,17 @@ interface ShopContextType {
   isSyncing: boolean;
   pendingSyncCount: number;
   lastSyncedAt: string | null;
+  syncSnapshot: OfflineSyncSnapshot;
   triggerManualSync: () => Promise<void>;
+  retryFailedSync: () => Promise<void>;
+  resolveSyncConflict: (
+    conflictId: string,
+    resolution: SyncConflictRecord['resolution']
+  ) => Promise<void>;
+  queueOfflineAttachment: typeof offlineSyncManager.queueOfflineAttachment;
+  saveLocalDraft: (draft: Omit<LocalDraftRecord, 'businessId' | 'updatedAt'>) => Promise<boolean>;
+  loadLocalDraft: (draftId: string) => Promise<LocalDraftRecord | null>;
+  clearLocalDraft: (draftId: string) => Promise<void>;
   restoreFromFirebaseCloud: () => Promise<boolean>;
 
   // Additional Work Module Navigation
@@ -1478,13 +1491,12 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Multi-platform & Offline Sync State
   const [platform] = useState<PlatformType>(() => detectPlatform());
-  const [syncStatus, setSyncStatus] = useState({
-    isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-    isSyncing: false,
-    pendingCount: 0,
-    lastSyncedAt: localStorage.getItem('vyaprix_fb_last_synced') || null,
-    lastError: null as string | null,
-  });
+  const [syncStatus, setSyncStatus] = useState<OfflineSyncSnapshot>(() =>
+    offlineSyncManager.getSnapshot()
+  );
+
+  const lastWrittenCloudTsRef = useRef<string | null>(null);
+  const isApplyingRemoteSnapshotRef = useRef<boolean>(false);
 
   useEffect(() => {
     const unsubscribe = offlineSyncManager.subscribe((status) => {
@@ -1496,9 +1508,87 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
+  // Real-time Cloud Auth & Data Sync lifecycle
+  useEffect(() => {
+    let unsubLiveSnapshot: (() => void) | null = null;
+    const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (unsubLiveSnapshot) {
+        unsubLiveSnapshot();
+        unsubLiveSnapshot = null;
+      }
+      if (!fbUser || !business.id) return;
+
+      // 1. Sequentially register user profile + company membership in Cloud Data Sync
+      await syncFirebaseUserMembership({
+        uid: fbUser.uid,
+        companyId: business.id,
+        name: fbUser.displayName || authUser?.name || business.ownerName || 'Business Owner',
+        email: fbUser.email,
+        phone: authUser?.phone || business.phone,
+        role: authUser?.role || 'owner',
+        businessName: business.name,
+      });
+
+      // 2. Flush any pending offline queue items now that cloud session is active
+      offlineSyncManager.processQueue('sign_in').catch(() => {});
+
+      // 3. Subscribe to live Cloud Data Sync snapshot changes for cross-tab / cross-device sync
+      unsubLiveSnapshot = FirebaseSyncService.subscribeFullStoreSnapshot(business.id, (cloudSnap) => {
+        if (!cloudSnap?.updatedAt) return;
+        // Ignore echoes of our own writes
+        if (lastWrittenCloudTsRef.current && cloudSnap.updatedAt <= lastWrittenCloudTsRef.current) {
+          return;
+        }
+        lastWrittenCloudTsRef.current = cloudSnap.updatedAt;
+        isApplyingRemoteSnapshotRef.current = true;
+        try {
+          if (cloudSnap.business) setBusiness(cloudSnap.business);
+          if (cloudSnap.allBusinesses) setAllBusinesses(cloudSnap.allBusinesses);
+          if (cloudSnap.products) setProducts(cloudSnap.products);
+          if (cloudSnap.customers) setCustomers(cloudSnap.customers);
+          if (cloudSnap.suppliers) setSuppliers(cloudSnap.suppliers);
+          if (cloudSnap.invoices) setInvoices(cloudSnap.invoices);
+          if (cloudSnap.quotations) setQuotations(cloudSnap.quotations);
+          if (cloudSnap.purchases) setPurchases(cloudSnap.purchases);
+          if (cloudSnap.khata) setKhata(cloudSnap.khata);
+          if (cloudSnap.expenses) setExpenses(cloudSnap.expenses);
+          if (cloudSnap.staff) setStaff(cloudSnap.staff);
+          if (cloudSnap.salesReturns) setSalesReturns(cloudSnap.salesReturns);
+          if (cloudSnap.purchaseReturns) setPurchaseReturns(cloudSnap.purchaseReturns);
+          if (cloudSnap.stockMovements) setStockMovements(cloudSnap.stockMovements);
+          if (cloudSnap.barcodeHistory) setBarcodeHistory(cloudSnap.barcodeHistory);
+          if (cloudSnap.activityLogs) setActivityLogs(cloudSnap.activityLogs);
+          if (Array.isArray(cloudSnap.branches) && cloudSnap.branches.length > 0) {
+            setBranches(cloudSnap.branches);
+          }
+          if (Array.isArray(cloudSnap.stockTransfers)) {
+            setStockTransfers(cloudSnap.stockTransfers);
+          }
+          if (Array.isArray(cloudSnap.notifications)) {
+            setNotifications(cloudSnap.notifications);
+          }
+          setSyncStatus((prev) => ({
+            ...prev,
+            lastSyncedAt: cloudSnap.updatedAt,
+            lastError: null,
+          }));
+        } finally {
+          setTimeout(() => {
+            isApplyingRemoteSnapshotRef.current = false;
+          }, 1200);
+        }
+      });
+    });
+
+    return () => {
+      if (unsubLiveSnapshot) unsubLiveSnapshot();
+      unsubAuth();
+    };
+  }, [business.id]);
+
   const triggerManualSync = async () => {
     setSyncStatus((prev) => ({ ...prev, isSyncing: true }));
-    await offlineSyncManager.processQueue();
+    await offlineSyncManager.processQueue('manual');
     const res = await FirebaseSyncService.syncFullStoreSnapshot(business.id, {
       business,
       allBusinesses,
@@ -1520,11 +1610,50 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       stockTransfers,
       notifications,
     });
-    setSyncStatus((prev) => ({
-      ...prev,
+    const latestSnap = offlineSyncManager.getSnapshot();
+    setSyncStatus({
+      ...latestSnap,
       isSyncing: false,
-      lastSyncedAt: res.timestamp,
-    }));
+      lastSyncedAt: res.success ? res.timestamp : latestSnap.lastSyncedAt || syncStatus.lastSyncedAt,
+      lastError: res.success ? latestSnap.lastError : latestSnap.lastError,
+    });
+    if (res.success) {
+      lastWrittenCloudTsRef.current = res.timestamp;
+    }
+  };
+
+  const retryFailedSync = async () => {
+    await offlineSyncManager.retryFailedItems();
+  };
+
+  const resolveSyncConflict = async (
+    conflictId: string,
+    resolution: SyncConflictRecord['resolution']
+  ) => {
+    await offlineSyncManager.resolveConflict(
+      conflictId,
+      resolution,
+      currentStaff?.name || authUser?.name || business.ownerName || 'Business Owner'
+    );
+  };
+
+  const saveLocalDraft = async (
+    draft: Omit<LocalDraftRecord, 'businessId' | 'updatedAt'>
+  ): Promise<boolean> => {
+    const res = await offlineStorageAdapter.saveDraft({
+      ...draft,
+      businessId: business.id,
+      updatedAt: new Date().toISOString(),
+    });
+    return res.ok;
+  };
+
+  const loadLocalDraft = async (draftId: string): Promise<LocalDraftRecord | null> => {
+    return offlineStorageAdapter.getDraft(draftId);
+  };
+
+  const clearLocalDraft = async (draftId: string): Promise<void> => {
+    await offlineStorageAdapter.deleteDraft(draftId);
   };
 
   const restoreFromFirebaseCloud = async (targetBusinessId?: string): Promise<boolean> => {
@@ -1660,6 +1789,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
     void restoreFromFirebaseCloud(targetBizId);
+    offlineSyncManager.processQueue('sign_in').catch(() => {});
 
     // Automatically match logged-in user to their Staff profile or Owner profile
     setStaff((prevStaff) => {
@@ -2425,6 +2555,10 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(`${STORAGE_KEY}_purchase_returns`, JSON.stringify(purchaseReturns));
     localStorage.setItem(`${STORAGE_KEY}_dark`, JSON.stringify(darkMode));
 
+    if (isApplyingRemoteSnapshotRef.current) {
+      return;
+    }
+
     const timer = setTimeout(() => {
       FirebaseSyncService.syncFullStoreSnapshot(business.id, {
         business,
@@ -2449,9 +2583,11 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
         .then((res) => {
           if (res.success) {
+            lastWrittenCloudTsRef.current = res.timestamp;
             setSyncStatus((prev) => ({
               ...prev,
               lastSyncedAt: res.timestamp,
+              lastError: null,
             }));
           }
         })
@@ -2653,10 +2789,25 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         : eligibility.recommendedInvoiceType;
 
     const prefix = business.invoiceSettings?.invoicePrefix || 'VY-2026-';
+    const deviceCode = getDeviceShortCode();
+    const isCurrentlyOffline = !syncStatus.isOnline;
     let nextSeqNum = Math.max(100, Number(business.invoiceSettings?.startingNumber) || 100);
     const existingInvNos = new Set(invoices.map((i) => i.invoiceNo));
     let resolvedInvoiceNo = (invData.invoiceNo || '').trim();
-    if (!resolvedInvoiceNo || existingInvNos.has(resolvedInvoiceNo)) {
+
+    if (isCurrentlyOffline && (!resolvedInvoiceNo || !resolvedInvoiceNo.includes(deviceCode))) {
+      // Collision-free device-scoped offline invoice sequence preserving configured business prefix
+      // Issued offline invoice numbers are NEVER silently renumbered after cloud sync
+      const seqStorageKey = `vyaparrise_offline_inv_seq_${business.id}_${deviceCode}`;
+      let deviceSeq = Number(localStorage.getItem(seqStorageKey) || '0') || 0;
+      do {
+        deviceSeq += 1;
+        resolvedInvoiceNo = `${prefix}${deviceCode}-${String(deviceSeq).padStart(4, '0')}`;
+      } while (existingInvNos.has(resolvedInvoiceNo));
+      try {
+        localStorage.setItem(seqStorageKey, String(deviceSeq));
+      } catch {}
+    } else if (!resolvedInvoiceNo || existingInvNos.has(resolvedInvoiceNo)) {
       do {
         nextSeqNum += 1;
         resolvedInvoiceNo = `${prefix}${String(nextSeqNum).padStart(6, '0')}`;
@@ -2708,9 +2859,13 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
       createdByName: currentStaff.name,
       createdByStaffId: currentStaff.id,
+      cloudSyncStatus: isCurrentlyOffline ? 'local_only' : 'pending',
+      createdOffline: isCurrentlyOffline,
+      deviceShortCode: deviceCode,
+      version: 1,
     };
 
-    // Strip any accidental undefined fields so Firestore and localStorage are always valid
+    // Strip any accidental undefined fields so local and cloud storage are always valid
     const newInvoice: Invoice = Object.fromEntries(
       Object.entries(rawInvoice).filter(([_, v]) => v !== undefined)
     ) as Invoice;
@@ -3240,28 +3395,28 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (newProd.stock > 0) {
-      setStockMovements((sm) => [
-        {
-          id: 'sm_' + Date.now(),
-          businessId: business.id,
-          companyId: targetBranch.companyId,
-          branchId: targetBranch.branchId,
-          branchCode: targetBranch.branchCode,
-          branchName: targetBranch.branchName,
-          productId: newProd.id,
-          productName: newProd.name,
-          type: 'opening',
-          quantityChange: newProd.stock,
-          stockBefore: 0,
-          stockAfter: newProd.stock,
-          reason: `Initial Opening Stock (${targetBranch.branchCode} – ${targetBranch.branchName})`,
-          createdBy: currentStaff.name,
-          createdAt: nowIso,
-        },
-        ...sm,
-      ]);
+      const openingMovement: StockMovement = {
+        id: 'sm_' + Date.now(),
+        businessId: business.id,
+        companyId: targetBranch.companyId,
+        branchId: targetBranch.branchId,
+        branchCode: targetBranch.branchCode,
+        branchName: targetBranch.branchName,
+        productId: newProd.id,
+        productName: newProd.name,
+        type: 'opening',
+        quantityChange: newProd.stock,
+        stockBefore: 0,
+        stockAfter: newProd.stock,
+        reason: `Initial Opening Stock (${targetBranch.branchCode} – ${targetBranch.branchName})`,
+        createdBy: currentStaff.name,
+        createdAt: nowIso,
+      };
+      setStockMovements((sm) => [openingMovement, ...sm]);
+      offlineSyncManager.enqueueStockAdjustment(business.id, openingMovement).catch(() => {});
     }
 
+    offlineSyncManager.enqueueProduct(business.id, newProd).catch(() => {});
     logActivity(
       `Added Product`,
       `${newProd.name} (SKU: ${newProd.sku}, Price: ₹${newProd.sellingPrice}, Opening Stock in ${targetBranch.branchCode}: ${newProd.stock})`
@@ -4290,26 +4445,25 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? 'low_stock'
               : 'in_stock';
 
-          setStockMovements((sm) => [
-            {
-              id: `sm_${Date.now()}_${p.id}_${Math.random().toString(36).slice(2, 6)}`,
-              businessId: business.id,
-              companyId: branchObj.companyId,
-              branchId: branchObj.branchId,
-              branchCode: branchObj.branchCode,
-              branchName: branchObj.branchName,
-              productId: p.id,
-              productName: p.name,
-              type,
-              quantityChange: Number(quantityChange),
-              stockBefore: currentBranchQty,
-              stockAfter: nextBranchQty,
-              reason: `[${branchObj.branchCode} – ${branchObj.branchName}] ${reason}`,
-              createdBy: currentStaff.name,
-              createdAt: nowIso,
-            },
-            ...sm,
-          ]);
+          const movementRecord: StockMovement = {
+            id: `sm_${Date.now()}_${p.id}_${Math.random().toString(36).slice(2, 6)}`,
+            businessId: business.id,
+            companyId: branchObj.companyId,
+            branchId: branchObj.branchId,
+            branchCode: branchObj.branchCode,
+            branchName: branchObj.branchName,
+            productId: p.id,
+            productName: p.name,
+            type,
+            quantityChange: Number(quantityChange),
+            stockBefore: currentBranchQty,
+            stockAfter: nextBranchQty,
+            reason: `[${branchObj.branchCode} – ${branchObj.branchName}] ${reason}`,
+            createdBy: currentStaff.name,
+            createdAt: nowIso,
+          };
+          setStockMovements((sm) => [movementRecord, ...sm]);
+          offlineSyncManager.enqueueStockAdjustment(business.id, movementRecord).catch(() => {});
 
           logActivity(
             `Branch Stock Adjustment (${branchObj.branchCode})`,
@@ -4425,6 +4579,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setProcessedPurchaseKeys((prev) => [idempotencyKey, ...prev.slice(0, 499)]);
     setPurchases((prev) => [newPur, ...prev]);
+    offlineSyncManager.enqueuePurchase(business.id, newPur).catch(() => {});
     FirebaseSyncService.syncPurchase(business.id, newPur).catch(() => {});
 
     // Aggregate purchased quantities & latest purchase rate per productId
@@ -5038,6 +5193,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setCustomers((prev) => [newCust, ...prev]);
+    offlineSyncManager.enqueueCustomer(business.id, newCust, false).catch(() => {});
     FirebaseSyncService.syncCustomer(business.id, newCust).catch(() => {});
     logActivity(`Added Customer`, `${newCust.name} (${newCust.phone})`);
     notify(
@@ -5054,6 +5210,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prev.map((c) => {
         if (c.id === id) {
           const updated = { ...c, ...cData };
+          offlineSyncManager.enqueueCustomer(business.id, updated, true).catch(() => {});
           FirebaseSyncService.syncCustomer(business.id, updated).catch(() => {});
           return updated;
         }
@@ -5071,6 +5228,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setSuppliers((prev) => [newSup, ...prev]);
+    offlineSyncManager.enqueueSupplier(business.id, newSup).catch(() => {});
     FirebaseSyncService.syncSupplier(business.id, newSup).catch(() => {});
     logActivity(`Added Supplier`, `${newSup.businessName} (${newSup.phone})`);
     return newSup;
@@ -5081,6 +5239,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prev.map((s) => {
         if (s.id === id) {
           const updated = { ...s, ...sData };
+          offlineSyncManager.enqueueSupplier(business.id, updated).catch(() => {});
           FirebaseSyncService.syncSupplier(business.id, updated).catch(() => {});
           return updated;
         }
@@ -5099,6 +5258,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setKhata((prev) => [newEntry, ...prev]);
+    offlineSyncManager.enqueueKhataEntry(business.id, newEntry).catch(() => {});
     FirebaseSyncService.syncKhataEntry(business.id, newEntry).catch(() => {});
 
     // Update customer or supplier balance
@@ -5160,6 +5320,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: new Date().toISOString(),
     };
     setExpenses((prev) => [newExp, ...prev]);
+    offlineSyncManager.enqueueExpense(business.id, newExp).catch(() => {});
     FirebaseSyncService.syncExpense(business.id, newExp).catch(() => {});
     logActivity(`Recorded Expense`, `${newExp.title}: ₹${newExp.amount} [${newExp.category}]`);
     return newExp;
@@ -5202,6 +5363,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (prev.some((r) => r.id === enrichedReturn.id)) return prev;
       return [enrichedReturn, ...prev];
     });
+    offlineSyncManager.enqueueSalesReturn(business.id, enrichedReturn).catch(() => {});
 
     // 2. Update original invoice's returnedAmount & effective balanceDue (strictly preserving original grandTotal/items/GST)
     if (matchedInvoice) {
@@ -8718,7 +8880,14 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isSyncing: syncStatus.isSyncing,
         pendingSyncCount: syncStatus.pendingCount,
         lastSyncedAt: syncStatus.lastSyncedAt,
+        syncSnapshot: syncStatus,
         triggerManualSync,
+        retryFailedSync,
+        resolveSyncConflict,
+        queueOfflineAttachment: offlineSyncManager.queueOfflineAttachment.bind(offlineSyncManager),
+        saveLocalDraft,
+        loadLocalDraft,
+        clearLocalDraft,
         restoreFromFirebaseCloud,
         analytics,
 

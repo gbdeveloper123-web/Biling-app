@@ -604,7 +604,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       setActiveIdentifier(forgotIdentifier.trim());
       setSuccessMsg(
         fbResetSent
-          ? 'Password reset email sent via Firebase (biliing-app) & reset code generated!'
+          ? 'Password reset email sent & reset code generated!'
           : 'Reset code sent! Please check your SMS / email.'
       );
       if (data.otp) {
@@ -701,8 +701,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       const fbRes = await loginWithGoogleFirebase();
       if (!fbRes.synced || !fbRes.uid) {
         setErrorMsg(
-          fbRes.error ||
-            'Google Sign-In could not complete. Ensure Google provider & this domain are enabled in biliing-app Firebase Console.'
+          'Google Sign-In could not complete right now. Please try again or sign in with your email/mobile & password.'
         );
         return;
       }
@@ -738,7 +737,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       localStorage.setItem('vyaprix_auth_token', sessionToken);
       localStorage.setItem('vyaprix_auth_user', JSON.stringify(googleAuthUser));
 
-      setSuccessMsg(`Signed in via Firebase Auth (${googleAuthUser.email})! Loading workspace...`);
+      setSuccessMsg(`Signed in with Google (${googleAuthUser.email})! Loading workspace...`);
       setTimeout(() => {
         if (isPlatformSuperAdmin && onSuperAdminRoute) {
           onSuperAdminRoute();

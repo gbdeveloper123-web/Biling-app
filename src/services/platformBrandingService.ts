@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { ref as dbRef, onValue, set as rtdbSet } from 'firebase/database';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { auth, db, rtdb, storage, firebaseConfig } from '../firebase';
+import {
+  auth,
+  db,
+  rtdb,
+  storage,
+  firebaseConfig,
+  isFirestoreAvailable,
+  markFirestoreUnavailableIfMissing,
+} from '../firebase';
 
 export const DEFAULT_LOGO_ICON_PATH =
   '/assets/aistudio/WhatsApp_Image_2026-12-14_at_2.53.54_PM_a667805e.jpeg';
@@ -53,8 +62,14 @@ function loadCachedBranding(): PlatformBrandingConfig {
     if (!raw) return { ...DEFAULT_BRANDING };
     const parsed = JSON.parse(raw);
     return {
-      appName: typeof parsed.appName === 'string' && parsed.appName.trim() ? parsed.appName.trim() : DEFAULT_BRANDING.appName,
-      tagline: typeof parsed.tagline === 'string' && parsed.tagline.trim() ? parsed.tagline.trim() : DEFAULT_BRANDING.tagline,
+      appName:
+        typeof parsed.appName === 'string' && parsed.appName.trim()
+          ? parsed.appName.trim()
+          : DEFAULT_BRANDING.appName,
+      tagline:
+        typeof parsed.tagline === 'string' && parsed.tagline.trim()
+          ? parsed.tagline.trim()
+          : DEFAULT_BRANDING.tagline,
       logoIconUrl: sanitizeBrandImageUrl(parsed.logoIconUrl, DEFAULT_LOGO_ICON_PATH),
       wordmarkUrl: sanitizeBrandImageUrl(parsed.wordmarkUrl, DEFAULT_WORDMARK_PATH),
       source: parsed.source === 'firebase' ? 'firebase' : 'default',
@@ -69,6 +84,8 @@ function loadCachedBranding(): PlatformBrandingConfig {
 let currentBranding: PlatformBrandingConfig = loadCachedBranding();
 const listeners = new Set<(b: PlatformBrandingConfig) => void>();
 let firebaseSubscriptionsStarted = false;
+let activeRtdbUnsub: (() => void) | null = null;
+let activeFirestoreUnsub: (() => void) | null = null;
 
 function updateBrowserFavicon(iconUrl: string) {
   if (typeof document === 'undefined' || !iconUrl) return;
@@ -133,18 +150,17 @@ function mergeRemotePayload(data: any) {
   });
 }
 
-/**
- * Starts live real-time listeners on biliing-app (Realtime Database + Firestore)
- * so any future logo/wordmark update in Firebase instantly updates across the entire app.
- */
-export function initPlatformBrandingSync(): void {
-  if (firebaseSubscriptionsStarted || typeof window === 'undefined') return;
-  firebaseSubscriptionsStarted = true;
-  updateBrowserFavicon(currentBranding.logoIconUrl);
+function attachBrandingListeners() {
+  // Detach any previous RTDB listener cleanly before re-attaching (e.g., after Firebase Auth login)
+  if (activeRtdbUnsub) {
+    try {
+      activeRtdbUnsub();
+    } catch {}
+    activeRtdbUnsub = null;
+  }
 
-  // 1. Live Firebase Realtime Database listener (platform/branding)
   try {
-    onValue(
+    activeRtdbUnsub = onValue(
       dbRef(rtdb, 'platform/branding'),
       (snap) => {
         if (snap.exists()) {
@@ -159,22 +175,44 @@ export function initPlatformBrandingSync(): void {
     // non-fatal
   }
 
-  // 2. Live Cloud Firestore listener (platform_settings/branding)
-  try {
-    onSnapshot(
-      doc(db, 'platform_settings', 'branding'),
-      (snap) => {
-        if (snap.exists()) {
-          mergeRemotePayload(snap.data());
+  // Only subscribe to Firestore if Firestore (default) database is actually provisioned on biliing-app
+  if (isFirestoreAvailable() && !activeFirestoreUnsub) {
+    try {
+      activeFirestoreUnsub = onSnapshot(
+        doc(db, 'platform_settings', 'branding'),
+        (snap) => {
+          if (snap.exists()) {
+            mergeRemotePayload(snap.data());
+          }
+        },
+        (err) => {
+          markFirestoreUnavailableIfMissing(err);
         }
-      },
-      () => {
-        // Fallback silently if Firestore is not yet enabled or rules restrict reads
-      }
-    );
-  } catch {
-    // non-fatal
+      );
+    } catch {
+      // non-fatal
+    }
   }
+}
+
+/**
+ * Starts live real-time listeners on biliing-app (Realtime Database primary + optional Firestore)
+ * and automatically re-attaches after Firebase Auth sign-in so any future logo/wordmark update
+ * in Firebase instantly updates across the entire app.
+ */
+export function initPlatformBrandingSync(): void {
+  if (firebaseSubscriptionsStarted || typeof window === 'undefined') return;
+  firebaseSubscriptionsStarted = true;
+  updateBrowserFavicon(currentBranding.logoIconUrl);
+
+  attachBrandingListeners();
+
+  // Re-attach RTDB listener once user signs into Firebase Auth (recovers from initial 401 before login)
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      attachBrandingListeners();
+    }
+  });
 }
 
 export function getCurrentPlatformBranding(): PlatformBrandingConfig {
@@ -206,7 +244,7 @@ export function usePlatformBranding(): PlatformBrandingConfig {
 }
 
 /**
- * Persist branding URLs into biliing-app Realtime Database + Cloud Firestore
+ * Persist branding URLs into biliing-app Realtime Database (+ Firestore if enabled)
  * and immediately update all live UI instances.
  */
 export async function savePlatformBrandingToFirebase(partial: {
@@ -214,7 +252,13 @@ export async function savePlatformBrandingToFirebase(partial: {
   wordmarkUrl?: string;
   appName?: string;
   tagline?: string;
-}): Promise<{ ok: boolean; rtdbOk: boolean; firestoreOk: boolean; error?: string; branding: PlatformBrandingConfig }> {
+}): Promise<{
+  ok: boolean;
+  rtdbOk: boolean;
+  firestoreOk: boolean;
+  error?: string;
+  branding: PlatformBrandingConfig;
+}> {
   const now = new Date().toISOString();
   const actor = auth.currentUser?.email || auth.currentUser?.uid || 'admin';
 
@@ -259,7 +303,7 @@ export async function savePlatformBrandingToFirebase(partial: {
         lastError = '';
       } else if (res.status === 401) {
         lastError = auth.currentUser
-          ? '401 Permission denied by biliing-app RTDB rules. Deploy updated database.rules.json.'
+          ? '401 Permission denied by biliing-app RTDB rules. Publish database.rules.json in Firebase Console.'
           : '401 Permission denied — sign in to Firebase Auth (Super Admin) first.';
       }
     } catch {
@@ -267,13 +311,16 @@ export async function savePlatformBrandingToFirebase(partial: {
     }
   }
 
-  // Write to Cloud Firestore (platform_settings/branding)
-  try {
-    await setDoc(doc(db, 'platform_settings', 'branding'), payload, { merge: true });
-    firestoreOk = true;
-  } catch (err: any) {
-    if (!lastError) {
-      lastError = err?.code || err?.message || 'Firestore write failed';
+  // Write to Cloud Firestore ONLY if Firestore is enabled on biliing-app
+  if (isFirestoreAvailable()) {
+    try {
+      await setDoc(doc(db, 'platform_settings', 'branding'), payload, { merge: true });
+      firestoreOk = true;
+    } catch (err: any) {
+      markFirestoreUnavailableIfMissing(err);
+      if (!lastError) {
+        lastError = err?.code || err?.message || 'Firestore write failed';
+      }
     }
   }
 
@@ -299,8 +346,7 @@ export async function savePlatformBrandingToFirebase(partial: {
 
 /**
  * Upload a new Logo Icon or Wordmark image file directly into biliing-app Firebase Storage
- * (`platform/branding/...`) and save the public download URL to RTDB + Firestore.
- * Any future change uploaded here automatically updates every logo across the entire app.
+ * (`platform/branding/...`) and save the public download URL to RTDB (+ Firestore if enabled).
  */
 export async function uploadPlatformBrandImageToFirebase(
   slot: 'logoIcon' | 'wordmark',
@@ -358,7 +404,7 @@ export async function uploadPlatformBrandImageToFirebase(
       ok: false,
       error:
         err?.code === 'storage/unauthorized'
-          ? 'Firebase Storage permission denied. Sign in as Super Admin (gbdeveloper123@gmail.com) and deploy storage.rules to biliing-app.'
+          ? 'Firebase Storage permission denied. Sign in as Super Admin (gbdeveloper123@gmail.com) and publish storage.rules to biliing-app.'
           : err?.message || 'Failed to upload logo to Firebase Storage.',
       branding: currentBranding,
     };
@@ -367,7 +413,7 @@ export async function uploadPlatformBrandImageToFirebase(
 
 /**
  * One-click helper to upload BOTH bundled VYAPARRISE brand images (VR icon + VYAPARRISE wordmark)
- * directly to biliing-app Firebase Storage and persist their URLs to RTDB + Firestore.
+ * directly to biliing-app Firebase Storage and persist their URLs to RTDB.
  */
 export async function syncBundledLogosToFirebase(): Promise<{
   ok: boolean;

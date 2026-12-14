@@ -18,6 +18,8 @@ import {
   Users,
   Gift,
   ArrowUpRight,
+  CloudOff,
+  RefreshCw,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -67,6 +69,11 @@ export const ReportsView: React.FC = () => {
     isCurrentStaffOwner,
     hasPermission,
     language = 'en',
+    isOnline,
+    isSyncing,
+    pendingSyncCount,
+    lastSyncedAt,
+    triggerManualSync,
   } = useShop();
 
   const tr = useCallback(
@@ -495,6 +502,47 @@ export const ReportsView: React.FC = () => {
 
   return (
     <div className="vy-view-container space-y-3.5 sm:space-y-5">
+      {(!isOnline || pendingSyncCount > 0) && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <CloudOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="text-xs leading-relaxed">
+              <span className="font-bold">
+                {!isOnline
+                  ? tr(
+                      'Offline Mode — Showing Locally Stored Data:',
+                      'ऑफलाइन मोड — डिवाइस पर सेव डेटा दिखाया जा रहा है:'
+                    )
+                  : tr(
+                      `Saved on Device (${pendingSyncCount} Waiting to Sync):`,
+                      `डिवाइस पर सेव (${pendingSyncCount} सिंक के लिए लंबित):`
+                    )}
+              </span>{' '}
+              {tr(
+                'Multi-device or multi-branch totals may be incomplete until background Cloud Data Sync finishes.',
+                'जब तक क्लाउड डेटा सिंक पूरा नहीं हो जाता, अन्य डिवाइस या ब्रांच का डेटा इसमें शामिल नहीं हो सकता।'
+              )}
+              {lastSyncedAt && (
+                <span className="ml-1.5 text-[11px] opacity-80">
+                  (Last synced: {new Date(lastSyncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})
+                </span>
+              )}
+            </div>
+          </div>
+          {isOnline && (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={() => triggerManualSync()}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing...' : 'Sync & Refresh Reports'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>

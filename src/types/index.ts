@@ -589,6 +589,11 @@ export interface Invoice {
   templateId?: InvoiceTemplateId;
   isHistoricalImport?: boolean;
   migrationJobId?: string;
+  cloudSyncStatus?: 'local_only' | 'pending' | 'synced' | 'conflict';
+  createdOffline?: boolean;
+  deviceShortCode?: string;
+  syncedAt?: string;
+  version?: number;
 }
 
 export type QuotationStatus =

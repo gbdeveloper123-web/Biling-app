@@ -2125,7 +2125,7 @@ export const SupportView: React.FC = () => {
                   ok: isOnline,
                 },
                 {
-                  name: 'Firebase / Cloud Sync Status',
+                  name: 'Cloud Sync Status',
                   status: pendingSyncCount === 0 ? '100% Synced' : `${pendingSyncCount} Pending`,
                   detail: `Pending sync items: ${pendingSyncCount} • Last synced: ${
                     lastSyncedAt ? formatDate(lastSyncedAt, true) : 'Just now'

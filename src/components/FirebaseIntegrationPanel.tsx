@@ -34,10 +34,18 @@ import {
   Image as ImageIcon,
   Upload,
   Save,
+  Wifi,
+  WifiOff,
+  ExternalLink,
 } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { useShop } from '../context/ShopContext';
-import { auth, firebaseConfig } from '../firebase';
+import {
+  auth,
+  firebaseConfig,
+  probeFirebaseProjectServices,
+  FirebaseServicesProbeResult,
+} from '../firebase';
 import {
   loginWithFirebaseEmail,
   registerWithFirebaseEmail,
@@ -105,6 +113,9 @@ export const FirebaseIntegrationPanel: React.FC = () => {
   } | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [copiedDeployCmd, setCopiedDeployCmd] = useState(false);
+  const [copiedRtdbRules, setCopiedRtdbRules] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const [serviceProbe, setServiceProbe] = useState<FirebaseServicesProbeResult | null>(null);
 
   // Live Platform Branding (Logo Icon + Wordmark synced with biliing-app)
   const branding = usePlatformBranding();
@@ -128,6 +139,9 @@ export const FirebaseIntegrationPanel: React.FC = () => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
       setFbAuthUser(user);
     });
+    probeFirebaseProjectServices()
+      .then((res) => setServiceProbe(res))
+      .catch(() => {});
     return () => {
       unsub();
       unsubAuth();
@@ -161,11 +175,18 @@ export const FirebaseIntegrationPanel: React.FC = () => {
     setStatusBanner(null);
     try {
       const res = await FirebaseSyncService.testFirebaseConnection(business.id);
+      setServiceProbe(res.probe);
       setStatusBanner({
         type: res.ok ? 'success' : 'error',
-        message: `${res.message} • Realtime DB: ${
+        message: `${res.message} • RTDB Socket: ${
+          res.rtdbSocketConnected ? 'Live' : 'Connecting'
+        } • Realtime DB Write: ${
           res.rtdbOk ? 'Active' : res.rtdbError || 'Blocked'
-        } • Firestore: ${res.firestoreOk ? 'Active' : res.firestoreError || 'Standby'}`,
+        } • Auth Service: ${
+          res.authEnabled ? (res.authSignedIn ? 'Signed In' : 'Ready (Sign In)') : 'Not Enabled Yet'
+        } • Firestore: ${
+          res.firestoreOk ? 'Active' : res.firestoreNotCreated ? 'Optional (RTDB Primary)' : 'Standby'
+        }`,
       });
     } catch (err: any) {
       setStatusBanner({
@@ -446,7 +467,57 @@ export const FirebaseIntegrationPanel: React.FC = () => {
     }
   };
 
-  const deployRulesCommand = `firebase deploy --only firestore:rules,database,storage --project ${firebaseConfig.projectId}`;
+  const deployRulesCommand = `firebase deploy --only database,storage --project ${firebaseConfig.projectId}`;
+  const currentHostDomain = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+
+  const rtdbRulesJson = `{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || auth.token.email === 'gbdeveloper123@gmail.com')",
+        ".write": "auth != null && (auth.uid === $uid || auth.token.email === 'gbdeveloper123@gmail.com')"
+      }
+    },
+    "companies": {
+      "$companyId": {
+        ".read": "auth != null && (auth.uid === $companyId || root.child('companies').child($companyId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $companyId || auth.token.email === 'gbdeveloper123@gmail.com')",
+        "members": {
+          "$memberUid": {
+            ".write": "auth != null && (auth.uid === $memberUid || auth.token.email === 'gbdeveloper123@gmail.com')"
+          }
+        },
+        "files": {
+          "$fileId": {
+            ".write": "auth != null && (auth.uid === $companyId || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $companyId || auth.token.email === 'gbdeveloper123@gmail.com')"
+          }
+        }
+      }
+    },
+    "merchants": {
+      "$businessId": {
+        ".read": "auth != null && (auth.uid === $businessId || root.child('merchants').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $businessId || auth.token.email === 'gbdeveloper123@gmail.com')",
+        ".write": "auth != null && (auth.uid === $businessId || root.child('merchants').child($businessId).child('members').child(auth.uid).child('status').val() === 'active' || root.child('users').child(auth.uid).child('profile').child('companyId').val() === $businessId || auth.token.email === 'gbdeveloper123@gmail.com')",
+        "members": {
+          "$memberUid": {
+            ".write": "auth != null && (auth.uid === $memberUid || auth.token.email === 'gbdeveloper123@gmail.com')"
+          }
+        }
+      }
+    },
+    "platform_files": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email === 'gbdeveloper123@gmail.com'"
+    },
+    "platform": {
+      "branding": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email === 'gbdeveloper123@gmail.com'"
+      }
+    }
+  }
+}`;
 
   const sdkCodeSnippet = `// npm install firebase
 import { initializeApp } from "firebase/app";
@@ -476,6 +547,18 @@ const analytics = getAnalytics(app);`;
     navigator.clipboard.writeText(deployRulesCommand);
     setCopiedDeployCmd(true);
     setTimeout(() => setCopiedDeployCmd(false), 2000);
+  };
+
+  const handleCopyRtdbRules = () => {
+    navigator.clipboard.writeText(rtdbRulesJson);
+    setCopiedRtdbRules(true);
+    setTimeout(() => setCopiedRtdbRules(false), 2500);
+  };
+
+  const handleCopyDomain = () => {
+    navigator.clipboard.writeText(currentHostDomain);
+    setCopiedDomain(true);
+    setTimeout(() => setCopiedDomain(false), 2000);
   };
 
   const handleSyncBothLogosToFirebase = async () => {
@@ -684,6 +767,20 @@ const analytics = getAnalytics(app);`;
                 ? `Live Synced: ${firebaseConfig.projectId}`
                 : `Configured: ${firebaseConfig.projectId} (${fbAuthUser ? 'Check Rules' : 'Sign In Below'})`}
             </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase border ${
+                fbStats.rtdbSocketConnected
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                  : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+              }`}
+            >
+              {fbStats.rtdbSocketConnected ? (
+                <Wifi className="w-3 h-3" />
+              ) : (
+                <WifiOff className="w-3 h-3" />
+              )}
+              {fbStats.rtdbSocketConnected ? 'RTDB Socket Live' : 'RTDB Socket Connecting'}
+            </span>
             <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/80 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
               Bucket: {firebaseConfig.storageBucket}
             </span>
@@ -696,7 +793,7 @@ const analytics = getAnalytics(app);`;
             <span>Firebase Integration — {firebaseConfig.projectId}</span>
           </h3>
           <p className="text-xs text-slate-600 dark:text-slate-300">
-            Connected to your existing Firebase project (Auth, Realtime Database, Cloud Firestore, Storage, Analytics). Sign in below to activate live cloud read/write sync.
+            Primary live database: <strong>Realtime Database</strong> ({firebaseConfig.databaseURL}) + Auth + Storage + Analytics.
           </p>
         </div>
 
@@ -770,6 +867,32 @@ const analytics = getAnalytics(app);`;
           >
             Dismiss
           </button>
+        </div>
+      )}
+
+      {serviceProbe && serviceProbe.authStatus === 'not_enabled' && (
+        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/70 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-black text-xs">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Action Needed in Firebase Console ({firebaseConfig.projectId}): Enable Authentication &amp; Publish RTDB Rules
+              </span>
+            </div>
+            <a
+              href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black inline-flex items-center gap-1"
+            >
+              <span>Open biliing-app Auth Console</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <p className="text-xs text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+            Live check detected <strong>CONFIGURATION_NOT_FOUND</strong> on Firebase Auth for{' '}
+            <span className="font-mono font-bold">{firebaseConfig.projectId}</span>. Open your Firebase Console → <strong>Build → Authentication → Get started</strong> → enable <strong>Email/Password</strong> &amp; <strong>Google</strong>, then paste the RTDB rules below in <strong>Realtime Database → Rules → Publish</strong>.
+          </p>
         </div>
       )}
 
@@ -1206,18 +1329,79 @@ const analytics = getAnalytics(app);`;
             <div className="flex items-center gap-2">
               <Terminal className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
-                Security Rules Deployment ({firebaseConfig.projectId})
+                2-Step Console Setup ({firebaseConfig.projectId})
               </h4>
             </div>
             <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[10px] font-black">
-              Deploy in CLI / Console
+              No CLI Needed
             </span>
           </div>
-          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            Production rules files (<span className="font-mono font-bold">database.rules.json</span>,{' '}
-            <span className="font-mono font-bold">firestore.rules</span>, and{' '}
-            <span className="font-mono font-bold">storage.rules</span>) are ready in this repository. Deploy them to your Firebase project using Firebase CLI:
-          </p>
+
+          <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-amber-200/70 dark:border-slate-700">
+              <div>
+                <p className="font-black text-slate-900 dark:text-white">
+                  1. Enable Authentication + Authorized Domain
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Enable Email/Password &amp; Google, then add domain:{' '}
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                    {currentHostDomain}
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyDomain}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedDomain ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedDomain ? 'Domain Copied' : 'Copy Domain'}</span>
+                </button>
+                <a
+                  href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0984E3] text-white text-[10px] font-bold inline-flex items-center gap-1"
+                >
+                  <span>Auth Console</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-amber-200/70 dark:border-slate-700">
+              <div>
+                <p className="font-black text-slate-900 dark:text-white">
+                  2. Publish Realtime Database Rules
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Copy rules JSON → paste in Realtime Database → Rules → Publish.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyRtdbRules}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedRtdbRules ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedRtdbRules ? 'RTDB Rules Copied!' : 'Copy RTDB Rules'}</span>
+                </button>
+                <a
+                  href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/database/${firebaseConfig.projectId}-default-rtdb/rules`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0984E3] text-white text-[10px] font-bold inline-flex items-center gap-1"
+                >
+                  <span>RTDB Rules</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+          </div>
+
           <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900 text-cyan-300 font-mono text-[11px]">
             <code className="overflow-x-auto whitespace-nowrap">{deployRulesCommand}</code>
             <button
@@ -1226,12 +1410,9 @@ const analytics = getAnalytics(app);`;
               className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-sans font-bold flex items-center gap-1 shrink-0 cursor-pointer"
             >
               {copiedDeployCmd ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              <span>{copiedDeployCmd ? 'Copied' : 'Copy'}</span>
+              <span>{copiedDeployCmd ? 'Copied' : 'Copy CLI'}</span>
             </button>
           </div>
-          <p className="text-[11px] text-slate-600 dark:text-slate-400">
-            In Firebase Console → <strong>Authentication</strong>, enable <strong>Email/Password</strong> &amp; <strong>Google</strong> providers and add your app domain under <strong>Authorized Domains</strong>.
-          </p>
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-3">

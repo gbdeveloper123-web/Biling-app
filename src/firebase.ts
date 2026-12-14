@@ -10,6 +10,8 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
   Auth,
 } from 'firebase/auth';
 import {
@@ -17,11 +19,9 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
-  doc,
-  getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
-import { getDatabase, Database } from 'firebase/database';
+import { getDatabase, ref as rtdbRef, onValue as rtdbOnValue, Database } from 'firebase/database';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
 
 // Read Firebase Web SDK configuration from AI Studio Secrets / gitignored .env
@@ -87,7 +87,7 @@ export const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(
 // Backward-compatible alias so legacy RTDB references use the exact same singleton app
 export const billingRtdbApp: FirebaseApp = app;
 
-// Initialize Firestore once with durable multi-tab offline persistence (safe across HMR/tests)
+// Initialize Firestore lazily/safely once (primary DB on biliing-app is Realtime Database)
 function initSingletonFirestore(firebaseApp: FirebaseApp): Firestore {
   if (typeof window === 'undefined') {
     return getFirestore(firebaseApp);
@@ -99,7 +99,6 @@ function initSingletonFirestore(firebaseApp: FirebaseApp): Firestore {
       }),
     });
   } catch {
-    // Already initialized on this singleton app
     return getFirestore(firebaseApp);
   }
 }
@@ -108,6 +107,216 @@ export const db: Firestore = initSingletonFirestore(app);
 export const rtdb: Database = getDatabase(app, firebaseConfig.databaseURL);
 export const auth: Auth = getAuth(app);
 export const storage: FirebaseStorage = getStorage(app, `gs://${firebaseConfig.storageBucket}`);
+
+// Ensure Firebase Auth sessions persist cleanly across page reloads in browser
+if (typeof window !== 'undefined') {
+  setPersistence(auth, browserLocalPersistence).catch(() => {
+    // Fallback to default SDK persistence if storage is restricted in iframe
+  });
+}
+
+// ============================================================================
+// LIVE SERVICE AVAILABILITY & REALTIME DATABASE SOCKET MONITOR
+// ============================================================================
+export type ServiceAvailability = 'unknown' | 'available' | 'not_created' | 'permission_denied';
+
+let firestoreAvailability: ServiceAvailability = 'unknown';
+let rtdbSocketConnected = false;
+const rtdbSocketListeners = new Set<(connected: boolean) => void>();
+let rtdbSocketMonitorStarted = false;
+
+export function getFirestoreAvailability(): ServiceAvailability {
+  return firestoreAvailability;
+}
+
+export function isFirestoreAvailable(): boolean {
+  return firestoreAvailability === 'available';
+}
+
+export function markFirestoreAvailable(): void {
+  firestoreAvailability = 'available';
+}
+
+export function markFirestoreUnavailableIfMissing(err: unknown): boolean {
+  const code = String((err as any)?.code || '').toLowerCase();
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  if (
+    code.includes('not-found') ||
+    msg.includes('database (default) does not exist') ||
+    msg.includes('does not exist for project')
+  ) {
+    firestoreAvailability = 'not_created';
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Subscribe to Firebase Realtime Database's official `.info/connected` WebSocket status.
+ * Tracks true live connectivity to `biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app`.
+ */
+export function subscribeRtdbConnectionStatus(
+  listener: (connected: boolean) => void
+): () => void {
+  if (typeof window !== 'undefined' && !rtdbSocketMonitorStarted) {
+    rtdbSocketMonitorStarted = true;
+    try {
+      const connectedRef = rtdbRef(rtdb, '.info/connected');
+      rtdbOnValue(connectedRef, (snap) => {
+        rtdbSocketConnected = Boolean(snap.val());
+        rtdbSocketListeners.forEach((cb) => cb(rtdbSocketConnected));
+      });
+    } catch {
+      rtdbSocketConnected = false;
+    }
+  }
+  rtdbSocketListeners.add(listener);
+  listener(rtdbSocketConnected);
+  return () => {
+    rtdbSocketListeners.delete(listener);
+  };
+}
+
+export function isRtdbSocketConnected(): boolean {
+  return rtdbSocketConnected;
+}
+
+export interface FirebaseServicesProbeResult {
+  authStatus: 'ready' | 'not_enabled' | 'error';
+  authDetail: string;
+  firestoreStatus: ServiceAvailability;
+  firestoreDetail: string;
+  storageStatus: 'ready' | 'not_enabled' | 'error';
+  storageDetail: string;
+  rtdbSocketConnected: boolean;
+}
+
+/**
+ * Lightweight, read-only probe of biliing-app services (Auth, Firestore, Storage, RTDB socket).
+ * Detects exact configuration issues (e.g. Auth CONFIGURATION_NOT_FOUND or Firestore 404 not created)
+ * so the app never spams broken endpoints and gives exact setup guidance.
+ */
+export async function probeFirebaseProjectServices(): Promise<FirebaseServicesProbeResult> {
+  const result: FirebaseServicesProbeResult = {
+    authStatus: 'ready',
+    authDetail: 'Firebase Auth initialized',
+    firestoreStatus: firestoreAvailability,
+    firestoreDetail: 'Checking Cloud Firestore...',
+    storageStatus: 'ready',
+    storageDetail: 'Checking Firebase Storage...',
+    rtdbSocketConnected,
+  };
+
+  if (typeof fetch === 'undefined') return result;
+
+  // 1. Check Firebase Auth (Identity Toolkit)
+  try {
+    const authRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${encodeURIComponent(
+        firebaseConfig.apiKey
+      )}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'probe@example.com',
+          continueUri: typeof window !== 'undefined' ? window.location.origin : 'http://localhost',
+        }),
+      }
+    );
+    const authText = await authRes.text();
+    if (authText.includes('CONFIGURATION_NOT_FOUND')) {
+      result.authStatus = 'not_enabled';
+      result.authDetail =
+        'Firebase Auth is not enabled yet on "biliing-app" (CONFIGURATION_NOT_FOUND). Open Firebase Console → Authentication → click "Get started".';
+    } else if (authRes.ok || authRes.status === 400) {
+      result.authStatus = 'ready';
+      result.authDetail = 'Firebase Authentication is enabled on biliing-app.';
+    } else {
+      result.authStatus = 'error';
+      result.authDetail = `Auth endpoint returned HTTP ${authRes.status}.`;
+    }
+  } catch (err: any) {
+    result.authStatus = 'error';
+    result.authDetail = err?.message || 'Unable to reach Firebase Auth endpoint.';
+  }
+
+  // 2. Check Cloud Firestore (default) database existence cleanly once
+  try {
+    const fsRes = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseConfig.projectId
+      )}/databases/(default)/documents/platform_settings/branding`
+    );
+    const fsText = await fsRes.text();
+    if (fsRes.status === 404 && fsText.includes('does not exist')) {
+      firestoreAvailability = 'not_created';
+      result.firestoreStatus = 'not_created';
+      result.firestoreDetail =
+        'Cloud Firestore (default) database is not created on biliing-app — Realtime Database is used as primary DB.';
+    } else if (fsRes.status === 403) {
+      firestoreAvailability = 'available';
+      result.firestoreStatus = 'available';
+      result.firestoreDetail = 'Cloud Firestore is active (auth rules enforced).';
+    } else if (fsRes.ok || fsRes.status === 404) {
+      firestoreAvailability = 'available';
+      result.firestoreStatus = 'available';
+      result.firestoreDetail = 'Cloud Firestore is active on biliing-app.';
+    } else {
+      result.firestoreStatus = 'permission_denied';
+      result.firestoreDetail = `Firestore returned HTTP ${fsRes.status}.`;
+    }
+  } catch {
+    result.firestoreStatus = firestoreAvailability;
+    result.firestoreDetail = 'Firestore check skipped (offline).';
+  }
+
+  // 3. Check Firebase Storage bucket existence
+  try {
+    const stRes = await fetch(
+      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(
+        firebaseConfig.storageBucket
+      )}/o?maxResults=1`
+    );
+    if (stRes.ok || stRes.status === 403 || stRes.status === 401) {
+      result.storageStatus = 'ready';
+      result.storageDetail = `Storage bucket "${firebaseConfig.storageBucket}" is active.`;
+    } else if (stRes.status === 404) {
+      result.storageStatus = 'not_enabled';
+      result.storageDetail = 'Firebase Storage bucket not created yet in biliing-app.';
+    } else {
+      result.storageStatus = 'error';
+      result.storageDetail = `Storage returned HTTP ${stRes.status}.`;
+    }
+  } catch {
+    result.storageStatus = 'error';
+    result.storageDetail = 'Unable to reach Storage bucket.';
+  }
+
+  return result;
+}
+
+// Start `.info/connected` socket monitor & clean one-time Firestore availability check in browser
+if (typeof window !== 'undefined') {
+  subscribeRtdbConnectionStatus(() => {});
+  void (async () => {
+    try {
+      const fsRes = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebaseConfig.projectId
+        )}/databases/(default)/documents/platform_settings/branding`
+      );
+      const fsText = await fsRes.text();
+      if (fsRes.status === 404 && fsText.includes('does not exist')) {
+        firestoreAvailability = 'not_created';
+      } else if (fsRes.ok || fsRes.status === 403 || fsRes.status === 404) {
+        firestoreAvailability = 'available';
+      }
+    } catch {
+      // Offline — keep unknown
+    }
+  })();
+}
 
 // ============================================================================
 // SAFE BROWSER-ONLY FIREBASE ANALYTICS (ZERO PII / ZERO FINANCIAL DATA)
@@ -141,8 +350,11 @@ export function sanitizeAnalyticsParams(
     if (value === undefined || value === null) continue;
     if (FORBIDDEN_ANALYTICS_KEYS.test(key)) continue;
     if (typeof value === 'string') {
-      // Never log email-like, phone-like, or GSTIN-like strings
-      if (/@/.test(value) || /\b\d{10,}\b/.test(value) || /\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b/i.test(value)) {
+      if (
+        /@/.test(value) ||
+        /\b\d{10,}\b/.test(value) ||
+        /\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b/i.test(value)
+      ) {
         continue;
       }
       clean[key] = value.slice(0, 80);
@@ -199,6 +411,7 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  markFirestoreUnavailableIfMissing(error);
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -395,19 +608,3 @@ export async function deleteGoogleCalendarEvent(eventId: string): Promise<void> 
     throw new Error('Failed to delete Google Calendar event.');
   }
 }
-
-async function testConnection() {
-  if (typeof window === 'undefined') return;
-  try {
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Connection check timeout')), 4000)
-    );
-    await Promise.race([
-      getDocFromServer(doc(db, 'test', 'connection')),
-      timeoutPromise,
-    ]);
-  } catch {
-    // Graceful offline-first degradation — app continues seamlessly
-  }
-}
-testConnection();

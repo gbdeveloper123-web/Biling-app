@@ -170,6 +170,13 @@ import {
   validateFileForCategory,
   type StorageUploadCategory,
 } from './src/shared/storagePolicy';
+import {
+  processSyncBatchOnServer,
+  fetchIncrementalDeltaOnServer,
+  resolveSyncConflictOnServer,
+  getServerSyncAuditTrail,
+  type ServerSyncActor,
+} from './server/offlineSyncService';
 
 dotenv.config({ quiet: true });
 
@@ -7091,6 +7098,132 @@ app.post('/api/storage/authorize-delete', (req, res) => {
     return res.json(result);
   } catch (err: any) {
     return res.status(500).json({ allowed: false, error: err.message || 'Delete authorization failed.' });
+  }
+});
+
+// ============================================================================
+// VYAPARRISE OFFLINE-FIRST SYNCHRONIZATION, DELTA & CONFLICT RESOLUTION API
+// ============================================================================
+
+function resolveAuthenticatedSyncActor(req: express.Request): ServerSyncActor | null {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+  const session = validateSession(token);
+  if (!session || !session.user || !session.user.businessId) return null;
+
+  return {
+    userId: session.user.id,
+    companyId: session.user.businessId,
+    role: session.user.role || 'cashier',
+    roles: Array.isArray(session.user.roles) ? session.user.roles : [session.user.role || 'cashier'],
+    isOwner: Boolean(session.user.isOwner || session.user.role === 'owner'),
+    staffId: session.user.staffId || session.user.id,
+    name: session.user.name || session.user.email || 'Team Member',
+  };
+}
+
+app.post('/api/sync/batch', (req, res) => {
+  try {
+    const actor = resolveAuthenticatedSyncActor(req);
+    if (!actor) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication required to synchronize business records.',
+      });
+    }
+
+    const body = req.body || {};
+    if (!Array.isArray(body.operations)) {
+      return res.status(400).json({ success: false, error: 'operations array is required.' });
+    }
+    if (body.operations.length > 200) {
+      return res.status(400).json({ success: false, error: 'Batch exceeds maximum of 200 operations per request.' });
+    }
+
+    const response = processSyncBatchOnServer(actor, {
+      deviceId: String(body.deviceId || 'unknown_device').slice(0, 128),
+      businessId: String(body.businessId || actor.companyId),
+      clientTimestamp: String(body.clientTimestamp || new Date().toISOString()),
+      operations: body.operations,
+    });
+
+    return res.json(response);
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: 'Synchronization batch could not be processed. Records remain safely stored on your device.',
+    });
+  }
+});
+
+app.get('/api/sync/delta', (req, res) => {
+  try {
+    const actor = resolveAuthenticatedSyncActor(req);
+    if (!actor) {
+      return res.status(401).json({ success: false, error: 'Authentication required for delta sync.' });
+    }
+
+    const since = req.query.since ? String(req.query.since) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const offset = req.query.offset ? Number(req.query.offset) : 0;
+
+    const delta = fetchIncrementalDeltaOnServer(actor, since, limit, offset);
+    return res.json({ success: true, ...delta });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Unable to fetch incremental cloud updates.' });
+  }
+});
+
+app.post('/api/sync/conflicts/resolve', (req, res) => {
+  try {
+    const actor = resolveAuthenticatedSyncActor(req);
+    if (!actor) {
+      return res.status(401).json({ success: false, error: 'Authentication required to resolve conflicts.' });
+    }
+
+    const { operationId, resolution, overridePayload } = req.body || {};
+    const allowedResolutions = ['keep_server', 'keep_local', 'stock_reconciled', 'dismissed'];
+    if (!operationId || !allowedResolutions.includes(String(resolution))) {
+      return res.status(400).json({ success: false, error: 'Valid operationId and resolution are required.' });
+    }
+
+    const result = resolveSyncConflictOnServer(actor, {
+      operationId: String(operationId),
+      resolution,
+      overridePayload,
+    });
+
+    if (!result.ok) {
+      return res.status(403).json(result);
+    }
+    return res.json(result);
+  } catch {
+    return res.status(500).json({ ok: false, error: 'Conflict resolution failed.' });
+  }
+});
+
+app.get('/api/sync/audit', (req, res) => {
+  try {
+    const actor = resolveAuthenticatedSyncActor(req);
+    if (!actor) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const canViewAudit =
+      actor.isOwner ||
+      actor.role === 'owner' ||
+      actor.role === 'manager' ||
+      actor.role === 'accountant' ||
+      actor.role === 'super_admin';
+    if (!canViewAudit) {
+      return res.status(403).json({ success: false, error: 'Insufficient permissions to view sync audit trail.' });
+    }
+
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    const entries = getServerSyncAuditTrail(actor, limit);
+    return res.json({ success: true, entries });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Could not load synchronization audit trail.' });
   }
 });
 

@@ -1945,7 +1945,7 @@ export const BusinessDataMigrationView: React.FC<BusinessDataMigrationViewProps>
                         {storageArchiveStatus === 'uploading' && (
                           <span className="text-[#0984E3] font-semibold flex items-center gap-1.5">
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            Archiving original file to Firebase Storage ({storageArchiveProgress}%)...
+                            Archiving original file to Cloud Storage ({storageArchiveProgress}%)...
                           </span>
                         )}
                         {storageArchiveStatus === 'saved' && storageArchivedFile && (

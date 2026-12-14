@@ -63,7 +63,6 @@ import {
 import { InvoicePrintModal } from '../components/InvoicePrintModal';
 import { SubscriptionPlansSection } from '../components/SubscriptionPlansSection';
 import { WhatsAppConnectPanel } from '../components/WhatsAppConnectPanel';
-import { FirebaseIntegrationPanel } from '../components/FirebaseIntegrationPanel';
 import { GstProfileManagementPanel } from '../components/GstProfileManagementPanel';
 import { FileUploadDropzone } from '../components/FileUploadDropzone';
 
@@ -79,7 +78,6 @@ type SettingsSectionId =
   | 'display'
   | 'language'
   | 'whatsapp_connect'
-  | 'firebase_integration'
   | 'subscription'
   | 'account_security';
 
@@ -168,22 +166,15 @@ const SETTINGS_NAV_SECTIONS: {
     icon: MessageSquare,
   },
   {
-    id: 'firebase_integration',
-    num: '12',
-    label: 'Firebase & Cloud Integration',
-    subtitle: 'Cloud SDK, Realtime DB & modules sync',
-    icon: Database,
-  },
-  {
     id: 'subscription',
-    num: '13',
+    num: '12',
     label: 'Subscription & Claims',
     subtitle: 'Active plan, quotas & entitlements',
     icon: Shield,
   },
   {
     id: 'account_security',
-    num: '14',
+    num: '13',
     label: 'Account & Security',
     subtitle: 'Session security, 30-day rule & Delete Account',
     icon: Lock,
@@ -719,7 +710,7 @@ export const SettingsView: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#0984E3]/10 text-[#0984E3] dark:text-[#00CEC9] text-[10px] font-black uppercase tracking-wider">
               <Settings className="w-3.5 h-3.5" />
-              Business &amp; Software Configuration (14 Sections)
+              Business &amp; Software Configuration (13 Sections)
             </span>
             <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 uppercase">
               Plan: {business.plan}
@@ -729,7 +720,7 @@ export const SettingsView: React.FC = () => {
             Settings, Business Profile &amp; Live Invoice Customizer
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Manage business identity, GST registration, logo &amp; signature, invoice templates, UPI QR, POS, WhatsApp, Firebase, subscription, and account security.
+            Manage business identity, GST registration, logo &amp; signature, invoice templates, UPI QR, POS, WhatsApp, subscription, and account security.
           </p>
         </div>
 
@@ -2150,14 +2141,7 @@ export const SettingsView: React.FC = () => {
             {activeTab === 'whatsapp_connect' && <WhatsAppConnectPanel />}
 
             {/* =============================================================== */}
-            {/* SECTION 12: FIREBASE & CLOUD INTEGRATION                        */}
-            {/* =============================================================== */}
-            {activeTab === 'firebase_integration' && (
-              <FirebaseIntegrationPanel />
-            )}
-
-            {/* =============================================================== */}
-            {/* SECTION 13: SUBSCRIPTION & CLAIMS                               */}
+            {/* SECTION 12: SUBSCRIPTION & CLAIMS                               */}
             {/* =============================================================== */}
             {activeTab === 'subscription' && (
               <div className="space-y-6">

@@ -185,21 +185,21 @@ export const DashboardView: React.FC = () => {
     setProgressSteps([
       { id: 'ledger', label: 'Recalculating GST & Khata totals', status: 'active' },
       { id: 'stock', label: 'Checking safety stock thresholds', status: 'pending' },
-      { id: 'cloud', label: 'Synchronizing with Firebase Cloud', status: 'pending' },
+      { id: 'cloud', label: 'Synchronizing with Cloud', status: 'pending' },
     ]);
 
     await new Promise((r) => setTimeout(r, 220));
     setProgressSteps([
       { id: 'ledger', label: 'Recalculating GST & Khata totals', status: 'completed' },
       { id: 'stock', label: 'Checking safety stock thresholds', status: 'active' },
-      { id: 'cloud', label: 'Synchronizing with Firebase Cloud', status: 'pending' },
+      { id: 'cloud', label: 'Synchronizing with Cloud', status: 'pending' },
     ]);
 
     await new Promise((r) => setTimeout(r, 220));
     setProgressSteps([
       { id: 'ledger', label: 'Recalculating GST & Khata totals', status: 'completed' },
       { id: 'stock', label: 'Checking safety stock thresholds', status: 'completed' },
-      { id: 'cloud', label: 'Synchronizing with Firebase Cloud', status: 'active' },
+      { id: 'cloud', label: 'Synchronizing with Cloud', status: 'active' },
     ]);
 
     try {
@@ -211,7 +211,7 @@ export const DashboardView: React.FC = () => {
     setProgressSteps([
       { id: 'ledger', label: 'Recalculating GST & Khata totals', status: 'completed' },
       { id: 'stock', label: 'Checking safety stock thresholds', status: 'completed' },
-      { id: 'cloud', label: 'Synchronizing with Firebase Cloud', status: 'completed' },
+      { id: 'cloud', label: 'Synchronizing with Cloud', status: 'completed' },
     ]);
     setIsRefreshingMetrics(false);
     setTimeout(() => {

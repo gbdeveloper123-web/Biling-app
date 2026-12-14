@@ -1,12 +1,26 @@
 /**
- * VYAPRIX Firebase Cloud Synchronization Service (Connected to project: biliing-app)
- * Handles complete real-time cloud persistence across both Firebase Realtime Database
- * (https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app) and Cloud Firestore.
+ * VYAPARRISE Firebase Cloud Synchronization Service (Connected to project: biliing-app)
+ * Primary Cloud Database: Firebase Realtime Database
+ *   (https://biliing-app-default-rtdb.asia-southeast1.firebasedatabase.app)
+ * Optional Mirror: Cloud Firestore (automatically enabled whenever provisioned on biliing-app)
  */
 
 import { doc, setDoc, getDoc, collection, getDocs } from 'firebase/firestore';
-import { ref, set, get } from 'firebase/database';
-import { auth, db, rtdb, firebaseConfig, trackAnalyticsEvent } from '../firebase';
+import { ref, set, get, onValue } from 'firebase/database';
+import {
+  auth,
+  db,
+  rtdb,
+  firebaseConfig,
+  trackAnalyticsEvent,
+  isFirestoreAvailable,
+  markFirestoreAvailable,
+  markFirestoreUnavailableIfMissing,
+  subscribeRtdbConnectionStatus,
+  isRtdbSocketConnected,
+  probeFirebaseProjectServices,
+  FirebaseServicesProbeResult,
+} from '../firebase';
 import {
   Business,
   Invoice,
@@ -24,7 +38,6 @@ import {
   ActivityLog,
   Quotation,
 } from '../types';
-import { handleFirestoreError, OperationType } from '../utils/firestoreErrorHandler';
 
 export interface FullStoreCloudSnapshot {
   updatedAt: string;
@@ -54,6 +67,8 @@ export interface FullStoreCloudSnapshot {
 
 export interface FirebaseIntegrationStats {
   connected: boolean;
+  rtdbSocketConnected: boolean;
+  firestoreAvailable: boolean;
   projectId: string;
   databaseURL: string;
   lastSyncedAt: string | null;
@@ -93,25 +108,50 @@ export function sanitizeForFirestore<T>(data: T): T {
 export class FirebaseSyncService {
   private static stats: FirebaseIntegrationStats = {
     connected: false,
+    rtdbSocketConnected: isRtdbSocketConnected(),
+    firestoreAvailable: isFirestoreAvailable(),
     projectId: firebaseConfig.projectId,
     databaseURL: firebaseConfig.databaseURL,
-    lastSyncedAt: (typeof localStorage !== 'undefined' && localStorage.getItem('vyaprix_fb_last_synced')) || null,
+    lastSyncedAt:
+      (typeof localStorage !== 'undefined' && localStorage.getItem('vyaprix_fb_last_synced')) ||
+      null,
     realtimeDbSynced: false,
     firestoreSynced: false,
-    totalSyncedRecords: Number((typeof localStorage !== 'undefined' && localStorage.getItem('vyaprix_fb_total_records')) || 0),
+    totalSyncedRecords: Number(
+      (typeof localStorage !== 'undefined' && localStorage.getItem('vyaprix_fb_total_records')) || 0
+    ),
     lastError: null,
   };
 
   private static listeners: Set<IntegrationListener> = new Set();
+  private static socketBridgeStarted = false;
+
+  private static ensureSocketBridge() {
+    if (this.socketBridgeStarted || typeof window === 'undefined') return;
+    this.socketBridgeStarted = true;
+    subscribeRtdbConnectionStatus((socketUp) => {
+      if (this.stats.rtdbSocketConnected !== socketUp) {
+        this.updateStats({
+          rtdbSocketConnected: socketUp,
+          firestoreAvailable: isFirestoreAvailable(),
+        });
+      }
+    });
+  }
 
   public static subscribeStats(listener: IntegrationListener): () => void {
+    this.ensureSocketBridge();
     this.listeners.add(listener);
-    listener({ ...this.stats });
+    listener({ ...this.stats, firestoreAvailable: isFirestoreAvailable() });
     return () => this.listeners.delete(listener);
   }
 
   private static updateStats(partial: Partial<FirebaseIntegrationStats>) {
-    this.stats = { ...this.stats, ...partial };
+    this.stats = {
+      ...this.stats,
+      ...partial,
+      firestoreAvailable: isFirestoreAvailable(),
+    };
     if (this.stats.lastSyncedAt && typeof localStorage !== 'undefined') {
       try {
         localStorage.setItem('vyaprix_fb_last_synced', this.stats.lastSyncedAt);
@@ -122,7 +162,29 @@ export class FirebaseSyncService {
   }
 
   public static getStats(): FirebaseIntegrationStats {
-    return { ...this.stats };
+    this.ensureSocketBridge();
+    return { ...this.stats, firestoreAvailable: isFirestoreAvailable() };
+  }
+
+  /**
+   * Helper: Safe Firestore write that only runs when Cloud Firestore is provisioned on biliing-app.
+   */
+  private static async writeFirestoreOptional(
+    pathSegments: [string, string, ...string[]],
+    payload: any
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!isFirestoreAvailable()) {
+      return { ok: false, error: 'Cloud Firestore not enabled (Realtime DB is primary)' };
+    }
+    try {
+      const targetDoc = doc(db, ...pathSegments);
+      await setDoc(targetDoc, payload, { merge: true });
+      markFirestoreAvailable();
+      return { ok: true };
+    } catch (err: any) {
+      markFirestoreUnavailableIfMissing(err);
+      return { ok: false, error: err?.code || err?.message || 'Firestore write blocked' };
+    }
   }
 
   /**
@@ -162,8 +224,8 @@ export class FirebaseSyncService {
           error:
             res.status === 401
               ? auth.currentUser
-                ? '401 Permission denied by biliing-app RTDB rules for this signed-in user.'
-                : '401 Permission denied — sign in to Firebase Auth (biliing-app) below first.'
+                ? '401 Permission denied by biliing-app RTDB rules for this signed-in user. Publish database.rules.json in Firebase Console.'
+                : '401 Permission denied — sign in to Firebase Auth (biliing-app) and publish RTDB rules.'
               : `HTTP ${res.status}: ${bodyText.slice(0, 120) || sdkError}`,
         };
       } catch (fetchErr: any) {
@@ -178,7 +240,39 @@ export class FirebaseSyncService {
   }
 
   /**
-   * Upload an invoice to cloud (Realtime Database + Firestore) under /merchants/{businessId}/invoices/{invoiceId}
+   * Subscribe to real-time cloud updates for a business on biliing-app Realtime Database.
+   * Allows multi-tab and multi-device real-time sync whenever authenticated & permitted by RTDB rules.
+   */
+  public static subscribeFullStoreSnapshot(
+    businessId: string,
+    onRemoteSnapshot: (snapshot: FullStoreCloudSnapshot) => void
+  ): () => void {
+    if (!businessId || typeof window === 'undefined') return () => {};
+    const snapshotRef = ref(rtdb, `merchants/${businessId}/fullStoreSnapshot`);
+    const unsubscribe = onValue(
+      snapshotRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const val = snap.val() as FullStoreCloudSnapshot;
+        if (val && val.business && Array.isArray(val.products)) {
+          this.updateStats({
+            connected: true,
+            realtimeDbSynced: true,
+            lastError: null,
+          });
+          onRemoteSnapshot(val);
+        }
+      },
+      () => {
+        // Permission denied until user signs in or RTDB rules are published — silent offline-first fallback
+      }
+    );
+    return () => unsubscribe();
+  }
+
+  /**
+   * Upload an invoice to cloud (Realtime Database primary + optional Firestore)
+   * under /merchants/{businessId}/invoices/{invoiceId}
    */
   public static async syncInvoice(
     businessId: string,
@@ -191,31 +285,31 @@ export class FirebaseSyncService {
       cloudSyncStatus: 'synced',
     });
 
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'invoices', invoice.id],
+      dataToSave
+    );
 
-    try {
-      const invRef = doc(db, 'merchants', businessId, 'invoices', invoice.id);
-      await setDoc(invRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {
-      // Handled by Realtime Database & durable offline storage
-    }
-
+    const ok = rtdbRes.ok || fsRes.ok;
     const now = new Date().toISOString();
+
     this.updateStats({
-      connected: true,
-      realtimeDbSynced: rtdbOk,
-      firestoreSynced: firestoreOk,
-      lastSyncedAt: now,
-      lastError: null,
+      connected: ok,
+      realtimeDbSynced: rtdbRes.ok,
+      firestoreSynced: fsRes.ok,
+      lastSyncedAt: ok ? now : this.stats.lastSyncedAt,
+      lastError: ok ? null : rtdbRes.error || fsRes.error || 'Invoice cloud sync failed',
     });
 
-    return { success: true };
+    return {
+      success: ok,
+      error: ok ? undefined : rtdbRes.error || fsRes.error,
+    };
   }
 
   /**
-   * Sync product inventory and barcode updates to cloud (Realtime Database + Firestore)
+   * Sync product inventory and barcode updates to cloud
    */
   public static async syncProduct(
     businessId: string,
@@ -229,23 +323,22 @@ export class FirebaseSyncService {
       updatedAt: new Date().toISOString(),
     });
 
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
-
-    try {
-      const prodRef = doc(db, 'merchants', businessId, 'products', product.id);
-      await setDoc(prodRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'products', product.id],
+      dataToSave
+    );
+    const ok = rtdbRes.ok || fsRes.ok;
 
     this.updateStats({
-      connected: rtdbOk || firestoreOk,
-      realtimeDbSynced: rtdbOk,
-      firestoreSynced: firestoreOk,
-      lastSyncedAt: new Date().toISOString(),
+      connected: ok,
+      realtimeDbSynced: rtdbRes.ok,
+      firestoreSynced: fsRes.ok,
+      lastSyncedAt: ok ? new Date().toISOString() : this.stats.lastSyncedAt,
+      lastError: ok ? null : rtdbRes.error || fsRes.error || null,
     });
 
-    return { success: rtdbOk || firestoreOk };
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
@@ -262,16 +355,14 @@ export class FirebaseSyncService {
       syncedAt: new Date().toISOString(),
     });
 
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'barcodeHistory', entry.id],
+      dataToSave
+    );
 
-    try {
-      const histRef = doc(db, 'merchants', businessId, 'barcodeHistory', entry.id);
-      await setDoc(histRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
-
-    return { success: rtdbOk || firestoreOk };
+    const ok = rtdbRes.ok || fsRes.ok;
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
@@ -283,14 +374,13 @@ export class FirebaseSyncService {
   ): Promise<{ success: boolean; error?: string }> {
     const path = `merchants/${businessId}/customers/${customer.id}`;
     const dataToSave = sanitizeForFirestore(customer);
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
-    try {
-      const custRef = doc(db, 'merchants', businessId, 'customers', customer.id);
-      await setDoc(custRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'customers', customer.id],
+      dataToSave
+    );
+    const ok = rtdbRes.ok || fsRes.ok;
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
@@ -302,14 +392,13 @@ export class FirebaseSyncService {
   ): Promise<{ success: boolean; error?: string }> {
     const path = `merchants/${businessId}/suppliers/${supplier.id}`;
     const dataToSave = sanitizeForFirestore(supplier);
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
-    try {
-      const supRef = doc(db, 'merchants', businessId, 'suppliers', supplier.id);
-      await setDoc(supRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'suppliers', supplier.id],
+      dataToSave
+    );
+    const ok = rtdbRes.ok || fsRes.ok;
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
@@ -321,14 +410,13 @@ export class FirebaseSyncService {
   ): Promise<{ success: boolean; error?: string }> {
     const path = `merchants/${businessId}/purchases/${purchase.id}`;
     const dataToSave = sanitizeForFirestore(purchase);
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
-    try {
-      const purRef = doc(db, 'merchants', businessId, 'purchases', purchase.id);
-      await setDoc(purRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'purchases', purchase.id],
+      dataToSave
+    );
+    const ok = rtdbRes.ok || fsRes.ok;
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
@@ -340,14 +428,13 @@ export class FirebaseSyncService {
   ): Promise<{ success: boolean; error?: string }> {
     const path = `merchants/${businessId}/khata/${entry.id}`;
     const dataToSave = sanitizeForFirestore(entry);
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
-    try {
-      const kRef = doc(db, 'merchants', businessId, 'khata', entry.id);
-      await setDoc(kRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'khata', entry.id],
+      dataToSave
+    );
+    const ok = rtdbRes.ok || fsRes.ok;
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
@@ -359,25 +446,22 @@ export class FirebaseSyncService {
   ): Promise<{ success: boolean; error?: string }> {
     const path = `merchants/${businessId}/expenses/${expense.id}`;
     const dataToSave = sanitizeForFirestore(expense);
-    const rtdbOk = await this.writeRealtimeDb(path, dataToSave);
-    let firestoreOk = false;
-    try {
-      const expRef = doc(db, 'merchants', businessId, 'expenses', expense.id);
-      await setDoc(expRef, dataToSave, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const rtdbRes = await this.writeRealtimeDbDetailed(path, dataToSave);
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'expenses', expense.id],
+      dataToSave
+    );
+    const ok = rtdbRes.ok || fsRes.ok;
+    return { success: ok, error: ok ? undefined : rtdbRes.error || fsRes.error };
   }
 
   /**
-   * Sync complete store snapshot ("sab ka sab") to Firebase Realtime Database & Firestore
-   * Ensures every single entity (Business, Products, Invoices, Quotations, Customers, Suppliers,
-   * Purchases, Khata, Expenses, Returns, Staff, Stock Movements, Barcode History) is saved.
+   * Sync complete store snapshot ("sab ka sab") to Firebase Realtime Database & optional Firestore.
    */
   public static async syncFullStoreSnapshot(
     businessId: string,
     snapshot: Omit<FullStoreCloudSnapshot, 'updatedAt' | 'projectId'>
-  ): Promise<{ success: boolean; syncedRecords: number; timestamp: string }> {
+  ): Promise<{ success: boolean; syncedRecords: number; timestamp: string; error?: string }> {
     const timestamp = new Date().toISOString();
     const fullPayload: FullStoreCloudSnapshot = sanitizeForFirestore({
       ...snapshot,
@@ -405,8 +489,11 @@ export class FirebaseSyncService {
       (snapshot.migrationJobs?.length || 0) +
       (snapshot.openingBalanceEntries?.length || 0);
 
-    // 1. Save complete structured snapshot to Firebase Realtime Database (biliing-app)
-    const rtdbResult = await this.writeRealtimeDbDetailed(`merchants/${businessId}/fullStoreSnapshot`, fullPayload);
+    // 1. Save complete structured snapshot to Firebase Realtime Database (biliing-app primary)
+    const rtdbResult = await this.writeRealtimeDbDetailed(
+      `merchants/${businessId}/fullStoreSnapshot`,
+      fullPayload
+    );
     const rtdbOk = rtdbResult.ok;
 
     // Also save indexed collections in Realtime Database for clean browsing in Firebase Console
@@ -435,63 +522,65 @@ export class FirebaseSyncService {
       ]).catch(() => {});
     }
 
-    // 2. Save master snapshot summary & profile to Cloud Firestore (same biliing-app project)
+    // 2. Mirror to Cloud Firestore ONLY if Firestore (default) database is provisioned on biliing-app
     let firestoreOk = false;
     let firestoreError = '';
-    try {
-      const bizDocRef = doc(db, 'merchants', businessId);
-      await setDoc(
-        bizDocRef,
-        sanitizeForFirestore({
-          business: fullPayload.business,
-          updatedAt: timestamp,
-          projectId: firebaseConfig.projectId,
-          counts: {
-            products: snapshot.products?.length || 0,
-            invoices: snapshot.invoices?.length || 0,
-            quotations: snapshot.quotations?.length || 0,
-            customers: snapshot.customers?.length || 0,
-            suppliers: snapshot.suppliers?.length || 0,
-            purchases: snapshot.purchases?.length || 0,
-            khata: snapshot.khata?.length || 0,
-            expenses: snapshot.expenses?.length || 0,
-            staff: snapshot.staff?.length || 0,
-            salesReturns: snapshot.salesReturns?.length || 0,
-            purchaseReturns: snapshot.purchaseReturns?.length || 0,
-            stockMovements: snapshot.stockMovements?.length || 0,
-            barcodeHistory: snapshot.barcodeHistory?.length || 0,
-            branches: snapshot.branches?.length || 0,
-            stockTransfers: snapshot.stockTransfers?.length || 0,
-            migrationJobs: snapshot.migrationJobs?.length || 0,
-            openingBalances: snapshot.openingBalanceEntries?.length || 0,
-          },
-        }),
-        { merge: true }
-      );
+    if (isFirestoreAvailable()) {
+      try {
+        const bizDocRef = doc(db, 'merchants', businessId);
+        await setDoc(
+          bizDocRef,
+          sanitizeForFirestore({
+            business: fullPayload.business,
+            updatedAt: timestamp,
+            projectId: firebaseConfig.projectId,
+            counts: {
+              products: snapshot.products?.length || 0,
+              invoices: snapshot.invoices?.length || 0,
+              quotations: snapshot.quotations?.length || 0,
+              customers: snapshot.customers?.length || 0,
+              suppliers: snapshot.suppliers?.length || 0,
+              purchases: snapshot.purchases?.length || 0,
+              khata: snapshot.khata?.length || 0,
+              expenses: snapshot.expenses?.length || 0,
+              staff: snapshot.staff?.length || 0,
+              salesReturns: snapshot.salesReturns?.length || 0,
+              purchaseReturns: snapshot.purchaseReturns?.length || 0,
+              stockMovements: snapshot.stockMovements?.length || 0,
+              barcodeHistory: snapshot.barcodeHistory?.length || 0,
+              branches: snapshot.branches?.length || 0,
+              stockTransfers: snapshot.stockTransfers?.length || 0,
+              migrationJobs: snapshot.migrationJobs?.length || 0,
+              openingBalances: snapshot.openingBalanceEntries?.length || 0,
+            },
+          }),
+          { merge: true }
+        );
 
-      // Save full snapshot document in Firestore under /merchants/{businessId}/snapshots/latest
-      const snapDocRef = doc(db, 'merchants', businessId, 'snapshots', 'latest');
-      await setDoc(snapDocRef, fullPayload, { merge: true });
-      firestoreOk = true;
-    } catch (err: any) {
-      firestoreError = err?.code || err?.message || 'Firestore write restricted';
+        const snapDocRef = doc(db, 'merchants', businessId, 'snapshots', 'latest');
+        await setDoc(snapDocRef, fullPayload, { merge: true });
+        firestoreOk = true;
+      } catch (err: any) {
+        markFirestoreUnavailableIfMissing(err);
+        firestoreError = err?.code || err?.message || 'Firestore write restricted';
+      }
     }
 
-    const combinedError =
-      rtdbOk || firestoreOk
-        ? null
-        : rtdbResult.error || firestoreError || 'Verify Firebase Auth sign-in & rules on project biliing-app';
+    const ok = rtdbOk || firestoreOk;
+    const combinedError = ok
+      ? null
+      : rtdbResult.error || firestoreError || 'Verify Firebase Auth sign-in & RTDB rules on biliing-app';
 
     this.updateStats({
-      connected: rtdbOk || firestoreOk,
+      connected: ok,
       realtimeDbSynced: rtdbOk,
       firestoreSynced: firestoreOk,
-      lastSyncedAt: rtdbOk || firestoreOk ? timestamp : this.stats.lastSyncedAt,
-      totalSyncedRecords: rtdbOk || firestoreOk ? totalRecords : this.stats.totalSyncedRecords,
+      lastSyncedAt: ok ? timestamp : this.stats.lastSyncedAt,
+      totalSyncedRecords: ok ? totalRecords : this.stats.totalSyncedRecords,
       lastError: combinedError,
     });
 
-    if (rtdbOk || firestoreOk) {
+    if (ok) {
       trackAnalyticsEvent('cloud_sync_completed', {
         rtdb_ok: rtdbOk,
         firestore_ok: firestoreOk,
@@ -500,14 +589,15 @@ export class FirebaseSyncService {
     }
 
     return {
-      success: rtdbOk || firestoreOk,
+      success: ok,
       syncedRecords: totalRecords,
       timestamp,
+      error: combinedError || undefined,
     };
   }
 
   /**
-   * Fetch complete store snapshot from Firebase Cloud (Realtime Database or Firestore)
+   * Fetch complete store snapshot from Firebase Cloud (Realtime Database primary + optional Firestore)
    */
   public static async fetchFullStoreSnapshot(
     businessId: string
@@ -529,7 +619,10 @@ export class FirebaseSyncService {
           if (idToken) authQuery = `?auth=${encodeURIComponent(idToken)}`;
         } catch {}
       }
-      const url = `${firebaseConfig.databaseURL.replace(/\/+$/, '')}/merchants/${businessId}/fullStoreSnapshot.json${authQuery}`;
+      const url = `${firebaseConfig.databaseURL.replace(
+        /\/+$/,
+        ''
+      )}/merchants/${businessId}/fullStoreSnapshot.json${authQuery}`;
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
@@ -539,35 +632,47 @@ export class FirebaseSyncService {
       }
     } catch {}
 
-    // 3. Try Cloud Firestore snapshot
-    try {
-      const snapDocRef = doc(db, 'merchants', businessId, 'snapshots', 'latest');
-      const docSnap = await getDoc(snapDocRef);
-      if (docSnap.exists()) {
-        return docSnap.data() as FullStoreCloudSnapshot;
+    // 3. Try Cloud Firestore snapshot only if enabled
+    if (isFirestoreAvailable()) {
+      try {
+        const snapDocRef = doc(db, 'merchants', businessId, 'snapshots', 'latest');
+        const docSnap = await getDoc(snapDocRef);
+        if (docSnap.exists()) {
+          return docSnap.data() as FullStoreCloudSnapshot;
+        }
+      } catch (err) {
+        markFirestoreUnavailableIfMissing(err);
       }
-    } catch {}
+    }
 
     return null;
   }
 
   /**
-   * Test live connection to the user's Firebase project (biliing-app)
+   * Comprehensive live connection test to the user's Firebase project (biliing-app).
+   * Tests Auth initialization, RTDB socket + authenticated write/read round-trip, Storage bucket, and Firestore status.
    */
   public static async testFirebaseConnection(
     businessId: string
   ): Promise<{
     ok: boolean;
     rtdbOk: boolean;
+    rtdbSocketConnected: boolean;
     firestoreOk: boolean;
+    firestoreNotCreated: boolean;
+    authEnabled: boolean;
     authSignedIn: boolean;
     authEmail: string | null;
+    storageReady: boolean;
     rtdbError?: string;
     firestoreError?: string;
+    probe: FirebaseServicesProbeResult;
     latencyMs: number;
     message: string;
   }> {
     const start = Date.now();
+    const probe = await probeFirebaseProjectServices();
+
     const pingData = {
       pingAt: new Date().toISOString(),
       projectId: firebaseConfig.projectId,
@@ -576,28 +681,49 @@ export class FirebaseSyncService {
       status: 'connected',
     };
 
-    const rtdbResult = await this.writeRealtimeDbDetailed(`merchants/${businessId}/connectionStatus`, pingData);
+    const rtdbResult = await this.writeRealtimeDbDetailed(
+      `merchants/${businessId}/connectionStatus`,
+      pingData
+    );
     const rtdbOk = rtdbResult.ok;
+
     let firestoreOk = false;
     let firestoreError: string | undefined;
-    try {
-      await setDoc(doc(db, 'merchants', businessId, 'diagnostics', 'ping'), pingData, { merge: true });
-      firestoreOk = true;
-    } catch (err: any) {
-      firestoreError = err?.code || err?.message || 'Firestore write blocked';
+    const firestoreNotCreated = probe.firestoreStatus === 'not_created';
+
+    if (!firestoreNotCreated && isFirestoreAvailable()) {
+      const fsRes = await this.writeFirestoreOptional(
+        ['merchants', businessId, 'diagnostics', 'ping'],
+        pingData
+      );
+      firestoreOk = fsRes.ok;
+      firestoreError = fsRes.error;
+    } else if (firestoreNotCreated) {
+      firestoreError = 'Not created on biliing-app (Optional — Realtime DB is primary)';
     }
 
     const latencyMs = Date.now() - start;
     const ok = rtdbOk || firestoreOk;
     const authSignedIn = Boolean(auth.currentUser);
     const authEmail = auth.currentUser?.email || null;
+    const authEnabled = probe.authStatus !== 'not_enabled';
 
-    const lastError = ok
-      ? null
-      : rtdbResult.error || firestoreError || 'Permission denied — sign in to Firebase Auth or update biliing-app rules.';
+    let message: string;
+    if (ok) {
+      message = `Live read/write verified on "${firebaseConfig.projectId}" Realtime Database (${latencyMs}ms)!`;
+    } else if (!authEnabled) {
+      message = `Firebase Auth is not enabled yet on "${firebaseConfig.projectId}" (CONFIGURATION_NOT_FOUND). Open Firebase Console → Authentication → click "Get started" and publish RTDB rules below.`;
+    } else if (!authSignedIn) {
+      message = `Connected to "${firebaseConfig.projectId}" Realtime DB server, but writes returned 401 Permission Denied because you are not signed into Firebase Auth yet. Sign in below (and publish RTDB rules if needed).`;
+    } else {
+      message = `Signed in as ${authEmail || auth.currentUser?.uid}, but RTDB rules on "${firebaseConfig.projectId}" blocked writes (${rtdbResult.error || 'Permission denied'}). Paste & publish the RTDB rules below in Firebase Console.`;
+    }
+
+    const lastError = ok ? null : rtdbResult.error || message;
 
     this.updateStats({
       connected: ok,
+      rtdbSocketConnected: probe.rtdbSocketConnected || isRtdbSocketConnected(),
       realtimeDbSynced: rtdbOk,
       firestoreSynced: firestoreOk,
       lastSyncedAt: ok ? new Date().toISOString() : this.stats.lastSyncedAt,
@@ -607,37 +733,48 @@ export class FirebaseSyncService {
     return {
       ok,
       rtdbOk,
+      rtdbSocketConnected: probe.rtdbSocketConnected || isRtdbSocketConnected(),
       firestoreOk,
+      firestoreNotCreated,
+      authEnabled,
       authSignedIn,
       authEmail,
+      storageReady: probe.storageStatus === 'ready',
       rtdbError: rtdbResult.error,
       firestoreError,
+      probe,
       latencyMs,
-      message: ok
-        ? `Live write verified on "${firebaseConfig.projectId}" (${latencyMs}ms)`
-        : !authSignedIn
-        ? `Firebase SDK reached "${firebaseConfig.projectId}", but writes were blocked (401 Permission Denied) because you are not signed into Firebase Auth yet. Sign in below with Google or Email.`
-        : `Signed in as ${authEmail || auth.currentUser?.uid}, but database rules on "${firebaseConfig.projectId}" blocked writes (${rtdbResult.error || firestoreError}). Deploy database.rules.json & firestore.rules to biliing-app.`,
+      message,
     };
   }
 
   /**
-   * Fetch cloud invoices for tenant (used during first login or multi-device sync)
+   * Fetch cloud invoices for tenant (Realtime Database primary, optional Firestore fallback)
    */
   public static async fetchCloudInvoices(businessId: string): Promise<Invoice[]> {
     try {
-      const colRef = collection(db, 'merchants', businessId, 'invoices');
-      const snap = await getDocs(colRef);
-      return snap.docs.map((d) => d.data() as Invoice);
-    } catch (err) {
-      console.warn('Could not fetch cloud invoices (offline or permissions restricted):', err);
-      return [];
+      const snap = await get(ref(rtdb, `merchants/${businessId}/collections/invoices`));
+      if (snap.exists()) {
+        const val = snap.val();
+        if (Array.isArray(val)) return val.filter(Boolean) as Invoice[];
+        if (val && typeof val === 'object') return Object.values(val) as Invoice[];
+      }
+    } catch {}
+
+    if (isFirestoreAvailable()) {
+      try {
+        const colRef = collection(db, 'merchants', businessId, 'invoices');
+        const snap = await getDocs(colRef);
+        return snap.docs.map((d) => d.data() as Invoice);
+      } catch (err) {
+        markFirestoreUnavailableIfMissing(err);
+      }
     }
+    return [];
   }
 
   /**
    * Sync Tenant-Specific RBAC Role Definitions and Staff Role Assignments to Firebase
-   * Persists under /merchants/{businessId}/roleDefinitions/{roleId} and /merchants/{businessId}/roleAssignments/{staffId}
    */
   public static async syncTenantRbacConfig(
     businessId: string,
@@ -688,26 +825,33 @@ export class FirebaseSyncService {
     );
 
     let firestoreOk = false;
-    try {
-      for (const [roleId, def] of Object.entries(roleDefinitionsPayload)) {
-        const roleRef = doc(db, 'merchants', businessId, 'roleDefinitions', roleId);
-        await setDoc(roleRef, sanitizeForFirestore(def), { merge: true });
+    if (isFirestoreAvailable()) {
+      try {
+        for (const [roleId, def] of Object.entries(roleDefinitionsPayload)) {
+          await setDoc(
+            doc(db, 'merchants', businessId, 'roleDefinitions', roleId),
+            sanitizeForFirestore(def),
+            { merge: true }
+          );
+        }
+        for (const [staffId, assign] of Object.entries(roleAssignmentsPayload)) {
+          await setDoc(
+            doc(db, 'merchants', businessId, 'roleAssignments', staffId),
+            sanitizeForFirestore(assign),
+            { merge: true }
+          );
+        }
+        firestoreOk = true;
+      } catch (err) {
+        markFirestoreUnavailableIfMissing(err);
       }
-      for (const [staffId, assign] of Object.entries(roleAssignmentsPayload)) {
-        const assignRef = doc(db, 'merchants', businessId, 'roleAssignments', staffId);
-        await setDoc(assignRef, sanitizeForFirestore(assign), { merge: true });
-      }
-      firestoreOk = true;
-    } catch {
-      // Handled by Realtime Database & durable storage fallback
     }
 
     return { success: rtdbRolesOk || rtdbAssignOk || firestoreOk };
   }
 
   /**
-   * Sync User-Isolated GOLDNIFI AI Conversation to Firebase Realtime Database & Firestore
-   * Path: /merchants/{businessId}/goldnifiConversations/{userId}/{conversationId}
+   * Sync User-Isolated GOLDNIFI AI Conversation to Firebase
    */
   public static async syncGoldnifiConversation(
     businessId: string,
@@ -725,20 +869,12 @@ export class FirebaseSyncService {
     });
 
     const rtdbOk = await this.writeRealtimeDb(path, payload);
-    let firestoreOk = false;
-    try {
-      const convRef = doc(
-        db,
-        'merchants',
-        businessId,
-        'goldnifiConversations',
-        `${safeUserId}_${conversation.id}`
-      );
-      await setDoc(convRef, payload, { merge: true });
-      firestoreOk = true;
-    } catch {}
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', businessId, 'goldnifiConversations', `${safeUserId}_${conversation.id}`],
+      payload
+    );
 
-    return { success: rtdbOk || firestoreOk };
+    return { success: rtdbOk || fsRes.ok };
   }
 
   /**
@@ -782,7 +918,7 @@ export class FirebaseSyncService {
   }
 
   /**
-   * Sync Business Data Migration Job & Audit Record to Firebase Realtime DB & Firestore
+   * Sync Business Data Migration Job & Audit Record to Firebase
    */
   public static async syncMigrationJob(
     businessId: string,
@@ -797,13 +933,11 @@ export class FirebaseSyncService {
       syncedAt: new Date().toISOString(),
     });
     const rtdbOk = await this.writeRealtimeDb(path, payload);
-    let firestoreOk = false;
-    try {
-      const jobRef = doc(db, 'merchants', safeBiz, 'migrationJobs', job.jobId);
-      await setDoc(jobRef, payload, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', safeBiz, 'migrationJobs', job.jobId],
+      payload
+    );
+    return { success: rtdbOk || fsRes.ok };
   }
 
   /**
@@ -825,7 +959,7 @@ export class FirebaseSyncService {
   }
 
   /**
-   * Sync Opening Balance Entry to Firebase Realtime DB & Firestore
+   * Sync Opening Balance Entry to Firebase
    */
   public static async syncOpeningBalanceEntry(
     businessId: string,
@@ -840,13 +974,11 @@ export class FirebaseSyncService {
       syncedAt: new Date().toISOString(),
     });
     const rtdbOk = await this.writeRealtimeDb(path, payload);
-    let firestoreOk = false;
-    try {
-      const refDoc = doc(db, 'merchants', safeBiz, 'openingBalances', entry.id);
-      await setDoc(refDoc, payload, { merge: true });
-      firestoreOk = true;
-    } catch {}
-    return { success: rtdbOk || firestoreOk };
+    const fsRes = await this.writeFirestoreOptional(
+      ['merchants', safeBiz, 'openingBalances', entry.id],
+      payload
+    );
+    return { success: rtdbOk || fsRes.ok };
   }
 
   /**
@@ -867,6 +999,3 @@ export class FirebaseSyncService {
     return [];
   }
 }
-
-
-

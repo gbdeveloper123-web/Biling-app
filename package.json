@@ -15,7 +15,7 @@
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "test": "tsx src/tests/businessLogic.test.ts",
+    "test": "tsx src/tests/businessLogic.test.ts && tsx src/tests/offlineSync.test.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

@@ -7,7 +7,16 @@ import {
 } from 'firebase/storage';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { ref as rtdbRef, set as rtdbSet, get as rtdbGet, update as rtdbUpdate } from 'firebase/database';
-import { auth, db, rtdb, storage, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  rtdb,
+  storage,
+  handleFirestoreError,
+  OperationType,
+  isFirestoreAvailable,
+  markFirestoreUnavailableIfMissing,
+} from '../firebase';
 import {
   StorageFileMetadata,
   StorageUploadCategory,
@@ -160,8 +169,8 @@ async function persistMetadataToFirebaseDb(meta: StorageFileMetadata): Promise<{
     // Non-fatal if RTDB rules await deployment
   }
 
-  // 2. Persist metadata to biliing-app Cloud Firestore when signed into Firebase Auth
-  if (auth.currentUser) {
+  // 2. Persist metadata to biliing-app Cloud Firestore ONLY if Firestore is provisioned
+  if (auth.currentUser && isFirestoreAvailable()) {
     const path = getFirestoreMetadataPath(meta);
     try {
       const segments = path.split('/');
@@ -172,10 +181,12 @@ async function persistMetadataToFirebaseDb(meta: StorageFileMetadata): Promise<{
       await setDoc(docRef, cleanRecord);
       firestoreSaved = true;
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      } catch {
-        // Non-fatal; RTDB and backend registry preserve metadata
+      if (!markFirestoreUnavailableIfMissing(err)) {
+        try {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        } catch {
+          // Non-fatal; RTDB and backend registry preserve metadata
+        }
       }
     }
   }

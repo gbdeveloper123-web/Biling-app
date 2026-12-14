@@ -17,6 +17,8 @@ import {
   googleAuthProvider,
   firebaseConfig,
   trackAnalyticsEvent,
+  isFirestoreAvailable,
+  markFirestoreUnavailableIfMissing,
 } from '../firebase';
 
 export interface FirebaseAuthSyncResult {
@@ -35,8 +37,42 @@ export function isEmailIdentifier(value: string): boolean {
 }
 
 /**
+ * Translate raw Firebase Auth error codes into clear, actionable guidance for biliing-app.
+ */
+export function formatFirebaseAuthError(err: any, fallback: string): string {
+  const code = String(err?.code || '');
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'your-app-domain';
+
+  switch (code) {
+    case 'auth/configuration-not-found':
+      return `Firebase Authentication is not enabled yet on "${firebaseConfig.projectId}". Open Firebase Console → Authentication → click "Get started" and enable Email/Password & Google.`;
+    case 'auth/operation-not-allowed':
+      return `This Sign-in method is disabled in Firebase Console ("${firebaseConfig.projectId}" → Authentication → Sign-in method). Enable Email/Password and Google there.`;
+    case 'auth/unauthorized-domain':
+      return `Domain "${host}" is not authorized yet. Add "${host}" in Firebase Console → ${firebaseConfig.projectId} → Authentication → Settings → Authorized domains.`;
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in popup was closed before completing.';
+    case 'auth/popup-blocked':
+      return 'Browser blocked the Google sign-in popup. Allow popups for this site or use Email/Password sign-in below.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+      return 'Incorrect email or password for this Firebase account. If you are new, click "New Account?" to register.';
+    case 'auth/user-not-found':
+      return 'No Firebase account found with this email. Click "New Account?" to create one in biliing-app.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/network-request-failed':
+      return 'Network error while reaching Firebase Auth. Check your internet connection and retry.';
+    default:
+      return err?.message || fallback;
+  }
+}
+
+/**
  * Persist authenticated user profile and company membership mapping into biliing-app
- * (Realtime Database + Cloud Firestore) so Security Rules can validate tenant ownership.
+ * (Realtime Database primary + Cloud Firestore when enabled).
+ * IMPORTANT: Writes `users/{uid}/profile` FIRST so RTDB security rules checking
+ * `root.child('users').child(auth.uid).child('profile').child('companyId')` immediately pass!
  */
 export async function syncFirebaseUserMembership(params: {
   uid: string;
@@ -46,8 +82,8 @@ export async function syncFirebaseUserMembership(params: {
   phone?: string;
   role: string;
   businessName?: string;
-}): Promise<void> {
-  if (!params.uid || !params.companyId) return;
+}): Promise<{ rtdbOk: boolean; firestoreOk: boolean }> {
+  if (!params.uid || !params.companyId) return { rtdbOk: false, firestoreOk: false };
   const now = new Date().toISOString();
   const safeCompanyId = params.companyId.replace(/[.#$/[\]]/g, '_');
 
@@ -73,22 +109,25 @@ export async function syncFirebaseUserMembership(params: {
     updatedAt: now,
   };
 
-  // Write to Realtime Database (existing primary biliing-app DB)
+  // 1. Write to Realtime Database SEQUENTIALLY: profile first, then company/merchant membership
+  let rtdbOk = false;
   try {
+    await set(ref(rtdb, `users/${params.uid}/profile`), userProfilePayload);
     await Promise.all([
-      set(ref(rtdb, `users/${params.uid}/profile`), userProfilePayload),
       set(ref(rtdb, `companies/${safeCompanyId}/members/${params.uid}`), membershipPayload),
       set(ref(rtdb, `merchants/${safeCompanyId}/members/${params.uid}`), membershipPayload),
     ]);
+    rtdbOk = true;
   } catch {
-    // Non-fatal if RTDB rules restrict direct client writes before rule deployment
+    // Non-fatal if RTDB rules are still locked in biliing-app Console
   }
 
-  // Write to Cloud Firestore if enabled in biliing-app
-  try {
-    await Promise.all([
-      setDoc(doc(db, 'users', params.uid), userProfilePayload, { merge: true }),
-      setDoc(
+  // 2. Write to Cloud Firestore ONLY if Firestore database is enabled on biliing-app
+  let firestoreOk = false;
+  if (isFirestoreAvailable()) {
+    try {
+      await setDoc(doc(db, 'users', params.uid), userProfilePayload, { merge: true });
+      await setDoc(
         doc(db, 'companies', safeCompanyId),
         {
           companyId: safeCompanyId,
@@ -97,11 +136,14 @@ export async function syncFirebaseUserMembership(params: {
           updatedAt: now,
         },
         { merge: true }
-      ),
-    ]);
-  } catch {
-    // Non-fatal if Firestore is not yet enabled or rules are awaiting deployment
+      );
+      firestoreOk = true;
+    } catch (err) {
+      markFirestoreUnavailableIfMissing(err);
+    }
   }
+
+  return { rtdbOk, firestoreOk };
 }
 
 /**
@@ -176,7 +218,7 @@ export async function registerWithFirebaseEmail(params: {
     return {
       synced: false,
       code: err?.code,
-      error: err?.message || 'Firebase Authentication registration failed.',
+      error: formatFirebaseAuthError(err, 'Firebase Authentication registration failed.'),
     };
   }
 }
@@ -226,7 +268,7 @@ export async function loginWithFirebaseEmail(params: {
     return {
       synced: false,
       code: err?.code,
-      error: err?.message || 'Firebase email sign-in failed.',
+      error: formatFirebaseAuthError(err, 'Firebase email sign-in failed.'),
     };
   }
 }
@@ -250,12 +292,7 @@ export async function loginWithGoogleFirebase(): Promise<FirebaseAuthSyncResult>
     return {
       synced: false,
       code: err?.code,
-      error:
-        err?.code === 'auth/popup-closed-by-user'
-          ? 'Google sign-in popup was closed before completing.'
-          : err?.code === 'auth/unauthorized-domain'
-          ? 'This domain must be added to Authorized Domains in Firebase Console (biliing-app → Authentication → Settings).'
-          : err?.message || 'Google sign-in failed.',
+      error: formatFirebaseAuthError(err, 'Google sign-in failed.'),
     };
   }
 }
@@ -272,7 +309,10 @@ export async function sendFirebasePasswordReset(email: string): Promise<{ sent: 
     await sendPasswordResetEmail(auth, cleanEmail);
     return { sent: true };
   } catch (err: any) {
-    return { sent: false, error: err?.message || 'Unable to send Firebase password reset email.' };
+    return {
+      sent: false,
+      error: formatFirebaseAuthError(err, 'Unable to send Firebase password reset email.'),
+    };
   }
 }
 

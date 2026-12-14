@@ -1981,7 +1981,7 @@ export const StaffView: React.FC = () => {
                   Tenant-Scoped Database Role Assignments ({business.name} • {business.id})
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Synced with Firestore &amp; Realtime DB collections: <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px]">/merchants/{business.id}/roleDefinitions</code> and <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px]">/merchants/{business.id}/roleAssignments</code>
+                  Role definitions and staff access permissions are securely synced to your business workspace.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
