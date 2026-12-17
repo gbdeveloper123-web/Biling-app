@@ -4401,9 +4401,9 @@ const youpiOrders: Map<string, {
 }> = new Map();
 
 // Cashfree Payment Gateway (Production) Server-Side Configuration
-const CASHFREE_APP_ID = process.env.CASHFREE_APP_ID || '1195623a2f601509adc424baf163265911';
-const CASHFREE_SECRET_KEY =
-  process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_c53c278782d13d216007ef5ff7817470_c50cfaf3';
+// Credentials must come from environment variables only (never hardcode secrets).
+const CASHFREE_APP_ID = process.env.CASHFREE_APP_ID || '';
+const CASHFREE_SECRET_KEY = process.env.CASHFREE_SECRET_KEY || '';
 const CASHFREE_API_BASE = 'https://api.cashfree.com/pg';
 const CASHFREE_API_VERSION = '2023-08-01';
 
